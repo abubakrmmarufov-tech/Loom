@@ -31,6 +31,28 @@ final class AlphaMorphologyTests: XCTestCase {
         XCTAssertFalse(PropKey.alphaMorphology.affectsLayout)
     }
 
+    func testARecycledLayerIsNoLongerRasterized() throws {
+        let document = try LoomCompiler.compile("""
+        state outlined = true
+        state plain = false
+        ZStack {
+            if outlined { Rect().frame(width: 20, height: 20).alphaMorphology(radius: 2, color: "white").id("cut") }
+            if plain { Rect().frame(width: 20, height: 20).id("plain") }
+        }.frame(width: 40, height: 40)
+        """)
+        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "cut")?.renderObject as? LoomLayer)
+        XCTAssertTrue(layer.shouldRasterize)
+        view.runtime.set("outlined", .bool(false))
+        view.updateNow()
+        view.runtime.set("plain", .bool(true))
+        view.updateNow()
+        let reused = try XCTUnwrap(view.element(id: "plain")?.renderObject as? LoomLayer)
+        XCTAssertTrue(reused === layer)
+        XCTAssertFalse(reused.shouldRasterize)
+    }
+
     private final class BakedSource: LoomImageSource {
         let image: CGImage
         init(image: CGImage) { self.image = image }

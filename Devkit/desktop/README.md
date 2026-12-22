@@ -97,6 +97,12 @@ The Linux check reads and operates a screen through AT-SPI in its own headless s
 python3 Tests/access/linux.py dist/LoomDesktop
 ```
 
+The Windows check does the same through UI Automation. It needs an unlocked desktop and opens a window for a few seconds, but sends no keys or clicks:
+
+```sh
+powershell -ExecutionPolicy Bypass -File Tests\access\windows.ps1 -App dist\LoomDesktop
+```
+
 ## Windows clipboard
 
 With the portable PlatformServices package beside Loom in a Telegram checkout, LoomDesktop installs the Windows general pasteboard at startup. For separate checkouts set `LOOM_PLATFORM_SERVICES` to the absolute path of that package. The package must build on Windows. The standalone demo without this dependency retains GPUI's text clipboard. The provider delegates named boards and other services to the installed platform.

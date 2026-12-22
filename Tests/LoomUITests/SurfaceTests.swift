@@ -109,6 +109,32 @@ final class SurfaceTests: XCTestCase {
         _ = window
     }
 
+    func testSpriteKitParticlesFollowTheFrameAndPlayingWithoutRebuilding() throws {
+        let (view, window) = try render("""
+        state w = 80
+        state px = 0.5
+        state on = true
+        ZStack { Particles(engine: "spritekit", birthRate: 20, x: px, y: 0.25, playing: on).frame(width: w, height: 80) }
+        """)
+        let sprite = try XCTUnwrap(view.spriteViews.values.first)
+        let scene = try XCTUnwrap(sprite.scene)
+        let emitter = try XCTUnwrap(scene.children.compactMap { $0 as? SKEmitterNode }.first)
+        XCTAssertEqual(emitter.position, CGPoint(x: 40, y: 60))
+        view.runtime.set("w", .int(200))
+        view.updateNow()
+        XCTAssertEqual(emitter.position, CGPoint(x: 100, y: 60))
+        view.runtime.set("px", .double(0.25))
+        view.runtime.set("on", .bool(false))
+        view.updateNow()
+        XCTAssertTrue(sprite.scene === scene)
+        XCTAssertEqual(emitter.position, CGPoint(x: 50, y: 60))
+        XCTAssertEqual(emitter.particleBirthRate, 0)
+        view.runtime.set("on", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(emitter.particleBirthRate, 20)
+        _ = window
+    }
+
     func testReplicatorHostsTheChildrenAndCapsTheCount() throws {
         let (view, window) = try render("""
         state on = true
@@ -571,6 +597,25 @@ final class SurfaceTests: XCTestCase {
         XCTAssertFalse(paths[3].contains(CGPoint(x: 170, y: prefix.maxY + 1)))
         XCTAssertTrue(paths[4].isEmpty)
         XCTAssertTrue(paths[6].isEmpty)
+        _ = window
+    }
+
+    func testTextRevealShowsRightToLeftTextFromTheRight() throws {
+        let (view, window) = try render("""
+        Text("שלום עולם").frame(width: 180).id("copy")
+            .keyframes(reveal: [0, 9], duration: 1)
+        """)
+        let text = try XCTUnwrap(try layer(view, "copy") as? TextLayer)
+        let box = try XCTUnwrap(text.box)
+        let origin = TextLayer.origin(box, bounds: text.bounds, inset: text.inset, align: text.align)
+        let path = box.revealPaths([1], origin: origin, bounds: text.bounds)[0]
+        func letter(_ index: Int) -> CGPoint {
+            let middle = (CTLineGetOffsetForStringIndex(box.lines[0], index, nil) + CTLineGetOffsetForStringIndex(box.lines[0], index + 1, nil)) / 2
+            return CGPoint(x: origin.x + box.origins[0].x + middle, y: text.bounds.midY)
+        }
+        XCTAssertTrue(path.contains(letter(0)))
+        XCTAssertFalse(path.contains(letter(1)))
+        XCTAssertFalse(path.contains(letter(8)))
         _ = window
     }
 }

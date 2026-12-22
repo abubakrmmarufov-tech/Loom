@@ -1,7 +1,35 @@
+import Foundation
 import XCTest
 @testable import LoomDesktop
 
 final class OptionsTests: XCTestCase {
+    func testCustomMockDoesNotInheritFixtureScenario() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let screen = folder.appendingPathComponent("fixture.loom").path
+        let customMock = folder.appendingPathComponent("custom.json").path
+        try Data(#"{"fixture":{"mock":"bundled.json","scenario":"user"}}"#.utf8)
+            .write(to: folder.appendingPathComponent("desktop.json"))
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("fixture.mock.json"))
+
+        let defaults = try Options([screen])
+        XCTAssertEqual(defaults.mock?.lastPathComponent, "bundled.json")
+        XCTAssertEqual(defaults.scenario, "user")
+
+        let adjacent = try Options([screen, "--scenario", "member"])
+        XCTAssertEqual(adjacent.mock?.lastPathComponent, "fixture.mock.json")
+        XCTAssertEqual(adjacent.scenario, "member")
+
+        let custom = try Options([screen, "--mock", customMock])
+        XCTAssertEqual(custom.mock?.lastPathComponent, "custom.json")
+        XCTAssertNil(custom.scenario)
+
+        let customScenario = try Options([screen, "--mock", customMock, "--scenario", "preview"])
+        XCTAssertEqual(customScenario.mock?.lastPathComponent, "custom.json")
+        XCTAssertEqual(customScenario.scenario, "preview")
+    }
+
     func testPreeditKeepsAtSignsInMarkedText() throws {
         let cases: [(argument: String, text: String, start: UInt32, end: UInt32)] = [
             ("@", "@", .max, .max),

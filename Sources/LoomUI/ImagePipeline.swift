@@ -340,7 +340,7 @@ public final class LoomImagePipeline: LoomImageSource {
     private func deliver(_ job: Job, _ image: CGImage?, final: Bool) {
         guard jobs[job.key] === job else { return }
         if final {
-            LoomImagePipeline.cache.set(job.key, image)
+            if image != nil { LoomImagePipeline.cache.set(job.key, image) }
             LoomImagePipeline.partial.set(job.key, nil)
             jobs[job.key] = nil
             job.cancelLoad = nil

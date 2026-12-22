@@ -73,6 +73,21 @@ final class TextGlyphPieceTests: XCTestCase {
         XCTAssertEqual(inked(empty), 0)
     }
 
+    func testUnderlinedPiecesStackPixelEqualToTheWholeText() throws {
+        for fixture in [Self.fixtures[0], Self.fixtures[2], Self.fixtures[5]] {
+            var f = fixture
+            f.font += ".underline()"
+            f.record = f.record.hasPrefix("[") ? f.record : "[\"size\": \(f.record)]"
+            let whole = try render(source(f, pieces: false), theme: .light)
+            let plain = try render(source(fixture, pieces: false), theme: .light)
+            let stacked = try render(source(f, pieces: true), theme: .light)
+            XCTAssertNotEqual(whole, plain, f.text)
+            var worst = 0
+            for i in 0 ..< whole.count { worst = max(worst, abs(Int(whole[i]) - Int(stacked[i]))) }
+            XCTAssertLessThanOrEqual(worst, 1, f.text)
+        }
+    }
+
     func testAPieceKeepsTheWholeTextFrame() throws {
         let doc = try Document(data: LoomCompiler.compile("VStack(alignment: .leading) { Text(\"Kowalski\").id(\"a\"); Text(\"Kowalski\").glyphRange(2, 3).id(\"b\") }").encoded())
         let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 100))

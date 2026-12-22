@@ -420,6 +420,7 @@ final class Screen: LoomRuntimeDelegate {
             if !menu.frame.contains(p) { painter.menu = nil }
             return loom_host_redraw()
         }
+        guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
         pressedAt = p
         pressedChild = child(p)
         for other in nested.values where other !== pressedChild { other.blur() }
@@ -1163,6 +1164,16 @@ final class Screen: LoomRuntimeDelegate {
         case "right": move(steps ? right() : selection.upperBound)
         case "home", "up", "end", "down":
             let back = name == "home" || name == "up"
+            #if os(Windows)
+            if command, edit.multiline, name == "up" || name == "down" {
+                let text = edit.text
+                let at = String.Index(utf16Offset: edit.caret, in: text)
+                let newline = back
+                    ? text[..<at].dropLast().lastIndex(where: \.isNewline)
+                    : text[at...].firstIndex(where: \.isNewline)
+                if let newline { return move(text.index(after: newline).utf16Offset(in: text)) }
+            }
+            #endif
             guard !command else { return move(back ? 0 : edit.length) }
             if name == "up" || name == "down" { return step(back ? -1 : 1) }
             move(to: layout.edge(extending ? edit.caret : back ? selection.lowerBound : selection.upperBound, end: !back))

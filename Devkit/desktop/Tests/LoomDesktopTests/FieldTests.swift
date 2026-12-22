@@ -40,4 +40,30 @@ final class FieldTests: XCTestCase {
         type("4", into: field, session)
         XCTAssertEqual(field.edit.text, "123")
     }
+
+    func testAPressOnTheTitleBarKeepsTheFieldFocused() throws {
+        let document = try LoomCompiler.compile("""
+        VStack { TextField("Name").id("name") }
+        """)
+        let size = CGSize(width: 200, height: 100), titleBar = CGPoint(x: 100, y: -10)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "name"))
+        screen.down(titleBar, button: 0, clicks: 1, modifiers: 0)
+        screen.up(titleBar, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertTrue(screen.editing)
+        screen.down(CGPoint(x: 100, y: 90), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertFalse(screen.editing)
+    }
+
+    func testAPressAroundAnEmbeddedScreenEndsItsEditing() throws {
+        let size = CGSize(width: 200, height: 100)
+        let window = try Screen(document: LoomCompiler.compile("Media(\"screen:child\").padding(20).frame(width: 200, height: 100)"), title: "", size: size, state: [:])
+        let child = try Screen(document: LoomCompiler.compile("VStack { TextField(\"Name\").id(\"name\") }"), title: "", size: size, state: [:])
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(child.focus(on: "name"))
+        window.down(CGPoint(x: 5, y: 5), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertFalse(child.editing)
+    }
 }

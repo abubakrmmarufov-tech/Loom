@@ -7079,23 +7079,40 @@ public final class LoomRuntime {
         return out
     }
 
-    private func patchSticky(_ e: Element, node: Node, items: [Value], previous: [Value], edit: LazyEdit, updateHeight: (Int) -> Void) {
+    private func patchSticky(_ e: Element, node: Node, items: [Value], previous: [Value], edit: LazyEdit, reach: Int, updateHeight: (Int) -> Void) {
         guard let sections = e.sectionRows else { return }
         let template = stickyTemplate(e.node, node)
         let p = edit.start, oldEnd = edit.oldEnd, newEnd = edit.newEnd
         var rows = StickyRows(sticky: e.stickyRows ?? [], sections: sections, fixed: e.fixedStickyRows)
         var first = p
-        rows.replace(p..<oldEnd, with: stickyRows(e, node: node, items: items, range: p..<newEnd), newEnd: newEnd)
-        var locals = rowLocals(e, node: node, item: .null, index: 0)
-        let itemSlot = locals.count - 2
-        edit.forEachAlignedChange(previous, items) { j in
-            first = min(first, j)
-            locals[itemSlot] = items[j]
-            locals[itemSlot + 1] = .int(j)
-            var header = StickyRows()
-            noteStickyRow(node, template: template, index: j, locals: locals, rows: &header)
-            rows.replace(j..<(j + 1), with: header, newEnd: j + 1)
-            updateHeight(j)
+        if reach > 0 {
+            var edited = EditedRows(reach: reach)
+            if p < oldEnd || p < newEnd {
+                rows.replace(p..<oldEnd, with: StickyRows(), newEnd: newEnd)
+                edited.replace(p..<oldEnd, newEnd: newEnd)
+            }
+            edit.forEachAlignedChange(previous, items) { j in
+                first = min(first, j)
+                edited.replace(j..<(j + 1), newEnd: j + 1)
+                updateHeight(j)
+            }
+            for range in edited.neighbourhoods(count: items.count) {
+                rows.replace(range, with: stickyRows(e, node: node, items: items, range: range), newEnd: range.upperBound)
+                first = min(first, range.lowerBound)
+            }
+        } else {
+            rows.replace(p..<oldEnd, with: stickyRows(e, node: node, items: items, range: p..<newEnd), newEnd: newEnd)
+            var locals = rowLocals(e, node: node, item: .null, index: 0)
+            let itemSlot = locals.count - 2
+            edit.forEachAlignedChange(previous, items) { j in
+                first = min(first, j)
+                locals[itemSlot] = items[j]
+                locals[itemSlot + 1] = .int(j)
+                var header = StickyRows()
+                noteStickyRow(node, template: template, index: j, locals: locals, rows: &header)
+                rows.replace(j..<(j + 1), with: header, newEnd: j + 1)
+                updateHeight(j)
+            }
         }
         updateSticky(e, from: first, structural: true) { setStickyRows(rows, on: e) }
     }
@@ -7218,9 +7235,19 @@ public final class LoomRuntime {
                 state.reflowFrom = min(state.reflowFrom, j)
                 state.reflowThrough = max(state.reflowThrough, j)
             }
-            if e.sectionRows != nil && !refreshing && !localsChanged && !stickyInputsChanged(e, node: node, changed: changed)
-                && (delta == 0 || !stickyTemplate(e.node, node).readsIndex) {
-                patchSticky(e, node: node, items: items, previous: previous, edit: edit, updateHeight: updateHeight)
+            if e.sectionRows != nil && !refreshing && !localsChanged {
+                let sticky = stickyTemplate(e.node, node)
+                let inputsChanged = stickyInputsChanged(e, node: node, changed: changed)
+                if inputsChanged || (delta != 0 && sticky.readsIndex) {
+                    if let neighbours = sticky.neighbours, !neighbours.otherDeps.intersects(changed) {
+                        patchSticky(e, node: node, items: items, previous: previous, edit: edit, reach: neighbours.reach, updateHeight: updateHeight)
+                    } else {
+                        updateSticky(e, from: 0, structural: true) { refreshSticky(e, node: node, items: items) }
+                        if hasHeightHint(e) { edit.forEachAlignedChange(previous, items, updateHeight) }
+                    }
+                } else {
+                    patchSticky(e, node: node, items: items, previous: previous, edit: edit, reach: 0, updateHeight: updateHeight)
+                }
             } else {
                 if hasHeaders {
                     updateSticky(e, from: 0, structural: true) { refreshSticky(e, node: node, items: items) }

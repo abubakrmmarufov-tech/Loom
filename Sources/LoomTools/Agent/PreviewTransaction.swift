@@ -66,7 +66,7 @@ extension LoomAgentTools {
         let started = CACurrentMediaTime()
         let session = try LoomDeveloperSession(document, context: context, registry: host.overrideLibraries, scenario: scenario,
                                                diagnostics: nil, recordCalls: true, trust: host.overrideTrust)
-        if !scenario.actions.isEmpty { try session.playScenario() }
+        try session.playScenario()
         return LoomPreviewCheck(session.view, started: started)
     }
 

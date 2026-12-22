@@ -112,7 +112,7 @@ public enum LoomFuzzDriver {
         for line in String(decoding: buffer, as: UTF8.self).split(separator: "\n") {
             if line == "done" { finished = true } else if let i = Int(line) { last = i }
         }
-        let outcome = Outcome(last: last, finished: finished, failure: hung ? "hang" : (finished || stopped ? nil : "crash"))
+        let outcome = Outcome(last: last, finished: finished, failure: hung ? "hang" : (stopped || (finished && process.terminationStatus == 0) ? nil : "crash"))
         lock.unlock()
         return outcome
     }

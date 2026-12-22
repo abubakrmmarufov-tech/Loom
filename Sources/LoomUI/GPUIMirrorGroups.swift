@@ -22,8 +22,7 @@ struct LoomGroupReach {
 
         var isUnchanged: Bool {
             guard let layer else { return true }
-            guard layer.position == position, layer.bounds == bounds, layer.isGeometryFlipped == flipped,
-                  CATransform3DIsIdentity(layer.sublayerTransform) else { return false }
+            guard layer.position == position, layer.bounds == bounds, layer.isGeometryFlipped == flipped else { return false }
             let current = layer.transform
             guard transform.map({ CATransform3DEqualToTransform($0, current) }) ?? CATransform3DIsIdentity(current) else { return false }
             return !GPUIMirror.contentsMaySpill(layer) && layer.modelShadowOpacity <= 0 || Self.spill(of: layer, bounds: bounds) == spill
@@ -49,12 +48,18 @@ struct LoomGroupReach {
     var area = CGRect.null
     var members: [Member] = []
     var loose: [Loose] = []
+
+    var isUnchanged: Bool {
+        for index in members.indices where !members[index].isUnchanged { return false }
+        return true
+    }
 }
 
 extension GPUIMirror {
     func groupStaysOutside(_ group: LoomMotionLayer, shown: CALayer, in space: GPUIMirrorSpace) -> Bool {
-        guard delay == 0, space.projection == nil, CATransform3DIsIdentity(shown.sublayerTransform) else { return false }
-        if let known = group.groupReach, !known.members.allSatisfy(\.isUnchanged) {
+        guard delay == 0, space.projection == nil,
+              shown === group && !group.modelHasSublayerTransform || CATransform3DIsIdentity(shown.sublayerTransform) else { return false }
+        if let known = group.groupReach, !known.isUnchanged {
             group.groupChanged()
             return false
         }
@@ -83,16 +88,33 @@ extension GPUIMirror {
         let masks = layer.masksToBounds
         guard masks || layer.sublayers?.isEmpty ?? true else { return false }
         let bounds = layer.bounds
+        let own = layer as? LoomMotionLayer
+        let inner = space.child(layer, of: layer, bounds: bounds, anchor: own?.modelAnchorPoint, isTransform: false, sublayerTransformIsIdentity: true).space
+        func misses(_ area: CGRect) -> Bool {
+            let rect = inner.rect(area)
+            return Self.isFinite(rect) && !rect.insetBy(dx: -1, dy: -1).intersects(space.clip)
+        }
         var area = bounds
         if !masks {
+            if own == nil, kind == .plain, let widest = Self.widestOverflow(of: layer, bounds: bounds), misses(widest) { return true }
             if let contents = Self.overflow(of: layer, shown: layer, bounds: bounds) { area = area.union(contents) }
             if let shape = layer as? CAShapeLayer, let path = shape.path, !path.isEmpty {
                 let width = shape.lineWidth * max(1, shape.miterLimit)
                 area = area.union(path.boundingBoxOfPath.insetBy(dx: -width, dy: -width))
             }
         }
-        let rect = space.child(layer, of: layer, bounds: bounds, isTransform: false, sublayerTransformIsIdentity: true).space.rect(area)
-        return Self.isFinite(rect) && !rect.insetBy(dx: -1, dy: -1).intersects(space.clip)
+        return misses(area)
+    }
+
+    static func widestOverflow(of layer: CALayer, bounds: CGRect) -> CGRect? {
+        guard let contents = layer.contents else { return bounds }
+        guard CFGetTypeID(contents as AnyObject) == CGImage.typeID else { return nil }
+        let image = contents as! CGImage
+        let part = layer.contentsRect, density = max(0.01, layer.contentsScale)
+        let width = CGFloat(image.width) * part.width / density, height = CGFloat(image.height) * part.height / density
+        guard width > 0, height > 0 else { return nil }
+        let ratio = max(1, bounds.width / width, bounds.height / height)
+        return bounds.insetBy(dx: -max(0, width * ratio - bounds.width), dy: -max(0, height * ratio - bounds.height))
     }
 
     private static func isShown(_ layer: CALayer, below group: CALayer) -> Bool {
@@ -119,13 +141,13 @@ extension GPUIMirror {
         for layer in group.sublayers ?? [] {
             let hidden = layer.isHidden || layer.opacity <= 0.001
             guard !hidden, let own = layer as? LoomMotionLayer, !moves(own), kind(of: own) == .plain,
-                  CATransform3DIsAffine(own.transform), CATransform3DIsIdentity(own.sublayerTransform) else {
+                  CATransform3DIsAffine(own.transform), !own.modelHasSublayerTransform else {
                 reach.loose.append(.init(layer: layer, place: space.local, moving: !hidden && layer.animationKeys() != nil))
                 continue
             }
             let member = LoomGroupReach.Member(own)
             let area = member.spill.map(member.bounds.union) ?? member.bounds
-            let place = space.child(own, of: group, bounds: member.bounds, isTransform: false, sublayerTransformIsIdentity: true).space
+            let place = space.child(own, of: group, bounds: member.bounds, anchor: own.modelAnchorPoint, isTransform: false, sublayerTransformIsIdentity: true).space
             let rect = place.rect(area)
             guard Self.isFinite(rect) else {
                 reach.loose.append(.init(layer: layer, place: space.local, moving: false))

@@ -423,8 +423,8 @@ struct SVGBuilder {
         if let v = p["color"], v != "inherit", let col = SVGBuilder.color(v, current: parent.color) { s.color = col }
         if let v = p["fill"], v != "inherit" { s.fill = paint(v, current: s.color) }
         if let v = p["fill-opacity"], let f = SVGBuilder.fraction(v) { s.fillOpacity = f }
-        if let v = p["fill-rule"] { s.evenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
-        if let v = p["clip-rule"] { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
+        if let v = p["fill-rule"], v != "inherit" { s.evenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
+        if let v = p["clip-rule"], v != "inherit" { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
         if let v = p["stroke"], v != "inherit" { s.stroke = paint(v, current: s.color) }
         if let v = p["stroke-opacity"], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
@@ -473,7 +473,7 @@ struct SVGBuilder {
             }
         }
         if let v = p["stroke-dashoffset"], let f = length(v, axis: 2) { s.dashOffset = Float(f) }
-        if let v = p["visibility"] {
+        if let v = p["visibility"], v != "inherit" {
             let trimmed = v.trimmingCharacters(in: .whitespaces)
             s.visible = trimmed != "hidden" && trimmed != "collapse"
         }
@@ -628,7 +628,9 @@ struct SVGBuilder {
         if let open = lower.firstIndex(of: "("), lower.hasSuffix(")") {
             let fn = lower[..<open]
             let body = lower[lower.index(after: open)..<lower.index(before: lower.endIndex)]
-            let parts = body.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" }).map { String($0) }
+            let parts = body.unicodeScalars.split(whereSeparator: {
+                $0 == "," || $0 == "/" || $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\u{000C}"
+            }).map(String.init)
             guard parts.count >= 3 else { return nil }
             func channel(_ s: String, _ scale: Double) -> Double? {
                 if s.hasSuffix("%") { return Double(s.dropLast()).map { $0 / 100 * scale } }

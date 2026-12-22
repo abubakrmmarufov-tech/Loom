@@ -160,9 +160,9 @@ final class GPUIMirrorResources {
 
     func text(_ text: GPUIText) -> GPUIResource {
         let key = ObjectIdentifier(text)
-        if let entry = texts[key] {
-            texts[key]?.lastFrame = frame
-            return entry.resource
+        if let index = texts.index(forKey: key) {
+            texts.values[index].lastFrame = frame
+            return texts.values[index].resource
         }
         let entry = TextEntry(text: text, resource: Self.makeHandle(), lastFrame: frame)
         texts[key] = entry

@@ -287,8 +287,10 @@ public final class LoomSnapshotImages: LoomImageSource {
 public enum LoomWindowPop {
     public static let scale: CGFloat = 1.04
     static let key = "loom.windowPop"
+    private static let hides = NSMapTable<NSWindow, NSObject>.weakToStrongObjects()
 
     public static func show(_ window: NSWindow, content: NSView?, fade: Double = 0.2, scaleDuration: Double = 0.3) {
+        hides.removeObject(forKey: window)
         window.alphaValue = 0
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
@@ -301,13 +303,18 @@ public enum LoomWindowPop {
 
     public static func hide(_ window: NSWindow, content: NSView?, duration: Double = 0.3, completion: (() -> Void)? = nil) {
         if let content, !LoomOverlayWindow.reducesMotion() { scaleCenter(content, from: 1, to: scale, duration: duration, holds: true) }
+        let hiding = NSObject()
+        hides.setObject(hiding, forKey: window)
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             window.animator().alphaValue = 0
         }, completionHandler: {
-            window.orderOut(nil)
-            window.alphaValue = 1
-            content?.layer?.removeAnimation(forKey: key)
+            if hides.object(forKey: window) === hiding {
+                hides.removeObject(forKey: window)
+                window.orderOut(nil)
+                window.alphaValue = 1
+                content?.layer?.removeAnimation(forKey: key)
+            }
             completion?()
         })
     }

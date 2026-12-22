@@ -394,6 +394,21 @@ final class WindowTransitionTests: XCTestCase {
         XCTAssertEqual(pop.duration, 0.3)
     }
 
+    func testShowingDuringAHideKeepsTheWindowOnScreen() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        windows.append(window)
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        content.wantsLayer = true
+        window.contentView = content
+        window.orderFront(nil)
+        let done = expectation(description: "hide finished")
+        LoomWindowPop.hide(window, content: content, duration: 0.05) { done.fulfill() }
+        LoomWindowPop.show(window, content: content, fade: 0.01, scaleDuration: 0.01)
+        wait(for: [done], timeout: 2)
+        XCTAssertTrue(window.isVisible)
+    }
+
     func testBeforeNextWaitRunsOnceAfterTheCurrentTurn() {
         var runs = 0
         LoomOverlayWindow.beforeNextWait { runs += 1 }

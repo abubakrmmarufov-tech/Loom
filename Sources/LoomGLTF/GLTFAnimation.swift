@@ -212,7 +212,8 @@ struct GLTFAnimationSet {
                 for k in 1 ..< s.times.count {
                     let gap = s.times[k] - s.times[k - 1]
                     guard gap > 0 else { continue }
-                    ts.append(s.times[k] - min(1e-4, gap * 0.5))
+                    let stepTime = s.times[k]
+                    ts.append(min(stepTime.nextDown, stepTime - min(1e-4, gap * 0.5)))
                 }
             }
         }

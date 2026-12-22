@@ -778,10 +778,11 @@ public final class LayoutEngine {
                 y += h
                 w = max(w, cs.width)
             }
+            let contentHeight = y + e.contentInsetBottom
             if place {
                 let oldMax = max(0, e.contentSize.height - e.frame.height)
                 let over = e.elasticOffsets ? (priorOffset < 0 ? priorOffset : max(0, priorOffset - oldMax)) : 0
-                e.contentSize = CGSize(width: w, height: y + e.contentInsetBottom + e.storedStyle.padding.vertical)
+                e.contentSize = CGSize(width: w, height: contentHeight + padding.vertical)
                 let maxY = max(0, e.contentSize.height - e.frame.height)
                 if over < 0 {
                     e.scrollOffset.y = over
@@ -794,7 +795,7 @@ public final class LayoutEngine {
                     if bottom && e.scrollOffset.y >= maxY - 0.5 { e.sticksToBottom = true }
                 }
             }
-            return CGSize(width: inner.width.isFinite ? inner.width : w, height: inner.height.isFinite ? inner.height : y)
+            return CGSize(width: inner.width.isFinite ? inner.width : w, height: inner.height.isFinite ? inner.height : contentHeight)
         case .hscroll where e.storedStyle.pager:
             return pager(e, inner, place: place, origin: origin)
         case .hscroll:

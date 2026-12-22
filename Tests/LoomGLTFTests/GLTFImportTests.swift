@@ -231,6 +231,19 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertThrowsError(try GLTFImporter.payload(from: w.glb(), options: options))
     }
 
+    func testStepAtLongTimestampRetainsHoldKey() throws {
+        var w = triangleWriter()
+        let input = w.floats([0, 3000], type: "SCALAR", minMax: true)
+        let positions = w.floats([0, 0, 0, 1, 0, 0], type: "VEC3")
+        w.animations = [[
+            "samplers": [["input": input, "output": positions, "interpolation": "STEP"]],
+            "channels": [["sampler": 0, "target": ["node": 0, "path": "translation"]]],
+        ]]
+        let track = try XCTUnwrap(GLTFImporter.payload(from: w.glb()).animations.first?.tracks.first)
+        XCTAssertEqual(track.times, [0, Float(3000).nextDown, 3000])
+        XCTAssertEqual(track.translations, [0, 0, 0, 0, 0, 0, 1, 0, 0])
+    }
+
     func testCappedAnimationSamplingSkipsSourceKeys() throws {
         var w = triangleWriter()
         let input = w.floats((0 ... 12).map(Float.init), type: "SCALAR")

@@ -156,12 +156,16 @@ public struct LoomTransform: Hashable, Sendable {
             return LoomTransform(a: ia, b: ib, c: ic, d: id,
                                  tx: -(ia * tx + ic * ty), ty: -(ib * tx + id * ty))
         }
-        return LoomTransform(
-            a: d / determinant,
-            b: -b / determinant,
-            c: -c / determinant,
-            d: a / determinant,
-            tx: (c * ty - d * tx) / determinant,
-            ty: (b * tx - a * ty) / determinant)
+        let ia = d / determinant, ib = -b / determinant
+        let ic = -c / determinant, id = a / determinant
+        func translation(_ numerator: CGFloat, _ first: CGFloat, _ second: CGFloat) -> CGFloat {
+            if !numerator.isFinite && tx.isFinite && ty.isFinite {
+                let result = -(first * tx + second * ty)
+                if result.isFinite { return result }
+            }
+            return numerator / determinant
+        }
+        return LoomTransform(a: ia, b: ib, c: ic, d: id,
+                             tx: translation(c * ty - d * tx, ia, ic), ty: translation(b * tx - a * ty, ib, id))
     }
 }

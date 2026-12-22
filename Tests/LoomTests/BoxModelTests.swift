@@ -30,6 +30,23 @@ final class BoxModelTests: XCTestCase {
         return found!
     }
 
+    func testNaturalScrollHeightIncludesBothContentInsets() throws {
+        let root = try layout("""
+        VStack(spacing: 0) {
+            ScrollView {
+                Rect().frame(height: 30).id("row")
+            }.contentInsets(top: 4, bottom: 6).padding(v: 5).id("scroll")
+            Rect().frame(height: 10).id("footer")
+        }
+        """, CGSize(width: 200, height: CGFloat.infinity))
+        let scroll = find(root, "scroll")
+        XCTAssertEqual(find(root, "row").frame.minY, 9)
+        XCTAssertEqual(scroll.frame.height, 50)
+        XCTAssertEqual(scroll.contentSize.height, 50)
+        XCTAssertEqual(scroll.maxScrollOffset, 0)
+        XCTAssertEqual(find(root, "footer").frame.minY, 50)
+    }
+
     func testWrapRemeasuresFillChildWhenMarginsForceANewRow() throws {
         let root = try layout("""
         Wrap(spacing: 4) {

@@ -196,7 +196,8 @@ public enum LoomCompletion {
     public static func complete(_ source: String, cursor: Int, data: LoomCompletionData) -> (range: NSRange, items: [LoomCompletionItem]) {
         let ns = source as NSString
         let cursor = max(0, min(cursor, ns.length))
-        let inString = isInsideString(ns, cursor)
+        let context = cursorContext(ns, cursor)
+        let inString = context == .string
         var start = cursor
         while start > 0, let scalar = Unicode.Scalar(ns.character(at: start - 1)),
               isIdentScalar(scalar) || (scalar == "." && inString) {
@@ -206,7 +207,7 @@ public enum LoomCompletion {
         let range = NSRange(location: start, length: cursor - start)
         let before = start > 0 ? Character(Unicode.Scalar(ns.character(at: start - 1)) ?? " ") : " "
 
-        if isInsideComment(ns, cursor) { return (range, []) }
+        if context == .comment { return (range, []) }
 
         if inString {
             let strStart = stringStartBefore(ns, cursor)
@@ -785,67 +786,117 @@ public enum LoomCompletion {
         return nil
     }
 
-    static func isInsideString(_ ns: NSString, _ cursor: Int) -> Bool {
-        var lineStart = cursor
-        while lineStart > 0 && ns.character(at: lineStart - 1) != 10 { lineStart -= 1 }
-        var inString = false
-        var interpolationStack: [Int] = []
-        var i = lineStart
-        while i < cursor {
+    private enum ScanRegion {
+        case code
+        case interpolation(Int)
+        case quotedString
+        case rawString
+        case lineComment
+        case blockComment
+    }
+
+    private enum CursorContext {
+        case code
+        case string
+        case comment
+    }
+
+    private static func cursorContext(_ ns: NSString, _ cursor: Int) -> CursorContext {
+        let limit = max(0, min(cursor, ns.length))
+        var stack: [ScanRegion] = [.code]
+        var i = 0
+        while i < limit {
             let c = ns.character(at: i)
-            if inString {
-                if c == 92 && i + 1 < cursor {
-                    let next = ns.character(at: i + 1)
-                    if next == 40 {
-                        interpolationStack.append(1)
-                        inString = false
-                        i += 2
-                        continue
-                    }
+            let next: unichar = i + 1 < limit ? ns.character(at: i + 1) : 0
+            switch stack[stack.count - 1] {
+            case .code:
+                if c == 47 && next == 47 {
+                    stack.append(.lineComment)
                     i += 2
                     continue
                 }
-                if c == 34 { inString = false }
-            } else {
-                if !interpolationStack.isEmpty {
-                    if c == 40 {
-                        interpolationStack[interpolationStack.count - 1] += 1
-                    } else if c == 41 {
-                        interpolationStack[interpolationStack.count - 1] -= 1
-                        if interpolationStack.last == 0 {
-                            interpolationStack.removeLast()
-                            inString = true
-                        }
-                    } else if c == 34 {
-                        inString = true
+                if c == 47 && next == 42 {
+                    stack.append(.blockComment)
+                    i += 2
+                    continue
+                }
+                if c == 34 {
+                    if i + 2 < limit && next == 34 && ns.character(at: i + 2) == 34 {
+                        stack.append(.rawString)
+                        i += 3
+                        continue
                     }
-                } else {
-                    if c == 47 && i + 1 < cursor && ns.character(at: i + 1) == 47 { return false }
-                    if c == 34 { inString = true }
+                    stack.append(.quotedString)
+                }
+            case let .interpolation(depth):
+                if c == 47 && next == 47 {
+                    stack.append(.lineComment)
+                    i += 2
+                    continue
+                }
+                if c == 47 && next == 42 {
+                    stack.append(.blockComment)
+                    i += 2
+                    continue
+                }
+                if c == 34 {
+                    if i + 2 < limit && next == 34 && ns.character(at: i + 2) == 34 {
+                        stack.append(.rawString)
+                        i += 3
+                        continue
+                    }
+                    stack.append(.quotedString)
+                } else if c == 40 {
+                    stack[stack.count - 1] = .interpolation(depth + 1)
+                } else if c == 41 {
+                    if depth > 1 {
+                        stack[stack.count - 1] = .interpolation(depth - 1)
+                    } else {
+                        stack.removeLast()
+                    }
+                }
+            case .quotedString:
+                if c == 92 {
+                    if i + 1 < limit {
+                        if next == 40 { stack.append(.interpolation(1)) }
+                        i += 2
+                        continue
+                    }
+                } else if c == 34 {
+                    stack.removeLast()
+                }
+            case .rawString:
+                if c == 34 && i + 2 < limit && next == 34 && ns.character(at: i + 2) == 34 {
+                    stack.removeLast()
+                    i += 3
+                    continue
+                }
+            case .lineComment:
+                if c == 10 {
+                    stack.removeLast()
+                }
+            case .blockComment:
+                if c == 42 && next == 47 {
+                    stack.removeLast()
+                    i += 2
+                    continue
                 }
             }
             i += 1
         }
-        return inString
+        switch stack[stack.count - 1] {
+        case .quotedString, .rawString: return .string
+        case .lineComment, .blockComment: return .comment
+        case .code, .interpolation: return .code
+        }
+    }
+
+    static func isInsideString(_ ns: NSString, _ cursor: Int) -> Bool {
+        cursorContext(ns, cursor) == .string
     }
 
     static func isInsideComment(_ ns: NSString, _ cursor: Int) -> Bool {
-        var lineStart = cursor
-        while lineStart > 0 && ns.character(at: lineStart - 1) != 10 { lineStart -= 1 }
-        var inString = false
-        var i = lineStart
-        while i < cursor {
-            let c = ns.character(at: i)
-            if inString {
-                if c == 92 { i += 2; continue }
-                if c == 34 { inString = false }
-            } else {
-                if c == 34 { inString = true }
-                else if c == 47 && i + 1 < cursor && ns.character(at: i + 1) == 47 { return true }
-            }
-            i += 1
-        }
-        return false
+        cursorContext(ns, cursor) == .comment
     }
 
     static func stringStartBefore(_ ns: NSString, _ cursor: Int) -> Int {

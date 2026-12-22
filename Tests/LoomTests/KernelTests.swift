@@ -132,6 +132,36 @@ final class KernelTests: XCTestCase {
         XCTAssertEqual(steps, 0)
     }
 
+    func testKernelKeepsConstantsThatAreEqualButNotIdentical() throws {
+        func exact(_ value: Value) -> [String] {
+            switch value {
+            case let .double(number): return [String(number.bitPattern, radix: 16)]
+            case let .string(text): return [text.utf8.map { String($0, radix: 16) }.joined(separator: " ")]
+            case let .list(items): return items.flatMap { exact($0) }
+            default: return []
+            }
+        }
+        let pairs: [(Value, Value)] = [(.string("\u{E9}"), .string("e\u{301}")), (.double(0), .double(-0.0))]
+        for (first, second) in pairs {
+            let choice = Expr(code: [.local(0), .jumpIfFalse(4), .push(first), .jump(5), .push(second)])
+            let list = Expr(code: [.push(first), .push(second), .local(0), .makeList(3)])
+            let program = [choice, list]
+            for index in program.indices {
+                for speculate in [true, false] {
+                    let kernel = try XCTUnwrap(Kernel.build(index, program, speculate: speculate))
+                    for flag in [true, false] {
+                        let expected = index == 0 ? exact(flag ? first : second) : exact(first) + exact(second)
+                        let interpreted = VM.eval(program[index], slots: [], locals: [.bool(flag)], env: nil, program: program)
+                        XCTAssertEqual(exact(interpreted), expected)
+                        var steps = 0
+                        let result = try XCTUnwrap(kernel.run([], ValueBuffer([.bool(flag)]), nil, program, &steps))
+                        XCTAssertEqual(exact(result), expected, "expr \(index) flag \(flag)")
+                    }
+                }
+            }
+        }
+    }
+
     func testContainsHandlesChangingKeysWithinFilter() throws {
         let predicate = Expr(code: [.local(0), .push(.int(7)), .call(.contains, 2)])
         let filter = Expr(code: [.slot(0), .each(.filter, 0, 0)])

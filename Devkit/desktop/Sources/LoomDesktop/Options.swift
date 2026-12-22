@@ -150,8 +150,10 @@ struct Options {
         let shared = folder.appendingPathComponent("desktop.json")
         if let own = try Self.defaults(shared)[self.screen.deletingPathExtension().lastPathComponent] {
             title = own.title
-            if mock == nil, let name = own.mock, scenario == nil { mock = folder.appendingPathComponent(name) }
-            scenario = scenario ?? own.scenario
+            if mock == nil {
+                if let name = own.mock, scenario == nil { mock = folder.appendingPathComponent(name) }
+                scenario = scenario ?? own.scenario
+            }
             background = own.background
             if let theme = own.theme, !arguments.contains("--theme") { themeName = theme }
             if size == nil, let width = own.width, let height = own.height { size = CGSize(width: width, height: height) }

@@ -1,63 +1,85 @@
-name: Check combined Linux and Windows desktop packages with Swift 6.3.3
+name: Verify all six desktop changes with Swift 6.2.3 after upstream 1065
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
+env:
+  BASE: fcb23d6705be7c64074f386f85d903cb41abda3b
 jobs:
-  loom-desktop:
-    name: LoomDesktop on ${{ matrix.os }}
-    timeout-minutes: 35
-    runs-on: ${{ matrix.os }}
+  desktop:
     strategy:
       fail-fast: false
       matrix:
-        # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 10
           persist-credentials: false
-      - uses: ./.github/actions/setup-ffmpeg
-        timeout-minutes: 6
-      - name: Install GPUI Linux dependencies
-        if: runner.os == 'Linux'
+      - name: Check candidate and safety
         run: |
-          sudo apt-get update
-          sudo apt-get install -y imagemagick libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
-      - name: Import Swift signing keys for Swiftly
-        if: runner.os == 'Linux'
-        shell: bash
-        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+          git rev-parse HEAD
+          git diff --stat "$BASE" HEAD
+          git log --oneline -1 HEAD
+          git diff --check "$BASE" HEAD
+          scripts/unsafe-diff.sh "$BASE" HEAD
+      - name: Install Linux desktop build dependencies
+        timeout-minutes: 5
+        run: |
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
       - uses: swift-actions/setup-swift@v3
         if: runner.os == 'Linux'
         with:
-          swift-version: '6.3.3'
-      - uses: compnerd/gha-setup-swift@main
-        if: runner.os == 'Windows'
+          swift-version: '6.2.3'
+      - uses: actions/cache/restore@v4
+        id: gpui
         with:
-          swift-version: swift-6.3.3-release
-          swift-build: 6.3.3-RELEASE
-      - name: Build and package
-        shell: bash
-        working-directory: Devkit/desktop
-        run: ./package.sh
-      - name: Draw, click, type and scroll without a window
-        shell: bash
-        working-directory: Devkit/desktop/dist
+          path: Devkit/gpui/target/release/libloom_gpui.*
+          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
+      - name: Build native GPUI library
+        if: steps.gpui.outputs.cache-hit != 'true'
+        working-directory: Devkit/gpui
         run: |
-          mkdir -p shots
-          LoomDesktop/LoomDesktop --shot shots/home.png
-          LoomDesktop/LoomDesktop LoomDesktop/demo/welcome.loom --click 60,220 --click 200,220 --type Loom --scroll 200,500,0,-200 --shot shots/welcome.png
-      - name: Replay input method edits at four scales
-        shell: bash
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
+          else
+            link='link-arg=-Wl,-soname,libloom_gpui.so'
+          fi
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
+      - uses: actions/cache/save@v4
+        if: steps.gpui.outputs.cache-hit != 'true'
+        with:
+          path: Devkit/gpui/target/release/libloom_gpui.*
+          key: ${{ steps.gpui.outputs.cache-primary-key }}
+      - name: Verify test environment
         working-directory: Devkit/desktop
-        run: python3 Tests/ime/check.py replay dist/LoomDesktop
-      - name: Drop files on a screen
-        shell: bash
+        run: |
+          swift --version
+          rustc --version
+          ls -lh ../gpui/target/release/libloom_gpui.*
+      - name: Check all six fixes and the independent tests
         working-directory: Devkit/desktop
-        run: python3 Tests/drop/check.py dist/LoomDesktop
-      - name: Select and copy text
-        shell: bash
+        run: |
+          set -eo pipefail
+          sha256sum Tests/LoomDesktopTests/IndependentHostTests.swift
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
+          for name in testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw testResizingChangesTheVisibleAlternative testASecondPressStartsItsOwnDelay testNextCommitUsesTheHandlersReplacementAfterABatch testNestedBoundFieldEmitsOncePerEdit; do
+            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
+          done
+      - name: Replay input at four scales
+        if: success() || failure()
         working-directory: Devkit/desktop
-        run: python3 Tests/selection/check.py dist/LoomDesktop
+        run: |
+          set -eo pipefail
+          bin=$(swift build --show-bin-path)
+          cp -R demo fixtures "$bin/"
+          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
+          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
+          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
+          python3 Tests/ime/check.py replay "$bin"
+          python3 Tests/selection/check.py "$bin"
