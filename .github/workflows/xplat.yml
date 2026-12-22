@@ -1,104 +1,38 @@
-name: Check one shared resize regression before and after the desktop lifecycle fix
+name: Build LoomUI with Xcode 26.2 and test viewport and glass code
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
-env:
-  BASE: 0f9d6934cb4f8069aa366c4fb988f11cc0f71d9c
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  mac:
+    runs-on: macos-26-intel
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 10
+          fetch-depth: 6
           persist-credentials: false
-      - name: Check candidate and safety
+      - name: Select Xcode 26.2 and apply the one-line prerequisite separately
         run: |
-          git rev-parse HEAD
-          git diff --stat "$BASE" HEAD
-          git log --oneline -1 HEAD
-          git diff --check "$BASE" HEAD
-          scripts/unsafe-diff.sh "$BASE" HEAD
-      - name: Install Linux desktop build dependencies
-        timeout-minutes: 5
-        run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
-          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.2.3'
-      - uses: actions/cache/restore@v4
-        id: gpui
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
-      - name: Build native GPUI library
-        if: steps.gpui.outputs.cache-hit != 'true'
-        working-directory: Devkit/gpui
-        run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
-          else
-            link='link-arg=-Wl,-soname,libloom_gpui.so'
-          fi
-          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
-      - uses: actions/cache/save@v4
-        if: steps.gpui.outputs.cache-hit != 'true'
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: ${{ steps.gpui.outputs.cache-primary-key }}
-      - name: Verify test environment
-        working-directory: Devkit/desktop
-        run: |
+          set -eo pipefail
+          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          xcodebuild -version
           swift --version
-          rustc --version
-          ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Test only the rebased appearance PR
+          test "$(git rev-parse HEAD^2)" = aa64da04be988b84d0401a27c92de99a1b4fccff
+          git diff --check HEAD^2^ HEAD^2
+          scripts/unsafe-diff.sh HEAD^2^ HEAD^2
+          git diff --stat HEAD^2^ HEAD^2
+          git restore --source=HEAD^2 --staged --worktree -- .
+          git diff --exit-code HEAD^2
+          git restore --source=HEAD --staged --worktree -- Sources/LoomUI/GPUIMirror.swift
+          git diff HEAD^2
+          test "$(git diff --name-only HEAD^2)" = Sources/LoomUI/GPUIMirror.swift
+      - name: Compile the Mac target
+        run: swift build --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+      - name: Check the touched Mac features
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 1055ac30445b7d7895ddea90ccf7f25f7b5eda1f
-          git restore --source="$BASE" -- Devkit/desktop Sources Tests
-          git restore --source=HEAD^2 -- Devkit/desktop/Tests/LoomDesktopTests/{AppearanceTests,HostTests}.swift
-          if (cd Devkit/desktop && swift test --filter 'AppearanceTests|testOnlyTheChosenAlternativeAppearsOnDesktop') 2>&1 | tee "$RUNNER_TEMP/old.log"; then
-            echo "The old host unexpectedly passed"
-            exit 1
-          fi
-          for name in testRootAppearsOnceAndCanCreateAnotherView testRemovalRunsBeforeTheReplacementAppears testLazyRowsReportOnlyRemovedAndAddedKeys testOnlyTheChosenAlternativeAppearsOnDesktop; do
-            grep -E "$name.*failed" "$RUNNER_TEMP/old.log"
-          done
-          git restore --source=HEAD^2 -- Devkit/desktop Sources Tests
-          git diff --exit-code HEAD^2 -- Devkit/desktop Sources Tests
-          (cd Devkit/desktop && swift test --filter LoomDesktopTests) 2>&1 | tee "$RUNNER_TEMP/rebase.log"
-          grep -E 'testOnlyTheChosenAlternativeAppearsOnDesktop.*passed' "$RUNNER_TEMP/rebase.log"
-          grep -E 'testRemovalRunsBeforeTheReplacementAppears.*passed' "$RUNNER_TEMP/rebase.log"
-          git restore --source=HEAD -- Devkit/desktop Sources Tests
-      - name: Check all six fixes and the independent tests
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          sha256sum Tests/LoomDesktopTests/{Independent*,LifecycleChallengeTests}.swift
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
-          for name in testConditionalRowsMatchPlainStack testReentrantHandlersSettleWithoutLossOrDuplicates testLostReleaseAndDrag testLostReleaseWithPendingTimer testOnlyTheChosenAlternativeAppearsOnDesktop testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw testASecondPressStartsItsOwnDelay testNextCommitUsesTheHandlersReplacementAfterABatch testNestedBoundFieldEmitsOncePerEdit; do
-            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
-          done
-      - name: Replay input at four scales
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          cp -R demo fixtures "$bin/"
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
-          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
-          python3 Tests/ime/check.py replay "$bin"
-          python3 Tests/selection/check.py "$bin"
+          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'ViewportImageTests|GlassWaveTests|GPUIMirrorTests.testContentsGravity' 2>&1 | tee "$RUNNER_TEMP/results.log"
+          grep -E 'testHostedFlightAnimatesViewportContentsRectWithoutSnapping.*passed' "$RUNNER_TEMP/results.log"
+          grep -E 'testSlotsNeverOverlapAndMapsShareARow.*passed' "$RUNNER_TEMP/results.log"
