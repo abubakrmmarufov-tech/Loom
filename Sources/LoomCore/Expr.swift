@@ -1692,6 +1692,6 @@ public enum VM {
             c = ColorRef.withOpacity(c, o)
         }
         let s = c.string
-        return s.utf8.count <= ColorRef.maxLength ? .string(s) : .null
+        return ColorRef.fits(s) ? .string(s) : .null
     }
 }

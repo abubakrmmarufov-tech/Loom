@@ -336,6 +336,32 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertEqual(reset, 0.0...1.0)
     }
 
+    func testGroupedBarPreviewFitsTheVisibleStack() throws {
+        let sample = sampleData()
+        let view = try mount("""
+        state x = []
+        state series = []
+        VStack {
+            ChartPreview(type: .bars, series: series, x: x).id("grouped")
+            ChartPreview(type: .stackedBars, series: series, x: x).id("stacked")
+        }
+        """, state: ["x": sample.x, "series": sample.series])
+        let grouped = try XCTUnwrap(view.element(id: "grouped")?.renderObject as? ChartPreviewLayer)
+        let stacked = try XCTUnwrap(view.element(id: "stacked")?.renderObject as? ChartPreviewLayer)
+        func pixels(_ preview: ChartPreviewLayer) throws -> Data {
+            let plot = try XCTUnwrap(preview.sublayers?.first?.sublayers?.first)
+            let image = try XCTUnwrap(plot.contents as! CGImage?)
+            return try XCTUnwrap(image.dataProvider?.data as Data?)
+        }
+        let all = try pixels(grouped)
+        XCTAssertEqual(all, try pixels(stacked))
+        grouped.applyInteractiveVisible(["y0", "y2"])
+        stacked.applyInteractiveVisible(["y0", "y2"])
+        let filtered = try pixels(grouped)
+        XCTAssertNotEqual(filtered, all)
+        XCTAssertEqual(filtered, try pixels(stacked))
+    }
+
     func testChartAndPreviewShareNormalizedSamples() throws {
         let sample = sampleData()
         let view = try mount("""

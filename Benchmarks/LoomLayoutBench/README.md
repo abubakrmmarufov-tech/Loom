@@ -58,6 +58,27 @@ Each frame index takes its median over the runs, and the percentiles are over th
 
 Not measured: the window server's time to composite Core Animation layers, which belongs to another process. `effectLayers` is the hint; use Instruments' Animation Hitches for the rest.
 
+## Mirror stages
+
+`--backend gpui` also prints p50, p95 and p99 of each stage of the layer mirror, for the scripted frames and for the same screen at rest. For a chat, after `bash Devkit/gpui/build.sh`:
+
+```sh
+swift run LoomLayoutBench --backend gpui --scenario chat-rich-text
+```
+
+The times are microseconds. The measurement takes less than a minute, after the first Release build.
+
+- **copying**: walking the layer tree. **recording**: writing the display list. Both are wall time on the main thread, and together they are `mirrorMs`.
+- **encoding**: preparing the scene and encoding it for Metal, as CPU time of the renderer thread, so waiting for a drawable does not count. A frame that the renderer did not draw, because nothing changed, counts as 0; the number of drawn frames follows.
+- **scrolling** takes copying and recording from the median over the runs of each frame, and encoding from the frames of all runs. **still** comes from as many frames after the warm-up run, once the script has stopped and the screen has settled. It is left out for a screen where something keeps playing.
+
+The JSON has the same numbers in `mirrorStages` and `stillMirrorStages`. The mirror compiles only in Debug builds and with `LOOM_BENCH=1`. This counts its symbols in any other Release build and prints 0:
+
+```sh
+swift build -c release --target LoomUI
+nm .build/release/LoomUI.build/*.o | grep -v '\.o:$' | grep -cE 'GPUIMirror|LoomGPUI|LoomBenchDriver'
+```
+
 ## Present times
 
 `frameMs` is work, not what the display showed. On a Mac with a 120 Hz built-in display, this scrolls a chat list and a chat history in a real window on both backends:

@@ -2059,9 +2059,12 @@ final class Renderer {
             }
             return a
         }
-        var lo = max(0, lower((horizontal ? v.minX : v.minY) - margin - pad) - 1)
+        let mirrored = e.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width : nil }
+        let near = mirrored.map { $0 - v.maxX } ?? (horizontal ? v.minX : v.minY)
+        let far = mirrored.map { $0 - v.minX } ?? (horizontal ? v.maxX : v.maxY)
+        var lo = max(0, lower(near - margin - pad) - 1)
         if e.isLazyGrid, lo < offsets.count { lo = e.gridRowStart(lo) }
-        let hi = min(offsets.count, lower((horizontal ? v.maxX : v.maxY) + margin - pad) + 1)
+        let hi = min(offsets.count, lower(far + margin - pad) + 1)
         return lo..<max(lo, hi)
     }
 

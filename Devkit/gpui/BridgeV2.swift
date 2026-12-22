@@ -69,6 +69,7 @@ private final class MetalThread {
     private var tasks = [() -> Void]()
     private var pending = [UInt64: Int]()
     private var failed = Set<UInt64>()
+    private var encodingTimes = [UInt64: [Double]]()
 
     init() {
         let thread = Thread { [self] in
@@ -102,8 +103,10 @@ private final class MetalThread {
             let remaining = (pending[surface] ?? 1) - 1
             pending[surface] = remaining > 0 ? remaining : nil
             condition.unlock()
+            let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             let ok = remaining == 0 ? loom_gpui_v2_submit(surface, data as CFData)
                                     : loom_gpui_v2_resources(surface, data as CFData)
+            if remaining == 0 { encodingTimes[surface]?.append(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started) / 1e6) }
             if !ok {
                 condition.lock()
                 failed.insert(surface)
@@ -121,9 +124,17 @@ private final class MetalThread {
         return pending[surface, default: 0] < 3
     }
 
+    func takeEncodingTimes(_ surface: UInt64) -> [Double] {
+        sync { [self] in
+            defer { encodingTimes[surface] = [] }
+            return encodingTimes[surface] ?? []
+        }
+    }
+
     func destroy(_ surface: UInt64) {
         enqueue { [self] in
             loom_gpui_v2_destroy(surface)
+            encodingTimes[surface] = nil
             CATransaction.flush()
             condition.lock()
             failed.remove(surface)
@@ -160,6 +171,9 @@ extension BridgeV2 {
                 var values = [Double](repeating: 0, count: 11)
                 return loom_gpui_v2_statistics_read(id.uint64Value, &values, values.count) ? values : nil
             } as [Double]?
+        }
+        if operation == "encodingTimes", input.count == 2, let id = input[1] as? NSNumber {
+            return worker.takeEncodingTimes(id.uint64Value)
         }
         if operation == "destroy", input.count == 2, let id = input[1] as? NSNumber {
             worker.destroy(id.uint64Value)

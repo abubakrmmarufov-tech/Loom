@@ -6,7 +6,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 /// app produced, so collision attacks do not apply, and SipHash dominated
 /// frames whose keys span whole subtrees.
 #[derive(Default)]
-pub(super) struct Fast(u64);
+pub(in crate::v2) struct Fast(u64);
 
 impl Hasher for Fast {
     fn write(&mut self, bytes: &[u8]) {
@@ -31,7 +31,7 @@ impl Hasher for Fast {
     }
 }
 
-type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fast>>;
+pub(in crate::v2) type Map<K, V> = HashMap<K, V, BuildHasherDefault<Fast>>;
 
 struct FrameUse {
     used: bool,

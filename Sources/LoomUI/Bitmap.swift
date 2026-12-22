@@ -127,7 +127,11 @@ public final class LoomBitmap {
 
     public static func image(_ pixels: [UInt8], width: Int, height: Int, bytesPerRow: Int, space: CGColorSpace) -> CGImage? {
         guard width > 0, height > 0, bytesPerRow / 4 >= width, pixels.count / bytesPerRow >= height else { return nil }
-        return image(Data(pixels.prefix(height * bytesPerRow)), width: width, height: height, bytesPerRow: bytesPerRow, space: space, bits: 8, format: bgra)
+        let made = image(Data(pixels.prefix(height * bytesPerRow)), width: width, height: height, bytesPerRow: bytesPerRow, space: space, bits: 8, format: bgra)
+        #if (DEBUG || LOOM_BENCH) && os(macOS)
+        if LoomGPUIHost.enabled, let made { GPUIPictureNames.name(made, pixels, bytesPerRow: bytesPerRow) }
+        #endif
+        return made
     }
 
     private static func image(_ snapshot: Data, width: Int, height: Int, bytesPerRow: Int, space: CGColorSpace, bits: Int, format: UInt32) -> CGImage? {

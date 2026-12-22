@@ -793,7 +793,10 @@ struct SVGBuilder {
             let outer = viewport
             defer { viewport = outer }
             var inner = local
-            if e.name == "svg", !isRoot { inner = nestedViewport(e, p).concatenating(local) }
+            if e.name == "svg", !isRoot {
+                guard let fit = nestedViewport(e, p) else { return }
+                inner = fit.concatenating(local)
+            }
             let children = e.name == "switch" ? SVGBuilder.switchChoice(e) : e.children
             if opacity < 1 || clip >= 0 {
                 try spend()
@@ -852,12 +855,13 @@ struct SVGBuilder {
         }
     }
 
-    mutating func nestedViewport(_ e: XMLElement, _ p: [String: String]) -> CGAffineTransform {
+    mutating func nestedViewport(_ e: XMLElement, _ p: [String: String]) -> CGAffineTransform? {
         let x = p["x"].flatMap { length($0, axis: 0) } ?? 0
         let y = p["y"].flatMap { length($0, axis: 1) } ?? 0
         let box = SVGBuilder.numbers(e.attrs["viewBox"] ?? "")
         let vw = p["width"].flatMap { length($0, axis: 0) } ?? Double(viewport.width)
         let vh = p["height"].flatMap { length($0, axis: 1) } ?? Double(viewport.height)
+        guard vw != 0, vh != 0 else { return nil }
         viewport = CGSize(width: vw, height: vh)
         var t = CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y))
         if box.count == 4, box[2] > 0, box[3] > 0, vw > 0, vh > 0 {
@@ -903,7 +907,8 @@ struct SVGBuilder {
         if target.name == "symbol" || target.name == "svg" {
             var size = props(target).filter { $0.key == "width" || $0.key == "height" }
             size.merge(p.filter { $0.key == "width" || $0.key == "height" }) { $1 }
-            content = nestedViewport(target, size)
+            guard let fit = nestedViewport(target, size) else { return }
+            content = fit
             g.children = target.children
             var attrs = target.attrs
             attrs["transform"] = nil

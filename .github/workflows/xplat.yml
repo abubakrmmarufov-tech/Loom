@@ -1,11 +1,11 @@
-name: Exercise the Opus lost-release and drag trace before and after rebasing
+name: Verify root and removal handlers alongside the upstream resize and drag tests
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 env:
-  BASE: 04a491c8effd211af51bbe34265a94fbdcb63872
+  BASE: 68045f8ee83c9cc9da532dd6138a1e916901a949
 jobs:
   desktop:
     strategy:
@@ -62,29 +62,45 @@ jobs:
           swift --version
           rustc --version
           ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Replay the same trace on main and the long press change
+      - name: Compare main after 1106 with the exact appearance branch
         run: |
           set -eo pipefail
-          fixture=Devkit/desktop/Tests/LoomDesktopTests/IndependentDragTests.swift
-          cp "$fixture" "$RUNNER_TEMP/trace.swift"
-          candidate=2cb18c966d466fd4a9dc7a8ac63b6c1bb5512be9
-          test "$(git rev-parse "$candidate^{tree}")" = 761d199f352b7b011ad168e3ae6e636da03c2975
-          for ref in "$BASE" "$candidate"; do
-            git restore --source="$ref" -- Devkit/desktop Sources Tests
-            git diff --exit-code "$ref" -- Devkit/desktop Sources Tests
-            cp "$RUNNER_TEMP/trace.swift" "$fixture"
-            sha256sum "$fixture"
-            if [[ "$ref" = "$BASE" ]]; then
-              if (cd Devkit/desktop && swift test --filter IndependentDragTests) 2>&1 | tee "$RUNNER_TEMP/original.log"; then
-                echo "Unexpected pass on upstream"
-                exit 1
-              fi
-              grep -E 'IndependentDragTests.swift:.*XCTAssertEqual failed' "$RUNNER_TEMP/original.log"
-            else
-              (cd Devkit/desktop && swift test --filter LoomDesktopTests) 2>&1 | tee "$RUNNER_TEMP/fixed.log"
-              grep -E "testLostReleaseAndDrag.*passed" "$RUNNER_TEMP/fixed.log"
-              grep -E "testLostReleaseWithPendingTimer.*passed" "$RUNNER_TEMP/fixed.log"
-              grep -E "testALongPressWithADelayStartsTheDrag.*passed" "$RUNNER_TEMP/fixed.log"
-              grep -E "testASecondPressStartsItsOwnDelay.*passed" "$RUNNER_TEMP/fixed.log"
-            fi
+          source=db83b8f9d457bf9de921621184e30837450e9862
+          fixture=Devkit/desktop/Tests/LoomDesktopTests/AppearanceTests.swift
+          git restore --source="$BASE" -- Devkit/desktop Sources Tests
+          git diff --exit-code "$BASE" -- Devkit/desktop Sources Tests
+          git restore --source="$source" -- "$fixture"
+          if (cd Devkit/desktop && swift test --filter 'AppearanceTests|testOnlyTheChosenAlternativeAppearsOnDesktop') 2>&1 | tee "$RUNNER_TEMP/baseline.log"; then
+            echo 'Expected root and removal tests to fail before the change'
+            exit 1
+          fi
+          grep -E 'testOnlyTheChosenAlternativeAppearsOnDesktop.*passed' "$RUNNER_TEMP/baseline.log"
+          for name in testRootAppearsOnceAndCanCreateAnotherView testRemovalRunsBeforeTheReplacementAppears testLazyRowsReportOnlyRemovedAndAddedKeys testResizingChangesTheVisibleAlternative; do
+            grep -E "$name.*failed" "$RUNNER_TEMP/baseline.log"
           done
+          git restore --source="$source" -- Devkit/desktop Sources Tests
+          git diff --exit-code "$source" -- Devkit/desktop Sources Tests
+          (cd Devkit/desktop && swift test --filter LoomDesktopTests) 2>&1 | tee "$RUNNER_TEMP/appearance.log"
+          grep -E 'testOnlyTheChosenAlternativeAppearsOnDesktop.*passed' "$RUNNER_TEMP/appearance.log"
+          git restore --source=HEAD -- Devkit/desktop Sources Tests
+      - name: Check all six fixes and the independent tests
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          sha256sum Tests/LoomDesktopTests/IndependentHostTests.swift
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
+          for name in testLostReleaseAndDrag testLostReleaseWithPendingTimer testOnlyTheChosenAlternativeAppearsOnDesktop testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw testResizingChangesTheVisibleAlternative testASecondPressStartsItsOwnDelay testNextCommitUsesTheHandlersReplacementAfterABatch testNestedBoundFieldEmitsOncePerEdit; do
+            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
+          done
+      - name: Replay input at four scales
+        if: success() || failure()
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          bin=$(swift build --show-bin-path)
+          cp -R demo fixtures "$bin/"
+          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
+          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
+          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
+          python3 Tests/ime/check.py replay "$bin"
+          python3 Tests/selection/check.py "$bin"

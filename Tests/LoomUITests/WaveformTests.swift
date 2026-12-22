@@ -13,19 +13,17 @@ final class WaveformTests: XCTestCase {
         super.tearDown()
     }
 
-    private static let source = """
-    state peaks = []
-    state lo = 0
-    state hi = 0
-    state progress = 0
-    state alignment = "center"
-    ZStack(alignment: .topLeading) {
-        Waveform(peaks, from: lo, to: hi, progress: progress, color: "#0000ffff", outside: "#ff0000ff", played: "#00ff00ff", bars: ["alignment": alignment]).frame(width: 30, height: 20).id("wave")
-    }
-    """
-
-    private func makeView() throws -> (LoomView, WaveformLayer) {
-        let doc = try LoomCompiler.compile(Self.source)
+    private func makeView(range: String = "from: lo, to: hi,") throws -> (LoomView, WaveformLayer) {
+        let doc = try LoomCompiler.compile("""
+        state peaks = []
+        state lo = 0
+        state hi = 0
+        state progress = 0
+        state alignment = "center"
+        ZStack(alignment: .topLeading) {
+            Waveform(peaks, \(range) progress: progress, color: "#0000ffff", outside: "#ff0000ff", played: "#00ff00ff", bars: ["alignment": alignment]).frame(width: 30, height: 20).id("wave")
+        }
+        """)
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 30, height: 20))
         let window = RetinaTestWindow(contentRect: NSRect(x: 0, y: 0, width: 30, height: 20), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -88,6 +86,16 @@ final class WaveformTests: XCTestCase {
                 XCTAssertNotEqual(pixel(layer, x, 18), [0, 0, 0])
             }
         }
+    }
+
+    func testAWaveformWithoutFromAndToPlaysAcrossAllBars() throws {
+        let (view, layer) = try makeView(range: "")
+        view.runtime.set("progress", .double(10))
+        view.updateNow()
+        XCTAssertEqual(layer.drawing.trim, 0 ..< .greatestFiniteMagnitude)
+        XCTAssertEqual(layer.playedWidth, 10)
+        XCTAssertEqual(pixel(layer, 7, 10), [0, 255, 0])
+        XCTAssertEqual(pixel(layer, 13, 10), [0, 0, 255])
     }
 
     func testBarsTakeTheirRangeColours() throws {

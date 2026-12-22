@@ -267,10 +267,11 @@ final class GPUIDisplayEncoder: GPUIDisplaySink {
     func take() -> Data {
         var data = Data(capacity: Self.reusableCapacity(pixels.reduce(writer.count * 4) { $0 + $1.data.count }))
         var start = 0
-        for image in pixels {
-            writer.appendBytes(start ..< image.wordOffset, to: &data)
-            data.append(image.data)
-            start = image.wordOffset
+        for index in pixels.indices {
+            writer.appendBytes(start ..< pixels[index].wordOffset, to: &data)
+            data.append(pixels[index].data)
+            pixels[index].data = Data()
+            start = pixels[index].wordOffset
         }
         writer.appendBytes(start ..< writer.count, to: &data)
         pixels.removeAll()

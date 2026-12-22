@@ -125,6 +125,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func open() -> LoomLayoutSession {
         let images = images, clock = clock
+        let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
         let made = LoomLayoutSession(document: document, state: state, measurer: type, environment: environment, libraries: libraries, trust: .app, visibleRowsOnly: true,
                                      imageSizes: { images.size($0) })
         made.engine.rightToLeft = rightToLeft

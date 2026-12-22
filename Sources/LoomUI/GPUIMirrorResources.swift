@@ -28,7 +28,10 @@ final class GPUIMirrorResources {
 
     private enum Key: Hashable {
         case object(ObjectIdentifier)
+        case named(GPUIPictureNames.Name)
         case made(AnyHashable)
+
+        static func of(_ image: CGImage) -> Key { GPUIPictureNames.of(image).map(Key.named) ?? .object(ObjectIdentifier(image)) }
     }
 
     private struct ImageLevel {
@@ -46,6 +49,9 @@ final class GPUIMirrorResources {
         var registered = false
         var converting = false
         var firstFrame: UInt64?
+        var named = false
+        var animates = false
+        var looped = false
         var pixels: Data?
         weak var waveform: CALayer?
         var draws: Int?
@@ -58,6 +64,7 @@ final class GPUIMirrorResources {
         }
 
         var bytes: Int { Int(size.width * size.height) * 4 }
+        var image: AnyObject? { owner ?? resting }
 
         func restsAlive() -> Bool {
             if let owner { resting = owner }
@@ -66,7 +73,7 @@ final class GPUIMirrorResources {
         }
 
         func wake(for object: AnyObject) -> Bool {
-            if owner === object { return true }
+            if owner === object || named { return true }
             guard owner == nil, resting === object else { return false }
             owner = object
             resting = nil
@@ -102,6 +109,10 @@ final class GPUIMirrorResources {
     static let retainedFrames: UInt64 = 2
     static let spareBytes = 8 << 20
     static let steadyFrames: UInt64 = 4
+    static let loopBytes = 16 << 20
+    static let loopFrames: UInt64 = 600
+    static let loopSweep: UInt64 = 16
+    static let quickFrames: UInt64 = 16
     private static let queue = DispatchQueue(label: "loom.gpui.mirror.images", qos: .userInteractive)
     private static var nextHandle: UInt64 = 0
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -114,6 +125,8 @@ final class GPUIMirrorResources {
     private var epoch = 0
     private var images: [Key: Entry] = [:]
     private var outdated: [GPUIResource] = []
+    private var loops: [Key: Entry] = [:]
+    private var loopedBytes = 0
     private var paths: [Key: Entry] = [:]
     private var latest: [ObjectIdentifier: Latest] = [:]
     private var conversions: [Conversion] = []
@@ -135,7 +148,7 @@ final class GPUIMirrorResources {
 
     var textCount: Int { texts.count }
     var glyphCount: Int { glyphs.count }
-    var imageCount: Int { images.count }
+    var imageCount: Int { images.count + loops.count }
     var pathCount: Int { paths.count }
     private(set) var hasPendingWork = false
 
@@ -158,6 +171,8 @@ final class GPUIMirrorResources {
         newTexts.removeAll()
         newGlyphs.removeAll()
         outdated.removeAll()
+        loops.removeAll()
+        loopedBytes = 0
     }
 
     func text(_ text: GPUIText) -> GPUIResource {
@@ -218,10 +233,11 @@ final class GPUIMirrorResources {
     private func image(_ image: CGImage, of layer: CALayer) -> Shown? {
         var last = latest[ObjectIdentifier(layer)] ?? Latest(layer: layer)
         if let pending = last.pending, !pending.converting { (last.shown, last.pending) = (pending, nil) }
-        let key = Key.object(ObjectIdentifier(image))
+        let key = Key.of(image)
         let waits = last.pending != nil && image.width * image.height > asynchronousPixels
         let entry = known(key, image) ?? (waits ? nil : added(image, as: key, of: layer))
         if let entry {
+            if let shown = last.shown, shown !== entry, let first = shown.firstFrame, frame - first < Self.quickFrames { entry.animates = true }
             entry.lastFrame = frame
             if entry.converting { last.pending = entry } else { (last.shown, last.pending) = (entry, nil) }
         }
@@ -233,18 +249,42 @@ final class GPUIMirrorResources {
     }
 
     func picture(_ image: CGImage, in layer: CALayer) -> Shown? {
-        let key = Key.object(ObjectIdentifier(image))
+        let key = Key.of(image)
         guard let entry = known(key, image) ?? added(image, as: key, of: layer) else { return nil }
         entry.lastFrame = frame
         return shown(entry)
     }
 
     private func known(_ key: Key, _ object: AnyObject) -> Entry? {
+        if let entry = loops.removeValue(forKey: key) { images[key] = entry }
         guard let entry = images[key] else { return nil }
         if entry.wake(for: object) { return entry }
         images[key] = nil
+        forget(entry)
         if entry.registered { outdated.append(entry.resource) }
         return nil
+    }
+
+    private func forget(_ entry: Entry) {
+        guard entry.looped else { return }
+        entry.looped = false
+        loopedBytes -= entry.bytes
+    }
+
+    private func keepsLooping(_ entry: Entry) -> Bool {
+        guard entry.registered, entry.animates, entry.looped || loopedBytes + entry.bytes <= Self.loopBytes, entry.restsAlive() || entry.named else { return false }
+        if !entry.looped { loopedBytes += entry.bytes }
+        entry.looped = true
+        return true
+    }
+
+    private func sweepLoops(in sink: GPUIDisplaySink) {
+        guard frame % Self.loopSweep == 0 else { return }
+        for (key, entry) in loops where frame - entry.lastFrame >= Self.loopFrames || entry.image == nil && !entry.named {
+            loops[key] = nil
+            forget(entry)
+            sink.release(image: entry.resource)
+        }
     }
 
     private func source(_ layer: CALayer) -> String {
@@ -262,9 +302,10 @@ final class GPUIMirrorResources {
         }
         let entry = Entry(owner: image, resource: Self.makeHandle(), size: CGSize(width: image.width, height: image.height), opaque: opaque)
         entry.firstFrame = frame
+        if case .named = key { entry.named = true }
         images[key] = entry
         if GPUIFrameLog.enabled { fallbacks[source(layer), default: 0] += 1 }
-        convertLater(entry, image)
+        convertLater(entry, image, as: key)
         return entry
     }
 
@@ -424,7 +465,7 @@ final class GPUIMirrorResources {
         return GPUIImageUpload(resource: resource, width: width, height: height, bytesPerRow: width * 4, bgra: data.prefix(width * height * 4))
     }
 
-    private func convertLater(_ entry: Entry, _ image: CGImage) {
+    private func convertLater(_ entry: Entry, _ image: CGImage, as key: Key) {
         let conversion = Conversion(entry: entry, image: image)
         guard image.width * image.height > asynchronousPixels else {
             conversions.append(conversion)
@@ -437,7 +478,7 @@ final class GPUIMirrorResources {
             DispatchQueue.main.async {
                 guard let self, self.epoch == epoch else { return }
                 entry.converting = false
-                guard self.images[.object(ObjectIdentifier(image))] === entry else { return }
+                guard self.images[key] === entry else { return }
                 if let upload = conversion.upload { self.ready.append((entry, upload)) }
             }
         }
@@ -482,11 +523,16 @@ final class GPUIMirrorResources {
         var spareBytes = 0
         func drop(_ key: Key, _ entry: Entry) {
             images[key] = nil
+            forget(entry)
             if entry.registered { sink.release(image: entry.resource) }
         }
+        sweepLoops(in: sink)
         for (key, entry) in images where entry.lastFrame != frame {
             if frame - entry.lastFrame < Self.retainedFrames {
                 waiting = true
+            } else if keepsLooping(entry) {
+                images[key] = nil
+                loops[key] = entry
             } else if entry.registered, let first = entry.firstFrame, entry.lastFrame - first >= Self.steadyFrames, entry.bytes <= Self.spareBytes / 4, entry.restsAlive() {
                 spare.append((key, entry))
                 spareBytes += entry.bytes

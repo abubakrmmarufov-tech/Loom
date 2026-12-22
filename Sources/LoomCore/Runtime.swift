@@ -3882,7 +3882,14 @@ public final class LoomRuntime {
                     return true
                 }
             case var .record(r):
-                r[f] = newValue
+                if index == .null {
+                    r[f] = newValue
+                } else {
+                    let key = index.text
+                    guard case var .record(item)? = r[key] else { break }
+                    item[f] = newValue
+                    r[key] = .record(item)
+                }
                 guard admitsEdit(newValue, .record(r)) else { break }
                 set(slot: Int(s), .record(r))
             default: break

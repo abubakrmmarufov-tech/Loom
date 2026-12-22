@@ -334,6 +334,27 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertGreaterThan(label.frame.minY, 2_200)
     }
 
+    func testRightToLeftStripKeepsItsLeadingOffsetWhenResized() throws {
+        let session = try makeSession("""
+        ScrollView(.horizontal) {
+            for i in range(10) key i { Rect().frame(width: 100, height: 20) }
+        }
+        """, [:])
+        session.engine.rightToLeft = true
+        session.engine.visibleResizeOnly = true
+        let strip = try first(.hscroll, session.layout(in: CGSize(width: 400, height: 100)))
+        XCTAssertEqual(strip.scrollOffset.x, 600)
+        _ = session.layout(in: CGSize(width: 300, height: 100))
+        XCTAssertEqual(strip.scrollOffset.x, 700)
+        strip.scrollOffset.x -= 80
+        _ = session.layout(in: CGSize(width: 500, height: 100))
+        XCTAssertEqual(strip.scrollOffset.x, 420)
+        _ = session.layout(in: CGSize(width: 1100, height: 100))
+        XCTAssertEqual(strip.scrollOffset.x, 0)
+        _ = session.layout(in: CGSize(width: 300, height: 100))
+        XCTAssertEqual(strip.scrollOffset.x, 700)
+    }
+
     func testUntouchedRightToLeftStripsAreReleased() throws {
         let source = """
         ScrollView { List(spacing: 0) { for r in range(600) key r {

@@ -51,6 +51,20 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.transform(c.nodes[3].transform), CGAffineTransform(scaleX: 2, y: 2))
     }
 
+    func testZeroSizedNestedViewportsSuppressOnlyTheirOwnContents() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 48 48">
+          <defs><symbol id="icon" viewBox="0 0 24 24"><circle r="8"/></symbol><rect id="box" width="4" height="4"/></defs>
+          <svg width="0" height="48"><rect width="24" height="24"/></svg>
+          <use href="#icon" width="24" height="0%"/>
+          <use href="#box" width="0" height="0"/>
+          <rect width="100%" height="100%"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.count, 2)
+        XCTAssertEqual(c.nodes.map { c.points[Int($0.pointStart) + 2] }, [4, 48])
+    }
+
     func testNestedViewportsDefaultToTheWholeParentViewport() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 48 48">

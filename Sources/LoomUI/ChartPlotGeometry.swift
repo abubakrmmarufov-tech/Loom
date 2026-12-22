@@ -203,7 +203,7 @@ final class ChartPlotGeometry {
         let width = max(1, mapX(x) - left)
         let gap: CGFloat = width > 4 ? 1 : 0
         let barWidth = max(1, (width - gap * CGFloat(active.count + 1)) / CGFloat(max(1, active.count)))
-        let stacked = input.type == .stackedBars || input.preview
+        let stacked = input.type == .stackedBars
         var sum = 0.0
         for (slot, index) in active.enumerated() {
             let value = value(index)

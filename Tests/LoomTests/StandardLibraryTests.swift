@@ -29,6 +29,8 @@ final class StandardLibraryTests: XCTestCase {
         XCTAssertEqual(ColorRef(nested), expected)
         let faded = try eval("color(mixColors(.text, mixColors(.background, .accent, 0.5), 0.25), opacity: 0.5)")
         XCTAssertEqual(ColorRef(faded), .alpha(.mixColors(.token("text"), .mixColors(.token("background"), .token("accent"), 0.5), 0.25), 0.5))
+        let themed = try eval("color(mixColors(color(light: \"#ffffff\", dark: \"#000000\"), .secondaryText, 0.06), opacity: 0.5)")
+        XCTAssertEqual(themed, .string("mix(#ffffffff,secondaryText,0.06)@0.5|mix(#000000ff,secondaryText,0.06)@0.5"))
     }
 
     func testNestedColorBlendsRespectBoundsAndDelimiters() {

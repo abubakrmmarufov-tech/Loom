@@ -132,7 +132,7 @@ mod tests {
         frame.extend(enc(2, &[]));
         let mut list = List::default();
         let resources = Resources::default();
-        frame::read(&frame, &List::default(), &mut list, &renderer, &resources, &mut None).unwrap();
+        frame::read(&frame, &List::default(), &mut list, &renderer, &resources, &mut Default::default()).unwrap();
         list
     }
 

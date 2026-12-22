@@ -482,6 +482,22 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertFalse(found.contains(where: \.strict))
     }
 
+    func testTitledButtonInkUsesTheLastForegroundAndBackgroundAliases() throws {
+        let source = """
+        VStack {
+            Button("Hidden title") {}.foreground(.accent)
+            Button("Hidden fill") {}.fill(.accentText)
+            Button("Visible title") {}.color(.accent).foreground(.accentText)
+            Button("Visible fill") {}.foreground(.accent).background(.accent).fill(.clear)
+            Button("Hidden again") {}.foreground(.accentText).color(.accent)
+        }
+        """
+        var found: [CompileError] = []
+        let document = try LoomCompiler.compile(source, warnings: { found.append($0) })
+        XCTAssertEqual(found.map(\.line), [2, 3, 6])
+        XCTAssertEqual(document.encoded(), try LoomCompiler.compile(source).encoded())
+    }
+
     func testModifierWarningOrderAndOutputWithAndWithoutSourceMaps() throws {
         let source = """
         state on = true

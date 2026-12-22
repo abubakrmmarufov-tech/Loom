@@ -5,7 +5,7 @@ mod paint;
 
 use anyhow::{Context, Result, bail, ensure};
 use damage::Damage;
-use frame::{Resources, Texture};
+use frame::{Changes, Resources, Texture};
 use gpui::{DevicePixels, Scene, Size, size};
 use gpui_renderer_metal::MetalRenderer;
 use list::List;
@@ -109,7 +109,7 @@ impl Surface {
     }
 
     fn stage(&mut self, bytes: &[u8]) -> Result<()> {
-        let mut resources = None;
+        let mut changes = Changes::default();
         let start = std::time::Instant::now();
         let runs = frame::read(
             bytes,
@@ -117,7 +117,7 @@ impl Surface {
             &mut self.spare,
             &self.renderer,
             &self.resources,
-            &mut resources,
+            &mut changes,
         )?;
         if self.spare.bytes() == self.list.bytes() {
             self.list.sequence = self.spare.sequence;
@@ -132,9 +132,7 @@ impl Surface {
         self.spare.clear();
         // Cache keys name resources by handle and generation, so new or
         // released resources never alias cached work and need no reset.
-        if let Some(resources) = resources {
-            self.resources = resources;
-        }
+        changes.apply(&mut self.resources);
         Ok(())
     }
 

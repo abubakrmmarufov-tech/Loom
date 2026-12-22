@@ -6,13 +6,35 @@ import XCTest
 final class HostTests: XCTestCase {
     private let size = CGSize(width: 200, height: 100), point = CGPoint(x: 50, y: 50)
 
-    private func open(_ source: String) throws -> Screen {
-        try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
+        try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
     }
 
     private func click(_ screen: Screen) {
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
+    }
+
+    func testOnlyTheChosenAlternativeAppearsOnDesktop() throws {
+        let screen = try open("""
+        ViewThatFits {
+            HStack { Text("wide").onAppear { emit("wide") } }.frame(minWidth: 500)
+            Text("narrow").onAppear { emit("narrow") }
+        }
+        """)
+        var events: [String] = []
+        screen.emitted = { name, _ in
+            events.append(name)
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(events, ["narrow"])
+        let wide = CGSize(width: 600, height: 100)
+        screen.frame(wide, scale: 1, time: 1)
+        screen.frame(wide, scale: 1, time: 2)
+        XCTAssertEqual(events, ["narrow", "wide"])
+        screen.frame(size, scale: 1, time: 3)
+        XCTAssertEqual(events, ["narrow", "wide", "narrow"])
     }
 
     func testControlClickUsesThePlatformContextMenuGesture() throws {
@@ -82,6 +104,18 @@ final class HostTests: XCTestCase {
         screen.frame(size, scale: 1, time: 0)
         click(screen)
         XCTAssertEqual(value, "now true")
+    }
+
+    func testTheDocumentStartsWithTheDirection() throws {
+        for rightToLeft in [false, true] {
+            let screen = try open("""
+            VStack { Rect().onAppear { emit("appeared", env.rtl) }.onChange(of: env.rtl) { emit("changed", env.rtl) } }
+            """, rightToLeft: rightToLeft)
+            var events: [String] = []
+            screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
+            screen.frame(size, scale: 1, time: 0)
+            XCTAssertEqual(events, ["appeared \(rightToLeft)"])
+        }
     }
 
     func testAnEmbeddedScreenTakesThePress() throws {
