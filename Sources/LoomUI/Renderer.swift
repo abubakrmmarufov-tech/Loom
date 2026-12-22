@@ -3959,7 +3959,9 @@ extension Renderer {
         let rsx = rowKf?.values["scaleX"], rsy = rowKf?.values["scaleY"]
         let bx = bubbleKf?.values["x"], by = bubbleKf?.values["y"]
         let bw = bubbleKf?.values["width"], bh = bubbleKf?.values["height"]
-        let count = max(rx?.count ?? 0, ry?.count ?? 0, rsx?.count ?? 0, rsy?.count ?? 0, bx?.count ?? 0, by?.count ?? 0, bw?.count ?? 0, bh?.count ?? 0)
+        let rowCount = max(rx?.count ?? 0, ry?.count ?? 0, rsx?.count ?? 0, rsy?.count ?? 0)
+        let bubbleCount = max(bx?.count ?? 0, by?.count ?? 0, bw?.count ?? 0, bh?.count ?? 0)
+        let count = max(rowCount, bubbleCount)
         guard count >= 2 else {
             if l.animation(forKey: Renderer.viewportFlightKey) != nil { l.removeAnimation(forKey: Renderer.viewportFlightKey) }
             return
