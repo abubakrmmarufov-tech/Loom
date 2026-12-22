@@ -3096,10 +3096,12 @@ final class Renderer {
         if l.modelMasksToBounds != clip { l.masksToBounds = clip }
         let radius = clip ? min(e.style.cornerRadius, min(frame.width, frame.height) / 2) : 0
         if l.modelCornerRadius != radius { l.cornerRadius = radius }
-        if sizeChanged || l.paintedContents == nil || !e.dirty.isSubset(of: [.moved, .opacity]) || e.children.contains(where: { $0.touched }) {
+        if sizeChanged || !l.isPainted || !e.dirty.isSubset(of: [.moved, .opacity]) || e.children.contains(where: { $0.touched }) {
             counters.flatPlanned &+= 1
             let plan = Flattener.plan(e, theme: theme, scale: scale, interfaceScale: interfaceScale, text: textSystem, lift: isSourceImage)
-            if cached, plan.overlays.isEmpty, let key = FlatImageKey(plan.ops, size: frame.size, scale: scale, space: l.rasterSpace) {
+            if cached, plan.overlays.isEmpty, l.show(plan.ops, size: frame.size, scale: scale) {
+                l.clearOverlays()
+            } else if cached, plan.overlays.isEmpty, let key = FlatImageKey(plan.ops, size: frame.size, scale: scale, space: l.rasterSpace) {
                 l.clearOverlays()
                 l.generation += 1
                 let image = key.image(plan.ops, size: frame.size, scale: scale)
@@ -3107,7 +3109,7 @@ final class Renderer {
                 else { l.keepDisplayedContents() }
             } else {
                 let prefetch = activeCreateMargin > createMargin
-                let repaint = !rescaling && !prefetch && l.paintedContents != nil && !sizeChanged
+                let repaint = !rescaling && !prefetch && l.isPainted && !sizeChanged
                 counters.flatPainted &+= 1
                 l.paint(plan, size: frame.size, scale: scale, async: prefetch || repaint, repaint: repaint)
             }

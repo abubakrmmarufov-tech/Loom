@@ -485,6 +485,10 @@ public struct MetalGlassSegmentedLayout: Equatable, Sendable {
         var r = pillFrames[i]
         guard i != selected else { return r }
         var l = r.minX, rr = r.maxX
+        if size != .extraLarge {
+            if i == 0 { l += 1 } else if selected == 0 { l -= 1 }
+            return CGRect(x: l, y: r.minY, width: rr - l, height: r.height)
+        }
         if i == 0 { l -= 1 } else if selected == 0 { l += 1 }
         if i == count - 1 { rr += 2 } else if selected == count - 1 { rr -= 2 }
         r.origin.x = l
@@ -548,6 +552,8 @@ public final class MetalGlassSegmentedLens {
         public var pressSettleEpsilon = 6.1e-4
         public var pressAnimationEndLift = 0.6037
         public var pressAnimationEndMove = 0.7853
+        public var pressAnimationEndWideMove = 1.1
+        public var wideWidthChange = 40.0
         public init() {}
     }
 
@@ -660,6 +666,18 @@ public final class MetalGlassSegmentedLens {
             return t0 + startOffset
         }
 
+        public func deliveredTarget(after t: Double, frames n: Int) -> Double {
+            let u0 = origin + (((t - callbackWindow - origin) / period).rounded(.up) + 1) * period
+            var lo = 0, hi = known.count
+            while lo < hi {
+                let m = (lo + hi) / 2
+                if known[m] < u0 - period / 4 { lo = m + 1 } else { hi = m }
+            }
+            guard lo < known.count, known[lo] - u0 < period / 2 else { return target(after: t, frames: n) }
+            if lo + n < known.count { return known[lo + n] + startOffset }
+            return known[known.count - 1] + Double(lo + n - known.count + 1) * period + startOffset
+        }
+
         public func delivered(_ target: Double) -> Bool {
             guard live, let last = known.last else { return false }
             return target <= last + 1e-6
@@ -682,7 +700,7 @@ public final class MetalGlassSegmentedLens {
             for i in hoverChanges.indices { hoverChanges[i].t = hoverTime(hoverChanges[i].receipt) }
             guard pending.contains(where: { $0.frame != nil }) else { return }
             for i in pending.indices {
-                if let f = pending[i].frame { pending[i].t = g.target(after: f.receipt, frames: f.count) + f.offset }
+                if let f = pending[i].frame { pending[i].t = startTarget(g, after: f.receipt, frames: f.count, stall: f.stall) + f.offset }
             }
             sortPending()
         }
@@ -692,6 +710,7 @@ public final class MetalGlassSegmentedLens {
         var receipt: Double
         var count: Int
         var offset = 0.0
+        var stall = 0
     }
 
     func sortPending() {
@@ -703,8 +722,15 @@ public final class MetalGlassSegmentedLens {
         return g.lastTarget(notAfter: t) ?? t
     }
 
-    func transactionTime(_ t: Double, frames n: Int, fallback: Double) -> Double {
-        frameGrid?.target(after: t, frames: n) ?? (t + fallback)
+    public var countsDeliveredFrames = true
+
+    func startTarget(_ g: FrameGrid, after t: Double, frames n: Int, stall: Int = 0) -> Double {
+        let shown = g.target(after: t, frames: n + stall)
+        return countsDeliveredFrames ? max(shown, g.deliveredTarget(after: t, frames: n)) : shown
+    }
+
+    func transactionTime(_ t: Double, frames n: Int, stall: Int = 0, fallback: Double) -> Double {
+        frameGrid.map { startTarget($0, after: t, frames: n, stall: stall) } ?? (t + fallback)
     }
 
     public struct State: Sendable {
@@ -956,10 +982,11 @@ public final class MetalGlassSegmentedLens {
         let spring: MetalGlassSpring
         let txAt: Double
         let frames: Int
+        var stall = latency.releaseStallFrames
         var inFlight = false
         let wasDragging = dragging
         defer {
-            if let g = frameGrid, hidStallRepeat, latency.releaseStallFrames > 0 {
+            if let g = frameGrid, hidStallRepeat {
                 stallTargets.removeAll { $0 < t - 1 }
                 if inFlight || wasDragging { stallTargets.append(g.target(after: t, frames: 2)) }
                 else { stallTargets += [g.target(after: t, frames: 1), g.target(after: t, frames: 2)] }
@@ -969,29 +996,31 @@ public final class MetalGlassSegmentedLens {
             let c = x.value(at: t) + w.value(at: t) / 2
             newSel = morphed ? (px > layout.controlSize.width ? layout.count - 1 : 0) : layout.segment(atX: c)
             spring = .move
-            frames = latency.releaseAfterDragFrames + latency.releaseStallFrames
-            txAt = transactionTime(t, frames: frames, fallback: latency.releaseAfterDrag)
+            frames = latency.releaseAfterDragFrames
+            txAt = transactionTime(t, frames: frames, stall: stall, fallback: latency.releaseAfterDrag)
         } else {
             newSel = pressSeg
             spring = .drop
             let age = t - (pending.isEmpty ? pressTxTime : transactionTime(t, frames: latency.pressFrames, fallback: latency.press))
             let pEnd = pressSpring.settleTime(d0: -1, v0: 0, eps: latency.pressSettleEpsilon)
-            let animEnd = pressSpring == .lift ? latency.pressAnimationEndLift : latency.pressAnimationEndMove
+            let wide = abs(layout.pillFrames[pressSeg].width - layout.pillFrames[selected].width) > latency.wideWidthChange
+            let animEnd = pressSpring == .lift ? latency.pressAnimationEndLift : (wide ? latency.pressAnimationEndWideMove : latency.pressAnimationEndMove)
             if age < pEnd {
                 inFlight = true
                 frames = latency.releaseInFlightFrames
+                stall = 0
                 txAt = transactionTime(t, frames: frames, fallback: latency.releaseInFlight)
             } else if age < animEnd {
-                frames = latency.releaseRunningFrames + latency.releaseStallFrames
-                txAt = transactionTime(t, frames: frames, fallback: latency.releaseSettledOther)
+                frames = latency.releaseRunningFrames
+                txAt = transactionTime(t, frames: frames, stall: stall, fallback: latency.releaseSettledOther)
             } else {
-                frames = latency.releaseIdleFrames + latency.releaseStallFrames
-                txAt = transactionTime(t, frames: frames, fallback: latency.releaseSettled)
+                frames = latency.releaseIdleFrames
+                txAt = transactionTime(t, frames: frames, stall: stall, fallback: latency.releaseSettled)
             }
         }
         let target = layout.pillFrames[newSel]
         releasedSelection = newSel
-        schedule(txAt, frame: FrameStart(receipt: t, count: frames)) { m, ts in
+        schedule(txAt, frame: FrameStart(receipt: t, count: frames, stall: stall)) { m, ts in
             m.pending.removeAll()
             if m.x.direct {
                 let xv = m.x.value(at: ts)

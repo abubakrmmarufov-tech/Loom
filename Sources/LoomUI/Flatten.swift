@@ -73,14 +73,48 @@ final class FlatLayer: LoomLayer {
     override var contents: Any? {
         get { super.contents }
         set {
+            dropScene()
             super.contents = newValue
             displayedGeneration = newValue == nil ? nil : generation
             (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         }
     }
     func keepDisplayedContents() {
-        displayedGeneration = paintedContents == nil ? nil : generation
+        displayedGeneration = isPainted ? generation : nil
     }
+
+    #if (DEBUG || LOOM_BENCH) && os(macOS)
+    private var scene: GPUIFlatScene?
+    override var gpuiDrawing: GPUIDrawing? { scene }
+    override var shownContents: AnyObject? { contents as AnyObject? ?? scene }
+    var isPainted: Bool { scene != nil || paintedContents != nil }
+
+    private func dropScene() { scene = nil }
+
+    func show(_ ops: [DrawOp], size: CGSize, scale: CGFloat) -> Bool {
+        guard GPUIFlatScene.enabled, shader == nil else { return false }
+        generation += 1
+        if super.contents != nil { super.contents = nil }
+        scene = GPUIFlatScene(ops, size: size, scale: scale, space: rasterSpace)
+        displayedGeneration = generation
+        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
+        return true
+    }
+
+    override func render(in context: CGContext) {
+        guard let scene, let picture = scene.picture else { return super.render(in: context) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        super.contents = picture
+        super.render(in: context)
+        super.contents = nil
+        CATransaction.commit()
+    }
+    #else
+    var isPainted: Bool { paintedContents != nil }
+    private func dropScene() {}
+    func show(_ ops: [DrawOp], size: CGSize, scale: CGFloat) -> Bool { false }
+    #endif
 
     private(set) var overlays: [FlatLayer?] = []
 
@@ -90,7 +124,9 @@ final class FlatLayer: LoomLayer {
     }
 
     func paint(_ plan: FlatPlan, size: CGSize, scale: CGFloat, async: Bool, repaint: Bool = false) {
-        FlatRasterizer.shared.render(self, ops: plan.ops, size: size, scale: scale, async: async, repaint: repaint)
+        if !show(plan.ops, size: size, scale: scale) {
+            FlatRasterizer.shared.render(self, ops: plan.ops, size: size, scale: scale, async: async, repaint: repaint)
+        }
         if plan.overlays.isEmpty && overlays.isEmpty { return }
         var overlays: [FlatLayer?] = []
         swap(&overlays, &self.overlays)
@@ -115,6 +151,7 @@ final class FlatLayer: LoomLayer {
             let box = CGRect(x: minX, y: minY, width: ceil(u.maxX * scale) / scale - minX, height: ceil(u.maxY * scale) / scale - minY)
             if o.frame != box { o.frame = box }
             let local = ops.map { $0.offsetBy(dx: -box.minX, dy: -box.minY) }
+            if o.show(local, size: box.size, scale: scale) { continue }
             if let key = FlatImageKey(local, size: box.size, scale: scale, space: rasterSpace) {
                 o.generation += 1
                 let image = key.image(local, size: box.size, scale: scale)

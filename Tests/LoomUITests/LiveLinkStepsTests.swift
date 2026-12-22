@@ -276,6 +276,25 @@ import XCTest
         _ = try score(lift, start: recording[13], spring: .move)
     }
 
+    func testALostFrameAfterTheReleaseIsCountedOnce() throws {
+        let recording = try recorded()
+        for lost in [[], [202]] {
+            let (c, seg, _, window) = try segments()
+            defer { window.close() }
+            log = []
+            recording[0...8].forEach(deliver)
+            host = recording[8].timestamp + 0.0006
+            seg.press(at: point(c, 0))
+            _ = play(c, recording[9...200]) { $0.p }
+            host = recording[200].timestamp + 0.0015
+            _ = seg.release(at: point(c, 0))
+            let kept = (201...230).filter { !lost.contains($0) }
+            let drop = play(c, kept.map { recording[$0] }[...]) { $0.p }
+            let first = try XCTUnwrap(drop.first { $0.1 < 0.995 })
+            XCTAssertEqual(first.0.target, recording[204].target, "lost \(lost)")
+        }
+    }
+
     func testCancelAndAnimatedSelectionStartOnFrames() throws {
         let recording = try recorded()
         let (c, seg, _, window) = try segments()

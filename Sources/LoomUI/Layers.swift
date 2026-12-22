@@ -151,6 +151,9 @@ class LoomLayer: LoomMotionLayer {
         get { ownerLink?.element }
         set { ownerLink = newValue?.link }
     }
+    #if (DEBUG || LOOM_BENCH) && os(macOS)
+    var gpuiDrawing: GPUIDrawing? { nil }
+    #endif
     final var themeSlot: Int32 = -1
     final var themeBits: ThemeBits = []
     final var animating = false
@@ -1159,6 +1162,8 @@ final class TextLayer: LoomLayer {
 
     #if (DEBUG || LOOM_BENCH) && os(macOS)
     private(set) var gpuiText: GPUIText?
+
+    override var gpuiDrawing: GPUIDrawing? { gpuiText }
 
     override var shownContents: AnyObject? { contents as AnyObject? ?? gpuiText }
 

@@ -300,6 +300,7 @@ final class TextBox {
     weak var liveLayer: TextLayer?
     #if (DEBUG || LOOM_BENCH) && os(macOS)
     var gpuiText: GPUITextNote?
+    var gpuiPlaced: GPUIText.Placed?
     #endif
     var piece: (from: Int, to: Int)?
     private(set) var pieceSource: UInt64 = 0

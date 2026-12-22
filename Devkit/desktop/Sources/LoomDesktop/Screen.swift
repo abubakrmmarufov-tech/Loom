@@ -175,7 +175,7 @@ final class Screen: LoomRuntimeDelegate {
             if e?.parent == nil && e !== root || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
         }
         if let field = painter.field {
-            if field.element?.parent == nil || field.element?.style.disabled == true {
+            if field.element?.parent == nil && field.element !== root || field.element?.style.disabled == true {
                 focus(nil)
             } else if field.sync() {
                 onFieldSync?(field, false)
@@ -717,11 +717,17 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_redraw()
     }
 
+    private func forEachVisibleField(_ body: (Element) -> Void) {
+        func visit(_ e: Element) {
+            if Field.takes(e), !e.style.hidden, !e.isInactiveAlternative { body(e) }
+        }
+        visit(runtime.root)
+        runtime.root.forEachDescendant(visit)
+    }
+
     private var fieldCount: Int {
         var count = 0
-        runtime.root.forEachDescendant {
-            if Field.takes($0), !$0.style.disabled, !$0.style.hidden, !$0.isInactiveAlternative { count += 1 }
-        }
+        forEachVisibleField { if !$0.style.disabled { count += 1 } }
         return count
     }
 
@@ -785,7 +791,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func input(_ key: String) -> Element? {
         var found: Element?
-        runtime.root.forEachDescendant { if found == nil, Field.takes($0), !$0.style.hidden, !$0.isInactiveAlternative, $0.style.id == key || $0.style.secretField == key { found = $0 } }
+        forEachVisibleField { if found == nil, $0.style.id == key || $0.style.secretField == key { found = $0 } }
         return found
     }
 
@@ -1075,7 +1081,7 @@ final class Screen: LoomRuntimeDelegate {
     private func tab(back: Bool, selectAll: Bool = true) {
         var fields: [Element] = []
         session.realizeAllRows(containing: Field.kinds)
-        runtime.root.forEachDescendant { if Field.takes($0), !$0.style.disabled, !$0.style.hidden, !$0.isInactiveAlternative { fields.append($0) } }
+        forEachVisibleField { if !$0.style.disabled { fields.append($0) } }
         guard !fields.isEmpty else { return }
         let at = fields.firstIndex { $0 === painter.field?.element }
         focus(fields[((at ?? (back ? 0 : -1)) + (back ? -1 : 1) + fields.count) % fields.count])

@@ -47,7 +47,7 @@ struct GPUIFrameLog {
               counts.map { "\($0.0) \($0.1)" }.joined(separator: ", "), memory.joined(separator: ", "))
         let pictures = resources.fallbacks.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }
         let refusals = GPUIText.refused.sorted { $0.value > $1.value }.map { "\($0.key.rawValue) \($0.value)" }
-        NSLog("Loom GPUI pictures since start: %@ | texts as glyphs %d, refused: %@", pictures.joined(separator: ", "), GPUIText.made, refusals.joined(separator: ", "))
+        NSLog("Loom GPUI pictures since start: %@ | rows as scenes %d with %d pictures | texts as glyphs %d, refused: %@", pictures.joined(separator: ", "), GPUIFlatScene.made, GPUIFlatScene.pictures, GPUIText.made, refusals.joined(separator: ", "))
     }
 }
 #endif

@@ -557,7 +557,7 @@ final class GPUIMirror {
         var inner = node
         if masks { inner.space.clip = node.space.clip.intersection(rect) }
         let contents = visible || (!masks && contentsOverflow(node)) ? contents(of: node) : nil
-        let text = Self.text(of: node.layer)
+        let drawing = Self.drawing(of: node.layer)
         if node.kind.isSpecial {
             let draw = {
                 switch self.hook?.paint(inner, in: self) ?? .unsupported {
@@ -572,7 +572,7 @@ final class GPUIMirror {
         let hasChildren = walks && !sublayers.isEmpty
         let draw = {
             if let contents { self.image(contents, in: inner, rounded: false) }
-            if let text { self.text(text, in: inner) }
+            if let drawing { self.draw(drawing, in: inner) }
             if hasChildren { self.children(of: inner, sublayers: sublayers) }
         }
         if clips, !inner.space.clip.isEmpty {
@@ -630,7 +630,7 @@ final class GPUIMirror {
     private func silhouette(_ node: GPUIMirrorNode, color: UInt32) -> Bool {
         let shown = node.shown
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
-        guard let contents = node.layer.contents ?? Self.text(of: node.layer)?.picture, CFGetTypeID(contents as AnyObject) == CGImage.typeID,
+        guard let contents = node.layer.contents ?? Self.drawing(of: node.layer)?.picture, CFGetTypeID(contents as AnyObject) == CGImage.typeID,
               shown.contentsRect == unit, shown.contentsCenter == unit else { return false }
         let image = contents as! CGImage
         let density = max(0.01, shown.contentsScale)
@@ -656,7 +656,7 @@ final class GPUIMirror {
     }
 
     static func contentsMaySpill(_ layer: LoomMotionLayer) -> Bool {
-        layer.contentsMaySpill || text(of: layer) != nil
+        layer.contentsMaySpill || drawing(of: layer) != nil
     }
 
     static func overflow(of layer: LoomMotionLayer, bounds: CGRect) -> CGRect? {
@@ -665,7 +665,7 @@ final class GPUIMirror {
 
     static func overflow(of layer: CALayer, shown: CALayer, bounds: CGRect) -> CGRect? {
         let gravity = ((layer as? LoomLayer)?.appliedGravity ?? shown.contentsGravity).rawValue
-        guard let contents = layer.contents else { return text(of: layer).map { placed($0.natural(shown), gravity, in: bounds) } }
+        guard let contents = layer.contents else { return drawing(of: layer).map { placed($0.natural(shown), gravity, in: bounds) } }
         guard gravity != "resize", CFGetTypeID(contents as AnyObject) == CGImage.typeID else { return nil }
         let image = contents as! CGImage
         let part = shown.contentsRect, density = max(0.01, shown.contentsScale)
@@ -674,14 +674,46 @@ final class GPUIMirror {
         return placed(natural, gravity, in: bounds)
     }
 
-    private static func text(of layer: CALayer) -> GPUIText? {
-        type(of: layer) == TextLayer.self ? (layer as? TextLayer)?.gpuiText : nil
+    private static func drawing(of layer: CALayer) -> GPUIDrawing? {
+        let kind = type(of: layer)
+        return kind == TextLayer.self || kind == FlatLayer.self ? (layer as? LoomLayer)?.gpuiDrawing : nil
     }
 
-    private func text(_ text: GPUIText, in node: GPUIMirrorNode) {
-        let target = node.space.rect(Self.placed(text.natural(node.shown), node.shown.contentsGravity.rawValue, in: node.bounds))
-        guard !text.spots.isEmpty, target.width > 0, target.height > 0, target.intersects(node.space.clip) else { return }
+    private func draw(_ drawing: GPUIDrawing, in node: GPUIMirrorNode) {
+        let target = node.space.rect(Self.placed(drawing.natural(node.shown), node.shown.contentsGravity.rawValue, in: node.bounds))
+        if let text = drawing as? GPUIText {
+            emit(text, in: target, node.space.clip)
+        } else if let scene = drawing as? GPUIFlatScene {
+            for part in scene.parts { emit(part, of: node, at: target.origin) }
+        }
+    }
+
+    private func emit(_ text: GPUIText, in target: CGRect, _ clip: CGRect) {
+        guard !text.spots.isEmpty, target.width > 0, target.height > 0, target.intersects(clip) else { return }
         items.append(.text(GPUITextRun(resource: resources.text(text), rect: target, size: CGSize(width: text.width, height: text.height), layered: text.layered)))
+    }
+
+    private func emit(_ part: GPUIFlatScene.Part, of node: GPUIMirrorNode, at origin: CGPoint) {
+        let ratio = node.space.scale, clip = node.space.clip
+        func placed(_ rect: CGRect) -> CGRect {
+            CGRect(x: origin.x + rect.minX * ratio, y: origin.y + rect.minY * ratio, width: rect.width * ratio, height: rect.height * ratio)
+        }
+        switch part {
+        case var .quad(quad):
+            quad.rect = placed(quad.rect)
+            guard quad.rect.intersects(clip) else { return }
+            quad.radii = quad.radii.scaled(by: Float(ratio))
+            quad.borderWidth *= Float(ratio)
+            items.append(.quad(quad))
+        case let .image(image, rect, source, radius, opacity):
+            let target = placed(rect)
+            guard target.intersects(clip), let shown = resources.picture(image, in: node.layer) else { return }
+            items.append(.image(GPUIImage(resource: shown.resource, rect: target, radii: GPUIRadii(all: radius * Float(ratio)), source: source, opacity: opacity)))
+        case let .text(text, rect):
+            emit(text, in: placed(rect), clip)
+        case let .group(opacity, parts):
+            grouped(opacity) { for part in parts { emit(part, of: node, at: origin) } }
+        }
     }
 
     private func contents(of node: GPUIMirrorNode) -> GPUIMirrorResources.Shown? {

@@ -126,6 +126,37 @@ final class MetalGlassControlsTests: XCTestCase {
         XCTAssertEqual(rest.selected, 2)
     }
 
+    func testThePressedFrameMovesTheOtherWayBelowExtraLarge() {
+        for (size, sign) in [(MetalGlassSegmentSize.extraLarge, 1.0), (.large, -1), (.regular, -1)] {
+            let l = MetalGlassSegmentedLayout(labels: ["One", "Two", "Three"], advances: [24, 25, 36], size: size)
+            func shift(_ i: Int, _ selected: Int) -> [Double] {
+                let r = l.pressedFrame(i, selected: selected), f = l.pillFrames[i]
+                return [Double(r.minX - f.minX), Double(r.maxX - f.maxX)]
+            }
+            let xl = size == .extraLarge
+            XCTAssertEqual(shift(1, 0), [sign, 0])
+            XCTAssertEqual(shift(2, 0), [sign, xl ? 2 : 0])
+            XCTAssertEqual(shift(0, 1), [-sign, 0])
+            XCTAssertEqual(shift(2, 1), [0, xl ? 2 : 0])
+            XCTAssertEqual(shift(0, 2), [-sign, xl ? -2 : 0])
+            XCTAssertEqual(shift(1, 2), [0, xl ? -2 : 0])
+            XCTAssertEqual(shift(1, 1), [0, 0])
+        }
+    }
+
+    func testTransactionsCountDeliveredFrames() throws {
+        let all = (0..<20).map { 1 + Double($0) * 0.00625 }
+        func start(without lost: Set<Int>) throws -> Double {
+            let grid = try XCTUnwrap(MetalGlassSegmentedLens.FrameGrid(targets: all.enumerated().filter { !lost.contains($0.offset) }.map(\.element)))
+            return grid.deliveredTarget(after: all[4] + 0.0006, frames: 2)
+        }
+        XCTAssertEqual(try start(without: []), all[7], accuracy: 1e-9)
+        XCTAssertEqual(try start(without: [6]), all[8], accuracy: 1e-9)
+        XCTAssertEqual(try start(without: [6, 7]), all[9], accuracy: 1e-9)
+        XCTAssertEqual(try start(without: [9]), all[7], accuracy: 1e-9)
+        XCTAssertEqual(try start(without: [5]), all[7], accuracy: 1e-9)
+    }
+
     func testDragStretchScalesThePressedSlotByOneAmount() {
         for (size, height) in [(MetalGlassSegmentSize.extraLarge, 36.0), (.large, 28), (.regular, 25)] {
             let l = MetalGlassSegmentedLayout(labels: ["One", "Two", "Three"], advances: [24, 25, 36], size: size)

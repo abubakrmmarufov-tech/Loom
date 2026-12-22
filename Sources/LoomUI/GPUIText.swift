@@ -12,6 +12,7 @@ final class GPUIGlyph {
     let pixels: [UInt8]
     let colored: Bool
     let reusable: Bool
+    fileprivate var countedBy: UInt64 = 0
 
     private init?(width wide: Int, height tall: Int, left: Int, top: Int, colored: Bool, reusable: Bool, draw: (CGContext) -> Void) {
         guard wide > 0, tall > 0, max(wide, tall) <= GPUIText.maximumMask,
@@ -67,16 +68,17 @@ final class GPUIGlyph {
         }
     }
 
-    convenience init?(run glyphs: ArraySlice<CGGlyph>, positions: ArraySlice<CGPoint>, font: CTFont, at origin: CGPoint, covering spots: ArraySlice<GPUIText.Spot>, scale: CGFloat, ink: CGColor, smooth: Bool) {
+    convenience init?(run glyphs: [CGGlyph], positions: [CGPoint], font: CTFont, at origin: CGPoint, covering spots: ArraySlice<GPUIText.Spot>, scale: CGFloat, ink: CGColor, smooth: Bool) {
         let left = spots.map(\.x).min() ?? 0, top = spots.map(\.y).min() ?? 0
         let right = spots.map { $0.x + $0.glyph.width }.max() ?? 0, bottom = spots.map { $0.y + $0.glyph.height }.max() ?? 0
-        self.init(width: right - left, height: bottom - top, left: left, top: top, colored: false, reusable: false) { context in
+        guard let first = spots.first else { return nil }
+        self.init(width: right - left, height: bottom - top, left: left - first.x, top: top - first.y, colored: false, reusable: true) { context in
             context.translateBy(x: CGFloat(-left), y: CGFloat(bottom))
             context.scaleBy(x: scale, y: -scale)
             TextBox.configureGlyphDrawing(in: context, smooth: smooth)
             context.textPosition = origin
             context.setFillColor(ink)
-            CTFontDrawGlyphs(font, Array(glyphs), Array(positions), glyphs.count, context)
+            CTFontDrawGlyphs(font, glyphs, positions, glyphs.count, context)
         }
     }
 
@@ -213,13 +215,18 @@ final class GPUIGlyphFace {
     }
 }
 
+protocol GPUIDrawing: AnyObject {
+    var picture: CGImage? { get }
+    func natural(_ shown: CALayer) -> CGSize
+}
+
 struct GPUITextNote {
     let key: TextRasterizer.Key
     weak var text: GPUIText?
     let refused: Bool
 }
 
-final class GPUIText {
+final class GPUIText: GPUIDrawing {
     enum Refusal: String, CaseIterable {
         case piece, spoiler, picture, quote, background, strike, underline, decoration, attribute, matrix, size
     }
@@ -245,12 +252,14 @@ final class GPUIText {
     static let spareMask = 4096
     static var enabled = LoomGPUIHost.enabled && ProcessInfo.processInfo.environment["LOOM_GPUI_TEXT"] != "0"
     private(set) static var made = 0
+    private static var serial: UInt64 = 0
     private(set) static var refused: [Refusal: Int] = [:]
     private static let plainAttributes = [NSAttributedString.Key.underlineStyle, .strokeWidth, .backgroundColor, .baselineOffset, .superscript].map { $0.rawValue as NSString }
 
     let width: Int
     let height: Int
     let spots: [Spot]
+    let glyphs: [GPUIGlyph]
     let layered: Bool
     private let draw: () -> CGImage?
     private(set) lazy var picture: CGImage? = draw()
@@ -259,6 +268,12 @@ final class GPUIText {
         self.width = width
         self.height = height
         self.spots = spots
+        Self.serial += 1
+        glyphs = spots.compactMap { spot in
+            guard spot.glyph.countedBy != Self.serial else { return nil }
+            spot.glyph.countedBy = Self.serial
+            return spot.glyph
+        }
         self.layered = layered
         self.draw = draw
     }
@@ -273,7 +288,9 @@ final class GPUIText {
         var spots: [Spot] = []
         let text: GPUIText?
         if let pixels = pixels(plan, scale: scale) {
-            if let refusal = refusal(box) ?? place(box, color: color, plan: plan, width: pixels.width, height: pixels.height, scale: scale, into: &spots) {
+            let at = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: plan.size), inset: plan.inset, align: plan.align)
+            let left = at.x + (plan.mode == 0 ? TextLayer.outset.width : 0), top = at.y + TextLayer.outset.height
+            if let refusal = refusal(box) ?? place(box, color: color, left: left, top: top, width: pixels.width, height: pixels.height, scale: scale, into: &spots) {
                 refused[refusal, default: 0] += 1
                 text = nil
             } else {
@@ -286,6 +303,51 @@ final class GPUIText {
         }
         box.gpuiText = GPUITextNote(key: plan.key, text: text, refused: text == nil)
         return text
+    }
+
+    static func make(_ box: TextBox, color: CGColor, in rect: CGRect, inset: Insets, align: Align, scale: CGFloat) -> (text: GPUIText, rect: CGRect)? {
+        let at = TextLayer.origin(box, bounds: rect, inset: inset, align: align)
+        let x = (rect.minX + at.x) * scale, y = (rect.minY + at.y) * scale
+        guard x.isFinite, y.isFinite, abs(x) < 1e6, abs(y) < 1e6 else { return nil }
+        let left = x.rounded(.down), top = y.rounded(.down)
+        let key = PlacedKey(color: GPUIColor.packed(color), x: x - left, y: y - top, scale: scale)
+        let placed: (text: GPUIText, area: CGRect)
+        if let known = box.gpuiPlaced, known.key == key, let text = known.text {
+            placed = (text, known.area)
+        } else {
+            guard let made = place(box, color: color, key: key) else { return nil }
+            box.gpuiPlaced = Placed(key: key, text: made.text, area: made.area)
+            placed = made
+        }
+        return (placed.text, placed.area.offsetBy(dx: left / scale, dy: top / scale))
+    }
+
+    struct PlacedKey: Equatable {
+        var color: UInt32
+        var x: CGFloat
+        var y: CGFloat
+        var scale: CGFloat
+    }
+
+    struct Placed {
+        let key: PlacedKey
+        weak var text: GPUIText?
+        let area: CGRect
+    }
+
+    private static func place(_ box: TextBox, color: CGColor, key: PlacedKey) -> (text: GPUIText, area: CGRect)? {
+        var spots: [Spot] = []
+        let refusal = box.backgrounds.isEmpty ? refusal(box) : .background
+        if let refusal = refusal ?? place(box, color: color, left: key.x / key.scale, top: key.y / key.scale, width: 0, height: 0, scale: key.scale, into: &spots) {
+            refused[refusal, default: 0] += 1
+            return nil
+        }
+        made += 1
+        guard !spots.isEmpty else { return (GPUIText(width: 0, height: 0, spots: [], layered: false) { nil }, .zero) }
+        let left = spots.reduce(Int.max) { min($0, $1.x) }, top = spots.reduce(Int.max) { min($0, $1.y) }
+        let right = spots.reduce(Int.min) { max($0, $1.x + $1.glyph.width) }, bottom = spots.reduce(Int.min) { max($0, $1.y + $1.glyph.height) }
+        let text = GPUIText(width: right - left, height: bottom - top, spots: spots.map { Spot(glyph: $0.glyph, x: $0.x - left, y: $0.y - top, color: $0.color) }, layered: false) { nil }
+        return (text, CGRect(x: CGFloat(left) / key.scale, y: CGFloat(top) / key.scale, width: CGFloat(right - left) / key.scale, height: CGFloat(bottom - top) / key.scale))
     }
 
     private static func pixels(_ plan: TextRasterizer.Plan, scale: CGFloat) -> (width: Int, height: Int)? {
@@ -306,13 +368,47 @@ final class GPUIText {
         return box.hostDecoration != nil || box.hostContentFilter != nil ? .decoration : nil
     }
 
-    private static func joins(_ spots: ArraySlice<Spot>) -> Bool {
-        zip(spots, spots.dropFirst()).contains { $0.glyph.touches($1.glyph, dx: $1.x - $0.x, dy: $1.y - $0.y) }
+    private struct Cluster: Hashable {
+        struct Part: Hashable {
+            let glyph: UInt64
+            let x: Int
+            let y: Int
+        }
+
+        let parts: [Part]
     }
 
-    private static func place(_ box: TextBox, color: CGColor, plan: TextRasterizer.Plan, width: Int, height: Int, scale: CGFloat, into spots: inout [Spot]) -> Refusal? {
-        let at = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: plan.size), inset: plan.inset, align: plan.align)
-        let left = at.x + (plan.mode == 0 ? TextLayer.outset.width : 0), top = at.y + TextLayer.outset.height
+    private static let reach = 4
+    private static var clusters: [Cluster: GPUIGlyph] = [:]
+
+    private static func overlap(_ a: Spot, _ b: Spot) -> Bool { a.glyph.touches(b.glyph, dx: b.x - a.x, dy: b.y - a.y) }
+
+    private static func joined(_ placed: ArraySlice<Spot>, indices: ArraySlice<Int>, draw: (ArraySlice<Int>) -> GPUIGlyph?) -> [Spot]? {
+        var spots: [Spot] = []
+        var start = placed.startIndex
+        while start < placed.endIndex {
+            var end = start + 1
+            while let next = (end ..< min(end + reach, placed.endIndex)).last(where: { index in placed[max(start, index - reach) ..< end].contains { overlap($0, placed[index]) } }) { end = next + 1 }
+            let first = placed[start]
+            if end == start + 1 {
+                spots.append(first)
+            } else {
+                let cluster = Cluster(parts: placed[start ..< end].map { .init(glyph: $0.glyph.resource.handle, x: $0.x - first.x, y: $0.y - first.y) })
+                let offset = indices.startIndex - placed.startIndex
+                let known = clusters[cluster]
+                guard let mask = known ?? draw(indices[start + offset ..< end + offset]) else { return nil }
+                if known == nil {
+                    if clusters.count >= 2048 { clusters.removeAll() }
+                    clusters[cluster] = mask
+                }
+                spots.append(Spot(glyph: mask, x: first.x + mask.left, y: first.y + mask.top, color: first.color))
+            }
+            start = end
+        }
+        return spots
+    }
+
+    private static func place(_ box: TextBox, color: CGColor, left: CGFloat, top: CGFloat, width: Int, height: Int, scale: CGFloat, into spots: inout [Spot]) -> Refusal? {
         let smooth = box.smoothFonts(at: scale)
         let base = GPUIColor.packed(color)
         let fontKey = kCTFontAttributeName as NSString, delegateKey = kCTRunDelegateAttributeName as NSString
@@ -351,17 +447,22 @@ final class GPUIText {
                 let face = GPUIGlyphFace.face(font, scale: scale, color: ink, smooth: smooth)
                 if CTFontGetSize(font) * scale > CGFloat(maximumGlyph) / 2 { return .size }
                 let first = spots.count
+                var indices: [Int] = []
                 for index in 0 ..< count {
                     let x = (left + origin.x + positions[index].x) * scale, y = (top + origin.y - positions[index].y) * scale
                     guard x.isFinite, y.isFinite, abs(x) < 1e6, abs(y) < 1e6 else { return .size }
-                    if let spot = face.spot(glyphs[index], x: x, y: y, height: height, color: ink) { spots.append(spot) }
+                    if let spot = face.spot(glyphs[index], x: x, y: y, height: height, color: ink) {
+                        spots.append(spot)
+                        indices.append(index)
+                    }
                 }
-                if !face.colored, joins(spots[first...]) {
-                    guard let mask = GPUIGlyph(run: glyphs[..<count], positions: positions[..<count], font: font, at: CGPoint(x: left + origin.x, y: top + origin.y),
-                                               covering: spots[first...], scale: scale, ink: face.ink, smooth: smooth) else { return .size }
-                    spots.removeSubrange(first...)
-                    spots.append(Spot(glyph: mask, x: mask.left, y: mask.top, color: ink))
+                if face.colored { continue }
+                let placed = joined(spots[first...], indices: indices[...]) { part in
+                    GPUIGlyph(run: part.map { glyphs[$0] }, positions: part.map { positions[$0] }, font: font, at: CGPoint(x: left + origin.x, y: top + origin.y),
+                              covering: spots[(first + part.startIndex) ..< (first + part.endIndex)], scale: scale, ink: face.ink, smooth: smooth)
                 }
+                guard let placed else { return .size }
+                spots.replaceSubrange(first..., with: placed)
             }
         }
         return nil

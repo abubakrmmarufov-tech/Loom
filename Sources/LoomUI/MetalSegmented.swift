@@ -515,6 +515,7 @@ final class LoomGlassSegmentedControl {
     func receiptTime() -> Double {
         if let c = LoomMetalGlass.clock {
             model.frameGrid = LoomMetalGlass.frameGrid
+            if model.frameGrid != nil { model.latency.releaseStallFrames = 0 }
             if let v = LoomMetalGlass.platterPressLead { model.platterPressLead = v }
             if let v = LoomMetalGlass.hidStallRepeat { model.hidStallRepeat = v }
             return c()

@@ -118,4 +118,38 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(submitted, "password:secret")
         XCTAssertFalse(events.joined().contains("secret"))
     }
+
+    func testRootFieldKeepsClickFocusAcrossFrames() throws {
+        let screen = try open("""
+        TextField("Name").id("name").frame(width: 200, height: 100)
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        XCTAssertTrue(screen.editing)
+        screen.frame(size, scale: 1, time: 1)
+        screen.type("a")
+        screen.frame(size, scale: 1, time: 2)
+        screen.type("b")
+        XCTAssertEqual(screen.text("name"), "ab")
+    }
+
+    func testRootFieldAcceptsTabAndNamedFocusUntilDisabled() throws {
+        let screen = try open("""
+        state locked = false
+        TextField("Name").id("name").disabled(locked)
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.holds("name"))
+        screen.key("tab", modifiers: 0)
+        XCTAssertTrue(screen.editing)
+        screen.key("escape", modifiers: 0)
+        XCTAssertFalse(screen.editing)
+        XCTAssertTrue(screen.focus(on: "name"))
+        screen.show(["locked": .bool(true)])
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertFalse(screen.editing)
+        XCTAssertFalse(screen.focus(on: "name"))
+        screen.key("tab", modifiers: 0)
+        XCTAssertFalse(screen.editing)
+    }
 }
