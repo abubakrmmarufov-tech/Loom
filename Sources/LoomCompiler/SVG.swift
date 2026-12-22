@@ -410,8 +410,8 @@ struct SVGBuilder {
         guard let style = e.attrs["style"], !style.isEmpty else { return e.attrs }
         var out = e.attrs
         var important: Set<String> = []
-        let declarations = String(decoding: SVGStyleSheet.withoutComments(Array(style.utf8)), as: UTF8.self)
-        for decl in declarations.split(separator: ";") {
+        let declarations = SVGStyleSheet.inlineDeclarations(SVGStyleSheet.withoutComments(Array(style.utf8)))
+        for decl in declarations {
             guard let colon = decl.firstIndex(of: ":") else { continue }
             let key = decl[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !key.isEmpty else { continue }
@@ -424,16 +424,16 @@ struct SVGBuilder {
 
     mutating func inherit(_ parent: SVGStyle, _ p: [String: String]) -> SVGStyle {
         var s = parent
-        if let v = p["color"], v != "inherit", let col = SVGBuilder.color(v, current: parent.color) { s.color = col }
-        if let v = p["fill"], v != "inherit" { s.fill = paint(v, current: s.color) }
+        if let v = p["color"], !SVGBuilder.isInherit(v), let col = SVGBuilder.color(v, current: parent.color) { s.color = col }
+        if let v = p["fill"], !SVGBuilder.isInherit(v) { s.fill = paint(v, current: s.color) }
         if let v = p["fill-opacity"], let f = SVGBuilder.fraction(v) { s.fillOpacity = f }
-        if let v = p["fill-rule"], v != "inherit" { s.evenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
-        if let v = p["clip-rule"], v != "inherit" { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
-        if let v = p["stroke"], v != "inherit" { s.stroke = paint(v, current: s.color) }
+        if let v = p["fill-rule"], !SVGBuilder.isInherit(v) { s.evenOdd = v.trimmingCharacters(in: .whitespaces).lowercased() == "evenodd" }
+        if let v = p["clip-rule"], !SVGBuilder.isInherit(v) { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces).lowercased() == "evenodd" }
+        if let v = p["stroke"], !SVGBuilder.isInherit(v) { s.stroke = paint(v, current: s.color) }
         if let v = p["stroke-opacity"], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
         if let v = p["stroke-linecap"] {
-            switch v.trimmingCharacters(in: .whitespaces) {
+            switch v.trimmingCharacters(in: .whitespaces).lowercased() {
             case "butt": s.cap = 0
             case "round": s.cap = 1
             case "square": s.cap = 2
@@ -441,7 +441,7 @@ struct SVGBuilder {
             }
         }
         if let v = p["stroke-linejoin"] {
-            switch v.trimmingCharacters(in: .whitespaces) {
+            switch v.trimmingCharacters(in: .whitespaces).lowercased() {
             case "miter", "miter-clip", "arcs": s.join = 0
             case "round": s.join = 1
             case "bevel": s.join = 2
@@ -449,8 +449,8 @@ struct SVGBuilder {
             }
         }
         if let v = p["stroke-miterlimit"], let f = Double(v.trimmingCharacters(in: .whitespaces)), f >= 1, f < 1e4 { s.miter = Float(f) }
-        if let v = p["stroke-dasharray"], v != "inherit" {
-            if v.trimmingCharacters(in: .whitespaces) == "none" {
+        if let v = p["stroke-dasharray"], !SVGBuilder.isInherit(v) {
+            if v.trimmingCharacters(in: .whitespaces).lowercased() == "none" {
                 s.dash = []
             } else {
                 var parsed: [Float] = []
@@ -477,12 +477,12 @@ struct SVGBuilder {
             }
         }
         if let v = p["stroke-dashoffset"], let f = length(v, axis: 2) { s.dashOffset = Float(f) }
-        if let v = p["visibility"], v != "inherit" {
-            let trimmed = v.trimmingCharacters(in: .whitespaces)
+        if let v = p["visibility"], !SVGBuilder.isInherit(v) {
+            let trimmed = v.trimmingCharacters(in: .whitespaces).lowercased()
             s.visible = trimmed != "hidden" && trimmed != "collapse"
         }
-        if p["filter"].map({ $0 != "none" }) == true { warn("filters are not supported and are ignored") }
-        if p["mask"].map({ $0 != "none" }) == true { warn("masks are not supported and are ignored") }
+        if p["filter"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("filters are not supported and are ignored") }
+        if p["mask"].map({ $0.trimmingCharacters(in: .whitespaces).lowercased() != "none" }) == true { warn("masks are not supported and are ignored") }
         if p["marker-start"] != nil || p["marker-mid"] != nil || p["marker-end"] != nil || p["marker"] != nil { warn("markers are not supported and are ignored") }
         return s
     }
@@ -540,6 +540,10 @@ struct SVGBuilder {
         }
         guard let n = Double(v), n.isFinite else { return nil }
         return n
+    }
+
+    static func isInherit(_ raw: String) -> Bool {
+        raw.trimmingCharacters(in: .whitespaces).lowercased() == "inherit"
     }
 
     static func fraction(_ raw: String) -> Float? {
@@ -644,9 +648,9 @@ struct SVGBuilder {
             }
             let alpha = parts.count >= 4 ? (channel(parts[3], 1) ?? 1) : 1
             func hue(_ s: String) -> Double? {
-                for (unit, scale) in [("deg", 1.0), ("grad", 0.9), ("rad", 180 / Double.pi), ("turn", 360.0)] where s.hasSuffix(unit) {
+                for (unit, period) in [("deg", 360.0), ("grad", 400.0), ("rad", 2 * Double.pi), ("turn", 1.0)] where s.hasSuffix(unit) {
                     guard let value = Double(s.dropLast(unit.count)), value.isFinite else { return nil }
-                    return value * scale
+                    return value.truncatingRemainder(dividingBy: period) * (360 / period)
                 }
                 guard let value = Double(s), value.isFinite else { return nil }
                 return value
@@ -796,7 +800,7 @@ struct SVGBuilder {
         try spendVisit()
         let p = props(e)
         scanUnsafe(e.attrs)
-        if p["display"]?.trimmingCharacters(in: .whitespaces) == "none" { return }
+        if p["display"]?.trimmingCharacters(in: .whitespaces).lowercased() == "none" { return }
         let style = inherit(parentStyle, p)
         let local = SVGBuilder.transform(p["transform"]).concatenating(extra)
         let opacity = SVGBuilder.fraction(p["opacity"] ?? "1") ?? 1
@@ -1082,7 +1086,7 @@ struct SVGBuilder {
         for e in list {
             try spendVisit()
             let p = props(e)
-            if p["display"]?.trimmingCharacters(in: .whitespaces) == "none" { continue }
+            if p["display"]?.trimmingCharacters(in: .whitespaces).lowercased() == "none" { continue }
             let s = inherit(style, p)
             let t = SVGBuilder.transform(p["transform"]).concatenating(pending)
             switch e.name {

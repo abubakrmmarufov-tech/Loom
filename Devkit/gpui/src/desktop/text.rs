@@ -270,6 +270,7 @@ impl Shaper<'_> {
                 .collect();
             let advances = if straight { vec![] } else { whole.advances() };
             let mut from = start;
+            let mut graphemes = Vec::new();
             loop {
                 let room = (max - if lines.is_empty() { indent } else { 0. }).max(0.);
                 let measure = |end: usize| {
@@ -307,10 +308,19 @@ impl Shaper<'_> {
                 let end = if count > 0 {
                     ends[count - 1]
                 } else {
-                    let cuts: Vec<usize> = GraphemeClusterSegmenter::new()
-                        .segment_str(&self.text[from..stop])
-                        .map(|i| i + from)
-                        .collect();
+                    let first = match graphemes.binary_search(&from) {
+                        Ok(index) => index,
+                        Err(_) => {
+                            graphemes.clear();
+                            graphemes.extend(
+                                GraphemeClusterSegmenter::new()
+                                    .segment_str(&self.text[from..stop])
+                                    .map(|i| i + from),
+                            );
+                            0
+                        }
+                    };
+                    let cuts = &graphemes[first..];
                     let fit = cuts.partition_point(|&c| fits(c)).saturating_sub(1);
                     cuts[fit.max(1).min(cuts.len() - 1)]
                 };
@@ -528,6 +538,19 @@ mod fitting_paragraph_tests {
         assert_eq!(clipped.lines[0].range, 0..1);
         assert_eq!(elided.lines[0].range, 0..2);
         assert!(elided.lines[0].width > clipped.lines[0].width);
+    }
+
+    #[test]
+    fn forced_wraps_follow_graphemes_across_words_and_paragraphs() {
+        let width = measure(c"ab", 200., 0, 3, 0.).lines[0].width;
+        let text = c"abcdef e\u{301}e\u{301}e\u{301}\nabcd";
+        let block = measure(text, width, 0, 3, 0.);
+        let ranges: Vec<_> = block.lines.iter().map(|line| line.range.clone()).collect();
+        assert_eq!(
+            ranges,
+            [0..2, 2..4, 4..7, 7..10, 10..13, 13..16, 17..19, 19..21]
+        );
+        assert!(!block.truncated);
     }
 
     fn ellipsis_ink(before: &CStr, after: &CStr, mode: u32) -> Hsla {

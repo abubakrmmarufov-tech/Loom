@@ -143,11 +143,6 @@ private func checkRemovedChildAndReset() -> CaseResult {
 
 private func checkPaginationAndPaging() -> CaseResult {
     var r = CaseResult(name: "pagination_and_paging")
-    r.check(ScrollRouter.loadMoreNeeded(offset: 650, maxOffset: 1000, threshold: 400, alreadyRequested: false, loading: false), "expected loadMore near bottom")
-    r.check(!ScrollRouter.loadMoreNeeded(offset: 650, maxOffset: 1000, threshold: 400, alreadyRequested: true, loading: false), "must not duplicate loadMore request")
-    r.check(!ScrollRouter.loadMoreNeeded(offset: 650, maxOffset: 1000, threshold: 400, alreadyRequested: false, loading: true), "must not request while loading")
-    r.check(!ScrollRouter.loadMoreNeeded(offset: 200, maxOffset: 1000, threshold: 400, alreadyRequested: false, loading: false), "must not request far from bottom")
-
     r.checkApprox(ScrollRouter.pageOffset(offset: 0, maxOffset: 1000, viewportHeight: 500, direction: 1), 450, "page down")
     r.checkApprox(ScrollRouter.pageOffset(offset: 100, maxOffset: 1000, viewportHeight: 500, direction: -1), 0, "page up clamps at 0")
     r.checkApprox(ScrollRouter.pageOffset(offset: 800, maxOffset: 1000, viewportHeight: 500, direction: 1), 1000, "page down clamps at max")

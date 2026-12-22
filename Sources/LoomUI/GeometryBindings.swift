@@ -1,13 +1,6 @@
 import AppKit
 import LoomCore
 
-extension Element {
-    func leadingScrollOffset(_ x: CGFloat) -> CGFloat {
-        guard kind == .hscroll, rightToLeft, !isPager else { return x }
-        return max(0, contentSize.width - frame.width) - x
-    }
-}
-
 extension LoomView {
     static let geometryOscillationWindow: CFTimeInterval = 0.25
 

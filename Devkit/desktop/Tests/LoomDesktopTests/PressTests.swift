@@ -116,6 +116,23 @@ final class PressTests: XCTestCase {
         XCTAssertEqual(events, ["press true", "hold", "press false"])
     }
 
+    func testAPressOnALinkStartsNoLongPress() throws {
+        let document = try LoomCompiler.compile("""
+        VStack { Text("[Terms](terms)").markdown().frame(width: 100, height: 40).onLink { emit("link") } }
+            .onLongPress { emit("hold") }
+        """)
+        let size = CGSize(width: 100, height: 40), point = CGPoint(x: 10, y: 20)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        var events: [String] = []
+        screen.emitted = { name, _ in events.append(name); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 1)
+        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["link"])
+    }
+
     func testMovingThreePointsCancelsALongPress() throws {
         let document = try LoomCompiler.compile("""
         Rect().frame(width: 100, height: 100).onLongPress { emit("hold") }
@@ -169,5 +186,28 @@ final class PressTests: XCTestCase {
             screen.up(point, button: 0, clicks: 1, modifiers: mask)
         }
         XCTAssertEqual(taps, [["false", ""], ["true", "shift"], ["false", "option"], ["false", "cmd"], ["true", "shift+cmd+option"]])
+    }
+
+    func testDoubleClickPassesThePointAndStillTaps() throws {
+        let document = try LoomCompiler.compile("""
+        VStack {
+            Rect().frame(width: 100, height: 100)
+                .onDoubleTap { emit("double", x, y) }
+                .onTap { emit("tap") }
+        }.padding(20)
+        """)
+        let size = CGSize(width: 140, height: 140), point = CGPoint(x: 50, y: 60)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var events: [String] = []
+        screen.emitted = { name, args in
+            events.append(([name] + args.map(\.text)).joined(separator: " "))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        for clicks in 1...2 {
+            screen.down(point, button: 0, clicks: clicks, modifiers: 0)
+            screen.up(point, button: 0, clicks: clicks, modifiers: 0)
+        }
+        XCTAssertEqual(events, ["tap", "double 30 40", "tap"])
     }
 }

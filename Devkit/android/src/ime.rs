@@ -255,6 +255,56 @@ fn sanitize_text(raw: &str, multiline: bool, limit: usize, existing: &str, repla
     }
 }
 
+fn composing_span(shared: &ImeShared) -> Option<(usize, usize)> {
+    if shared.comp_start >= 0 && shared.comp_end > shared.comp_start {
+        Some((shared.comp_start as usize, shared.comp_end as usize))
+    } else {
+        None
+    }
+}
+
+fn clamp_after_trim(pos: usize, start: usize, old_end: usize, new_end: usize) -> usize {
+    if pos <= start {
+        pos
+    } else if pos >= old_end {
+        pos - (old_end - new_end)
+    } else {
+        pos.min(new_end)
+    }
+}
+
+fn finish_composing_shadow(shared: &mut ImeShared) {
+    if let Some((start_u16, end_u16)) = composing_span(shared) {
+        if shared.limit > 0 {
+            let (start_b, start_aligned) = snap_cluster_byte(&shared.text, start_u16, false);
+            let (end_b, end_aligned) = if start_u16 == end_u16 {
+                (start_b, start_aligned)
+            } else {
+                let (eb, eu) = snap_cluster_byte(&shared.text, end_u16, true);
+                (eb.max(start_b), eu.max(start_aligned))
+            };
+            let composing = shared.text[start_b..end_b].to_owned();
+            let replacing_clusters = cluster_boundaries(&composing).len().saturating_sub(1);
+            let multiline = (shared.flags & 1) != 0;
+            let fitted = sanitize_text(
+                &composing,
+                multiline,
+                shared.limit,
+                &shared.text,
+                replacing_clusters,
+            );
+            if fitted != composing {
+                shared.text.replace_range(start_b..end_b, &fitted);
+                let new_end = start_aligned + utf16_len(&fitted);
+                shared.sel_start = clamp_after_trim(shared.sel_start, start_aligned, end_aligned, new_end);
+                shared.sel_end = clamp_after_trim(shared.sel_end, start_aligned, end_aligned, new_end);
+            }
+        }
+    }
+    shared.comp_start = -1;
+    shared.comp_end = -1;
+}
+
 fn replace_range_shadow(shared: &mut ImeShared, start_u16: usize, end_u16: usize, raw: &str, cursor: i32, composing: bool) {
     let lo_u16 = start_u16.min(end_u16);
     let hi_u16 = start_u16.max(end_u16);
@@ -267,7 +317,13 @@ fn replace_range_shadow(shared: &mut ImeShared, start_u16: usize, end_u16: usize
     };
     let replacing_clusters = cluster_boundaries(&shared.text[start_b..end_b]).len().saturating_sub(1);
     let multiline = (shared.flags & 1) != 0;
-    let insert = sanitize_text(raw, multiline, shared.limit, &shared.text, replacing_clusters);
+    let insert = sanitize_text(
+        raw,
+        multiline,
+        if composing { 0 } else { shared.limit },
+        &shared.text,
+        replacing_clusters,
+    );
     let insert_u16 = utf16_len(&insert);
     shared.text.replace_range(start_b..end_b, &insert);
     if composing && insert_u16 > 0 {
@@ -513,8 +569,7 @@ extern "system" fn native_set_composing_region<'local>(
             let lo = a.min(b);
             let hi = a.max(b);
             if lo == hi {
-                shared.comp_start = -1;
-                shared.comp_end = -1;
+                finish_composing_shadow(shared);
             } else {
                 let (_, s) = snap_cluster_byte(&shared.text, lo, false);
                 let (_, e) = snap_cluster_byte(&shared.text, hi, true);
@@ -540,8 +595,7 @@ extern "system" fn native_finish_composing_text<'local>(
 ) -> jboolean {
     let outcome = env.with_env(|_env| -> jni::errors::Result<bool> {
         Ok(enqueue_command(session, |shared, sid, seq, at| {
-            shared.comp_start = -1;
-            shared.comp_end = -1;
+            finish_composing_shadow(shared);
             Some(ImeCommand::FinishCompose {
                 session: sid,
                 seq,
@@ -603,6 +657,7 @@ extern "system" fn native_replace_text<'local>(
     let outcome = env.with_env(|_env| -> jni::errors::Result<bool> {
         let value = text.to_string();
         Ok(enqueue_command(session, |shared, sid, seq, at| {
+            finish_composing_shadow(shared);
             let total = utf16_len(&shared.text);
             let s = start.max(0).min(total as i32) as usize;
             let e = end.max(0).min(total as i32) as usize;
@@ -674,15 +729,14 @@ extern "system" fn native_perform_action<'local>(
                     apply_shadow_delete(shared, 0, 1, false);
                 }
             } else if code == 100 && (shared.flags & 1) != 0 && (shared.flags & 8) == 0 {
-                let (s, e) = if shared.comp_start >= 0 && shared.comp_end >= shared.comp_start {
-                    (shared.comp_start as usize, shared.comp_end as usize)
-                } else {
-                    (shared.sel_start.min(shared.sel_end), shared.sel_start.max(shared.sel_end))
-                };
+                finish_composing_shadow(shared);
+                let (s, e) = (
+                    shared.sel_start.min(shared.sel_end),
+                    shared.sel_start.max(shared.sel_end),
+                );
                 replace_range_shadow(shared, s, e, "\n", 1, false);
             } else {
-                shared.comp_start = -1;
-                shared.comp_end = -1;
+                finish_composing_shadow(shared);
             }
             Some(ImeCommand::Action {
                 session: sid,

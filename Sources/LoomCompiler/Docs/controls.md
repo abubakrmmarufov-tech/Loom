@@ -146,7 +146,9 @@ A 12-fin activity indicator, 20 pt unless framed, in `.color` (default `text`). 
     TextField("Name", text: $name).accessibilityLabel("Name").id("name")
     TextField("Message", text: $draft).lineLimit(5).fillWidth().onTap { sendDraft() }.id("composer")
 
-A native text field. `onChange` runs after every edit with `newValue`, `onTap` on Return. If the Return action immediately clears or replaces the bound text, the built-in AppKit field shows the new text while it stays focused. Active marked text is left alone.
+A native text field. `onChange` runs after every edit with `newValue`, `onTap` on Return. If an action replaces the bound text, the built-in AppKit field shows the new text while it stays focused. Active marked text is left alone.
+- `onChange` may format what was typed by setting the bound slot. When the old and new text have the same letters and digits, the caret stays after the same one; otherwise it moves to the end.
+- `.onRemove { … }` runs on Backspace in an empty field, for example to move back to the field before it.
 - `.disabled(cond)` disables the built-in AppKit field and ends any active editing session when it becomes disabled.
 - `.lineLimit(n)` (or `.lines(n)`) with n ≥ 2 is a growing field: it wraps, grows a line at a time up to n lines, then scrolls; Shift-Return and Option-Return add a line. Without it the field is one line in `loomc`.
 - `.secure()` is a password field; `.limit(n)` a hard character limit; `.placeholderLines(n)` lets the placeholder wrap.

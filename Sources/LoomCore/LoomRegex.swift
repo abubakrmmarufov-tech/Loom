@@ -352,6 +352,7 @@ package enum LoomRegex {
             workRemaining -= 1
             if workRemaining <= 0 { return }
             if visited[t.pc] == generation {
+                if stack.isEmpty { return }
                 switch program[t.pc] {
                 case let .loop(_, exit):
                     stack.append(Thread(pc: exit, slots: t.slots))

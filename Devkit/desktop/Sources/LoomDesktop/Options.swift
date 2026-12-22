@@ -169,7 +169,7 @@ struct Options {
                 scenario = scenario ?? own.scenario
             }
             background = own.background
-            if let theme = own.theme, !arguments.contains("--theme") { defaultThemeName = theme }
+            if theme == nil, explicitThemeName == nil, let name = own.theme { defaultThemeName = name }
             if size == nil, let width = own.width, let height = own.height { size = CGSize(width: width, height: height) }
         }
         if mock == nil, FileManager.default.fileExists(atPath: beside.path) { mock = beside }

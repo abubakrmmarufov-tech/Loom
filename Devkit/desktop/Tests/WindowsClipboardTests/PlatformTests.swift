@@ -30,6 +30,17 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(Clipboard(owner).text, "system 👋")
     }
 
+    func testServicesWithoutAWindowsVersionComeFromTheInstalledPlatform() {
+        let base = Platform.current
+        let platform = WindowsPlatform(FakeOwner())
+        XCTAssertTrue(platform.mediaControls === base.mediaControls)
+        XCTAssertTrue(platform.location === base.location)
+        XCTAssertTrue(platform.userVerification === base.userVerification)
+        XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
+        XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)
+        XCTAssertEqual(platform.distanceString(meters: 1_500), base.distanceString(meters: 1_500))
+    }
+
     func testWorkspaceSelectsFilesInSameFolderAndFallsBackToOpeningFolderOnce() {
         var selections: [[String]] = []
         var opened: [String] = []

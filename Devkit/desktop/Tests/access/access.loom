@@ -13,7 +13,7 @@ ScrollView {
         TextField("Name", text: $name)
         Segments(titles: ["Day", "Night"], binding: $tab)
         Button { Text("Save") }.onTap { taps = taps + 1; emit("saved", taps) }
-        Text("Read the [rules](https://example.com/rules) first").markdown().onLink { link = url }
+        Text("Read the [rules](https://example.com/rules)").markdown().textAlign(.trailing).fillWidth().onLink { link = url }
         Text("Nothing here").accessibility(role: "none")
         Text("state \(alerts) \(volume) \(taps) \(tab) \(link)")
     }.padding(16)

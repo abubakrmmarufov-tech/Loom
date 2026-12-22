@@ -312,6 +312,7 @@ final class TextBox {
     var rasterized = false
     weak var liveLayer: TextLayer?
     #if (DEBUG || LOOM_BENCH) && os(macOS)
+    var canReuseWrappedLines = false
     var gpuiText: GPUITextNote?
     var gpuiPlaced: GPUIText.Placed?
     #endif
@@ -2384,6 +2385,9 @@ public final class TextSystem: TextMeasurer {
         box.truncationSource = truncationSource
         box.quotes = quoteBoxes
         if reusable {
+            #if (DEBUG || LOOM_BENCH) && os(macOS)
+            box.canReuseWrappedLines = true
+            #endif
             lock.lock()
             if revision == generation {
                 if previousWrap?.width != width { alternateWrap = previousWrap }

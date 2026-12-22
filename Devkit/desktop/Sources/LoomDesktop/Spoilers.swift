@@ -2,23 +2,51 @@ import Foundation
 import LoomCore
 
 final class Spoilers {
+    private struct Attachment: Equatable {
+        let range: NSRange
+        let image: String?
+        let emoji: String?
+    }
+
     private struct Reveal {
         weak var element: Element?
-        let text: String
+        let text: LoomParsedSpans
         let since: Double
+
+        func matches(_ next: LoomParsedSpans) -> Bool {
+            if text == next { return true }
+            guard text.string == next.string else { return false }
+            let current = text.rich, replacement = next.rich
+            return current.spoilers == replacement.spoilers
+                && Spoilers.concealedAttachments(current) == Spoilers.concealedAttachments(replacement)
+        }
     }
 
     static let duration = 0.2
     private var reveals: [ObjectIdentifier: Reveal] = [:]
     var time = 0.0
 
-    func reveal(_ e: Element, _ text: String) {
+    private static func concealedAttachments(_ rich: LoomRichText) -> [Attachment] {
+        rich.runs.compactMap { run in
+            guard run.spoiler, run.image != nil || run.emoji != nil else { return nil }
+            return Attachment(range: run.range, image: run.image, emoji: run.emoji)
+        }
+    }
+
+    func reveal(_ e: Element) {
+        let text = e.textRuns
+        guard text.hasSpoiler else { return }
         reveals = reveals.filter { $0.value.element != nil }
         reveals[ObjectIdentifier(e)] = Reveal(element: e, text: text, since: time)
     }
 
-    func shown(_ e: Element, _ text: String) -> Double {
-        guard let reveal = reveals[ObjectIdentifier(e)], reveal.element === e, reveal.text == text else { return 0 }
+    func shown(_ e: Element, _ text: LoomParsedSpans?, drawing: Bool) -> Double {
+        let id = ObjectIdentifier(e)
+        guard let reveal = reveals[id], reveal.element === e else { return 0 }
+        guard let text, text.hasSpoiler, reveal.matches(text) else {
+            if drawing { reveals.removeValue(forKey: id) }
+            return 0
+        }
         return max(0, min(1, (time - reveal.since) / Self.duration))
     }
 }

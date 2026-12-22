@@ -59,10 +59,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             firstScrollGeneration = -1
             scrollsByIDGeneration = -1
             heldScrolls.removeAll()
-            loadMoreGeneration = -1
-            loadMoreTargets.removeAll()
-            loadMoreScrolls.removeAll()
-            loadMoreGates.removeAll()
+            loadMore = LoomLoadMoreTracker()
             accessibilityGroupContext = nil
             refreshTooltipDocument()
             updateWindowInputMonitor()
@@ -260,7 +257,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         set { storedUpdatesNativeContentOnScroll = newValue }
     }
     var scrollObservers: [(id: Int, strips: Bool, observer: (Element) -> Void)] = []
-    var loadMoreGates: [String: LoomLoadMoreGate] = [:]
     private weak var cachedFirstScroll: Element?
     private var firstScrollGeneration = -1
     private struct CachedScroll {
@@ -333,15 +329,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         var movesRows = false
     }
     private var heldScrolls: [ObjectIdentifier: HeldScroll] = [:]
-    var loadMoreGeneration = -1
-    var loadMoreTargets: [LoomLoadMoreTarget] = []
-    var loadMoreScrolls: [LoomLoadMoreScroll] = []
+    var loadMore = LoomLoadMoreTracker()
     var geometryTargets: [LoomGeometryTarget] = []
     var scrollRequests: [LoomScrollRequest] = []
     var hapticState: LoomHapticState?
     var storedHapticBudget: LoomHapticBudget?
     public var routesKeys = false
     public var routesShortcutKeys = false
+    public var textFieldInset: CGFloat = 8
     var storedPacesHostedStartsWhileScrolling = false
     public var pacesHostedStartsWhileScrolling: Bool {
         get { storedPacesHostedStartsWhileScrolling }
@@ -2740,7 +2735,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 r = LoomMultilineField.frame(in: rect)
             } else {
                 let h = !updatedField && field.frame.height > 0 ? field.frame.height : ceil(field.intrinsicContentSize.height)
-                r = CGRect(x: rect.minX + 8, y: rect.minY + (rect.height - h) / 2, width: max(0, rect.width - 16), height: h)
+                r = CGRect(x: rect.minX + textFieldInset, y: rect.minY + (rect.height - h) / 2, width: max(0, rect.width - 2 * textFieldInset), height: h)
             }
             if field.frame != r { field.frame = r }
             if let selection {
@@ -2773,8 +2768,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func replaceEditedText(_ text: String, in control: NSControl, editor: NSTextView) {
+        let caret = LoomFieldCaret.location(after: text, replacing: editor.string, caret: editor.selectedRange().location..<NSMaxRange(editor.selectedRange()))
         control.stringValue = text
-        editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        editor.setSelectedRange(NSRange(location: caret, length: 0))
     }
 
     func textField(for e: Element) -> NSTextField? { fields[ObjectIdentifier(e)] }
@@ -3136,7 +3132,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let responder = keyFieldResponder(e) ?? materializedInput(e)?.responder {
             return window?.makeFirstResponder(responder) ?? false
         }
-        if let field = textField(for: e), field.isEnabled { return window?.makeFirstResponder(field) ?? false }
+        if let field = textField(for: e), field.isEnabled {
+            guard field.currentEditor() == nil else { return true }
+            guard window?.makeFirstResponder(field) == true else { return false }
+            field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
+            return true
+        }
         return false
     }
 
@@ -3428,7 +3429,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let source = runtime
         source.writeBinding(e, .string(f.stringValue))
-        if runtime === source, fields[id] === f { boundFieldTexts[id] = boundText(e) }
+        guard runtime === source, fields[id] === f else { return }
+        let text = boundText(e)
+        boundFieldTexts[id] = text
+        if e.style.binding != nil, text != f.stringValue, let editor = f.currentEditor() as? NSTextView, !editor.hasMarkedText() {
+            replaceEditedText(text, in: f, editor: editor)
+        }
     }
 
     private func enforceLimit(_ e: Element, _ field: NSTextField) -> Bool {
@@ -3458,6 +3464,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                handleTaking("fieldKey", [.string(name), .string(fieldId), .bool(false), LoomView.keyModifiers(event?.modifierFlags ?? [])],
                             directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
            }) {
+            return true
+        }
+        if selector == #selector(NSResponder.deleteBackward(_:)), let remove = e.style.onRemove, textView.string.isEmpty {
+            refreshingEditor(id, e, control, textView) { runtime.perform(action: remove, on: e, arguments: [.null]) }
             return true
         }
         guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }

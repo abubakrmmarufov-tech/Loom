@@ -58,6 +58,23 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(nodes.map(\.link), [nil, "https://example.com/rules", "https://example.com/help"])
     }
 
+    func testTextsAreReadWithoutTheSpaceAroundThem() throws {
+        let screen = try open("""
+        VStack {
+            Text("  Zürich\u{a0}")
+            Text("\u{3000}Привет 👋 ")
+            Text("[Terms](https://telegram.org/tos) ", markdown: true)
+            HStack { Text(" Chat \u{2003}"); Text(" 12 › ") }.onTap { emit("open") }
+            Text(" \u{2003} ")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Zürich", "Привет 👋", "Terms", "Chat"])
+        XCTAssertEqual(nodes.map(\.role), [.text, .text, .link, .button])
+        XCTAssertEqual(nodes.map(\.link), [nil, nil, "https://telegram.org/tos", nil])
+        XCTAssertEqual(nodes[3].value, "12")
+    }
+
     func testControlsReportAndTakeValues() throws {
         let screen = try open("""
         state volume = 40
@@ -234,5 +251,30 @@ final class AccessTests: XCTestCase {
         XCTAssertTrue(ready.enabled)
         XCTAssertTrue(ready.allowed.contains(.press))
         XCTAssertEqual(ready.names, ["Later"])
+    }
+
+    func testStaticTextReadsItsValueAfterItsLabel() throws {
+        let screen = try open("""
+        VStack {
+            HStack { Text("Total"); Text("$5") }.accessibility(role: "staticText")
+            Text("$7").accessibility("Balance", role: "staticTextValue")
+            Text("$9").accessibility(role: "staticTextValue")
+            Text("Plain")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Total, $5", "Balance, $7", "$9", "Plain"])
+        XCTAssertEqual(nodes.map(\.role), [.text, .text, .text, .text])
+    }
+
+    func testSensitiveTextStaysOutOfTheRowAroundIt() throws {
+        let screen = try open("""
+        VStack {
+            HStack { Text("Code"); Text("1234").accessibility(role: "sensitive") }.onTap { emit("copy") }
+            HStack { Text("Phone"); VStack { Text("5678") }.accessibility(role: "sensitive") }.onTap { emit("call") }
+        }
+        """)
+        XCTAssertEqual(screen.accessNodes().map(\.label), ["Code", "Phone"])
+        XCTAssertEqual(screen.accessNodes().map(\.value), ["", ""])
     }
 }

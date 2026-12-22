@@ -41,6 +41,7 @@ final class Images {
     private var handles: [String: UInt32] = [:]
     private var paths: [String: LoomVector?] = [:]
     let bitmapScale = 2.0
+    var probe: (UInt32) -> (state: UInt32, size: CGSize) = { (loom_image_state($0), CGSize(width: Double(loom_image_width($0)), height: Double(loom_image_height($0)))) }
 
     init(icons folder: URL?, media: URL?) throws {
         self.folder = folder
@@ -75,7 +76,7 @@ final class Images {
         let entry = icons[name] ?? Self.named(name)
         let file = folder.appendingPathComponent(entry.file).standardizedFileURL
         guard file.path.hasPrefix(folder.standardizedFileURL.path + "/"), FileManager.default.fileExists(atPath: file.path) else { return nil }
-        guard file.pathExtension == "svg" else { return .bitmap(open(file), scale: bitmapScale) }
+        guard file.pathExtension.lowercased() == "svg" else { return .bitmap(open(file), scale: bitmapScale) }
         do {
             return .vector(try LoomSVG.compile(String(contentsOf: file, encoding: .utf8)).vector, entry)
         } catch {
@@ -108,10 +109,16 @@ final class Images {
             let zoom = CGFloat(icon.zoom ?? 1)
             return CGSize(width: vector.size.width * zoom, height: vector.size.height * zoom)
         case let .bitmap(id, scale)?:
-            guard loom_image_state(id) == 1 else { return nil }
-            return CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale)
+            let bitmap = probe(id)
+            guard bitmap.state == 1 else { return nil }
+            return CGSize(width: bitmap.size.width / scale, height: bitmap.size.height / scale)
         case nil: return nil
         }
+    }
+
+    func loading(_ name: String) -> Bool {
+        guard case let .bitmap(id, _)? = art(name) else { return false }
+        return probe(id).state == 0
     }
 
     func path(_ data: String) -> LoomVector? {

@@ -527,10 +527,10 @@ enum ListMembership {
         }
     }
 
-    mutating func lookup(_ args: ValueBuffer, site: Int) -> Value? {
+    mutating func lookup(_ collection: Value, _ needle: Value, site: Int) -> Value? {
         if case .inactive = self { return nil }
-        guard args.count == 2, case let .list(items) = args[0], (32...512).contains(items.count),
-              let target = Self.key(args[1]) else { return nil }
+        guard case let .list(items) = collection, (32...512).contains(items.count),
+              let target = Self.key(needle) else { return nil }
         switch self {
         case .inactive: return nil
         case .first:
@@ -555,7 +555,7 @@ enum ListMembership {
         }
     }
     #else
-    func lookup(_ args: ValueBuffer, site: Int) -> Value? { nil }
+    func lookup(_ collection: Value, _ needle: Value, site: Int) -> Value? { nil }
     #endif
 }
 
@@ -857,7 +857,7 @@ public enum VM {
                     steps += cost(fn, args)
                     if steps > stepLimit {
                         r = .null
-                    } else if fn == .contains, let result = stack.membership.lookup(args, site: pc) {
+                    } else if fn == .contains, n == 2, let result = stack.membership.lookup(args[0], args[1], site: pc) {
                         r = result
                     } else {
                         r = call(fn, args, env)

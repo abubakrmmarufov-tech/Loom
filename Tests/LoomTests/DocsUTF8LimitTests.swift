@@ -47,6 +47,19 @@ final class DocsUTF8LimitTests: XCTestCase {
         }
     }
 
+    func testDocsSearchTreatsTabsAndCRLFAsSeparators() throws {
+        let grep = try XCTUnwrap(LoomDocs.search("scroll bottom"))
+        let ranked = try XCTUnwrap(LoomDocs.lookup("search scroll bottom"))
+        XCTAssertTrue(grep.contains("docs search scroll bottom"))
+        XCTAssertEqual(LoomDocs.lookup("grep scroll bottom"), grep)
+        for separator in ["\t", "\r\n"] {
+            XCTAssertEqual(LoomDocs.search("scroll\(separator)bottom"), grep)
+            XCTAssertEqual(LoomDocs.lookup("grep scroll\(separator)bottom"), grep)
+            XCTAssertEqual(LoomDocs.lookup("grep\(separator)scroll bottom"), grep)
+            XCTAssertEqual(LoomDocs.lookup("search\(separator)scroll\(separator)bottom"), ranked)
+        }
+    }
+
     func testEmbeddedGrepResultsFitTheAdvertisedByteLimit() throws {
         let output = try XCTUnwrap(LoomDocs.lookup("grep to"))
         XCTAssertLessThanOrEqual(output.utf8.count, 4000)

@@ -77,7 +77,8 @@ Faces can come from a keyed `for` loop, which is looked through along with its s
 ### Corner details
 
 `cornerRadius(n)` (`radius`, `corner`) and `clip()` to clip children to the rounded bounds.
-- `cornerRadius(topLeading: 6, topTrailing: 6)` rounds only some corners (labels `topLeading`, `topTrailing`, `bottomLeading`, `bottomTrailing`; a corner not named takes the plain `cornerRadius`, else 0), so `.cornerRadius(18).cornerRadius(bottomLeading: 4)` is a bubble with a tail corner. In a right-to-left interface leading and trailing swap sides. The labelled form is the `corners` property, a record.
+- `cornerRadius(topLeading: 6, topTrailing: 6)` rounds only some corners (labels `topLeading`, `topTrailing`, `bottomLeading`, `bottomTrailing`; a corner not named takes the plain `cornerRadius`, else 0), so `.cornerRadius(18).cornerRadius(bottomLeading: 4)` is a bubble with a tail corner.
+  In a right-to-left interface leading and trailing swap sides. The labelled form is the `corners` property, a record.
 - Equal radii use Core Animation's masked corners (no extra layer). Unequal ones draw the fill and border as one shape sublayer and clip with a shape mask when `clip()` is set.
 - `cornerRadius(10, curve: "continuous")` uses the continuous (squircle) corner curve of `CALayer.cornerCurve`; it applies when all rounded corners share one radius.
 - App-trusted documents can pass `clamp: false` on uniform layer corners to keep the Core Animation radius when the frame is smaller than twice that radius.

@@ -35,6 +35,11 @@ try {
     $null = Wait-For { Get-State } 'the screen'
     foreach ($node in Get-Node) { "$($node.Current.ControlType.ProgrammaticName) '$($node.Current.Name)' $($node.Current.BoundingRectangle)" }
     if (Get-Node | Where-Object { $_.Current.Name -like '*Nothing here*' }) { throw 'a view with the role none is exposed' }
+    $line = (Wait-For { Find-Node $types::Text 'Read the rules' } 'the rules text').Current.BoundingRectangle
+    $rules = (Wait-For { Find-Node $types::Hyperlink 'rules' } 'the rules link').Current.BoundingRectangle
+    if ($rules.Width -le 0 -or $rules.Left -le $line.Left -or [Math]::Abs($rules.Right - $line.Right) -gt 1) {
+        throw "expected the link at the right edge of the text, got $rules in $line"
+    }
     Assert-State 'state false 40 0 0 none'
     (Get-Pattern $types::Button 'Save' ([System.Windows.Automation.InvokePattern])).Invoke()
     Assert-State 'state false 40 1 0 none'

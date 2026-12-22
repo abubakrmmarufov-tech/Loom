@@ -149,10 +149,12 @@ struct Palette {
         for (key, source) in Self.derived where colors[key] == nil { colors[key] = colors[source] }
     }
 
-    mutating func apply(tokens: Value?) {
-        guard case let .record(tokens)? = tokens else { return }
-        for (name, value) in tokens {
-            if let ref = value.asString.flatMap({ ColorRef(string: $0) }), let ink = resolve(ref) { colors[name] = ink }
+    mutating func apply(tokens layers: [Value?]) {
+        let base = self
+        for case let .record(tokens)? in layers {
+            for (name, value) in tokens {
+                if let ref = value.asString.flatMap({ ColorRef(string: $0) }), let ink = base.resolve(ref) { colors[name] = ink }
+            }
         }
     }
 
@@ -236,7 +238,9 @@ enum Log {
     static var verbose = false
     private static var seen = Set<String>()
 
-    static func missing(_ kind: String, _ name: String) { note("missing \(kind): \(name)") }
+    static func missing(_ kind: String, _ name: String) {
+        if verbose { note("missing \(kind): \(name)") }
+    }
 
     static func note(_ text: String) {
         guard verbose, seen.insert(text).inserted else { return }

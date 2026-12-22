@@ -510,6 +510,30 @@ final class RelayoutFuzzTests: XCTestCase {
         XCTAssertEqual(engine.measureCount, before)
     }
 
+    func testNestedBaselineRowWithCircleAfterResizing() throws {
+        let doc = try LoomCompiler.compile("""
+        VStack {
+            HStack(spacing: 4, align: .firstBaseline) {
+                HStack(spacing: 37.5, align: .firstBaseline) {
+                    Text("longwordwithoutanyspaces end")
+                    Circle()
+                }.frame(maxWidth: .infinity)
+                Text("a")
+            }
+        }
+        """)
+        let runtime = LoomRuntime(document: doc)
+        let engine = LayoutEngine(measurer: Measurer())
+        let size = CGSize(width: 320, height: 800)
+        for width in [size.width, 150, size.width] {
+            engine.layout(runtime.root, in: CGSize(width: width, height: size.height))
+            Self.settle(runtime.root)
+        }
+        var afterResize = Shot()
+        Self.shot(runtime.root, &afterResize)
+        XCTAssertEqual(afterResize, Self.fresh(doc, [:], size))
+    }
+
     func testRandomTreesAndEditsLayOutLikeAFreshRuntime() {
         let env = ProcessInfo.processInfo.environment
         if let m = env["RELAYOUT_FUZZ_MINIMIZE"], let seed = UInt64(m) {

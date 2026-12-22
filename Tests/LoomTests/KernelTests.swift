@@ -125,7 +125,8 @@ final class KernelTests: XCTestCase {
                                 .double(0.5), .double(Double(Int.max)), .int(Int.max), .list([.int(3)])]
         let rows = Array(repeating: samples, count: 5).flatMap { $0 }
         let padding = [Value](repeating: .int(42), count: 32)
-        for keys in [padding + [.double(3), .int(0), .string("é"), .int(Int.max)],
+        for keys in [[], samples, Array(padding.prefix(31)), padding,
+                     padding + [.double(3), .int(0), .string("é"), .int(Int.max)],
                      padding + [.int(3), .double(0.5), .string("3")],
                      padding + [.list([.int(3)]), .bool(true)]] {
             let slots: [Value] = [.list(rows), .list(keys)]

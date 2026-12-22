@@ -146,7 +146,7 @@ public struct LoomMarkdown {
 
     package static func appendLink(_ target: String, range: NSRange, to links: inout [(range: NSRange, target: String)]) {
         guard range.length > 0 else { return }
-        if let last = links.last, last.range.upperBound == range.location, last.target == target {
+        if let last = links.last, last.range.upperBound == range.location, LoomText.identical(last.target, target) {
             links[links.count - 1].range.length += range.length
         } else {
             links.append((range, target))

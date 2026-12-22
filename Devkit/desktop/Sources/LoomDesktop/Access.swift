@@ -107,17 +107,18 @@ struct Access {
         }
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
-        if let role = role(e) {
-            var node = describe(e, role)
+        let rich = rich(e)
+        if let role = role(e, rich) {
+            var node = describe(e, role, rich)
             node.frame = place(e).bounds(CGRect(origin: .zero, size: e.frame.size))
             node.selected = s.accessibilitySelected
             node.focused = field?.element === e
             node.allowed.formUnion(allowed(e))
             if s.onAccessibilityAction != nil, !s.disabled { node.names = Self.names(e) }
-            if e.kind == .text { node.link = single(e) }
+            node.link = single(e, rich)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
             found.append(node)
-            if e.kind == .text, node.link == nil { found.append(contentsOf: links(e)) }
+            if node.link == nil, Self.linked(rich) { found.append(contentsOf: links(e)) }
             guard s.accessibilityRole.hasSuffix("WithChildren") else { return }
         }
         for c in e.children where e.hostsChosenAlternative(c) { visit(c, &found) }
@@ -140,14 +141,14 @@ struct Access {
         return allowed
     }
 
-    private func role(_ e: Element) -> Role? {
+    private func role(_ e: Element, _ rich: LoomParsedSpans?) -> Role? {
         let s = e.style
         if let role = Role(named: s.accessibilityRole) { return role }
         switch e.kind {
         case .text:
             if e.layoutParent?.kind == .button || e.layoutParent?.style.onTap != nil { return nil }
             if s.onAccessibilityPress != nil || s.onTap != nil { return .button }
-            return words(e).isEmpty ? nil : single(e) == nil ? .text : .link
+            return words(e, rich).isEmpty ? nil : single(e, rich) == nil ? .text : .link
         case .button: return .button
         case .toggle: return .toggle
         case .slider, .stepSlider: return .slider
@@ -160,13 +161,21 @@ struct Access {
         }
     }
 
-    private func isPlainText(_ e: Element) -> Bool {
-        e.style.markdown.isEmpty && e.style.spans.isNull
+    private func rich(_ e: Element) -> LoomParsedSpans? {
+        e.kind != .text || (e.style.markdown.isEmpty && e.style.spans.isNull) ? nil : e.textRuns
     }
 
-    private func words(_ e: Element) -> String {
-        let text = isPlainText(e) ? e.style.rawText : e.textRuns.string
-        return (text.isEmpty ? e.style.counter + (e.style.counterCount ?? "") : text).trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func linked(_ rich: LoomParsedSpans?) -> Bool { rich?.rich.runs.contains { $0.link != nil } ?? false }
+
+    private func words(_ e: Element, _ rich: LoomParsedSpans?) -> String {
+        let text = rich?.string ?? e.style.rawText
+        return Self.bare(text.isEmpty ? e.style.counter + (e.style.counterCount ?? "") : text)
+    }
+
+    private static func bare(_ text: String) -> String {
+        let solid = { (c: Unicode.Scalar) in (33...126).contains(c.value) || c.properties.isAlphabetic }
+        guard let first = text.unicodeScalars.first, let last = text.unicodeScalars.last, !solid(first) || !solid(last) else { return text }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func explicit(_ e: Element) -> String { e.style.accessibilityValue == .null ? "" : e.style.accessibilityValue.text }
@@ -174,7 +183,7 @@ struct Access {
     private static let chevrons: Set<Character> = [">", "›", "→", "❯"]
 
     private static func trimmed(_ text: String) -> String {
-        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var result = bare(text)
         while let last = result.last, chevrons.contains(last), result.count > 1 {
             result.removeLast()
             result = result.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -182,12 +191,16 @@ struct Access {
         return result
     }
 
-    private func describe(_ e: Element, _ role: Role) -> Node {
+    private func describe(_ e: Element, _ role: Role, _ rich: LoomParsedSpans?) -> Node {
         let s = e.style
         var node = Node(element: e, screen: screen, role: role, label: s.accessibilityLabel, value: Self.explicit(e), help: s.accessibilityHelp, enabled: !s.disabled)
         switch e.kind {
         case .text:
-            if node.label.isEmpty { node.label = words(e) }
+            if s.accessibilityRole == "staticTextValue" {
+                if node.value.isEmpty { node.value = words(e, rich) }
+            } else if node.label.isEmpty {
+                node.label = words(e, rich)
+            }
         case .toggle:
             node.on = s.value != 0
         case .image where !s.checkmark.isEmpty:
@@ -205,6 +218,10 @@ struct Access {
         default:
             gather(e, &node)
         }
+        if node.role == .text, !node.value.isEmpty {
+            node.label = node.label.isEmpty || node.label == node.value ? node.value : "\(node.label), \(node.value)"
+            node.value = ""
+        }
         return node
     }
 
@@ -213,7 +230,7 @@ struct Access {
         var state: (role: Role, on: Bool)?
         var help = ""
         func walk(_ x: Element) {
-            for c in x.children where !c.style.hidden && x.hostsChosenAlternative(c) && c.style.accessibilityRole != "none" {
+            for c in x.children where !c.style.hidden && x.hostsChosenAlternative(c) && !["none", "sensitive"].contains(c.style.accessibilityRole) {
                 let s = c.style
                 if state == nil {
                     if let role = Role(named: s.accessibilityRole), role.holdsState {
@@ -226,7 +243,7 @@ struct Access {
                 if !s.accessibilityLabel.isEmpty {
                     parts.append(s.accessibilityLabel)
                 } else if c.kind == .text {
-                    let text = words(c)
+                    let text = words(c, rich(c))
                     if !text.isEmpty { parts.append(text) }
                 } else {
                     walk(c)
@@ -257,18 +274,17 @@ struct Access {
         }
     }
 
-    private func single(_ e: Element) -> String? {
-        guard e.style.onTap == nil, !isPlainText(e) else { return nil }
-        let runs = e.textRuns.rich.runs.filter { $0.link != nil }
+    private func single(_ e: Element, _ rich: LoomParsedSpans?) -> String? {
+        guard e.style.onTap == nil, let rich else { return nil }
+        let runs = rich.rich.runs.filter { $0.link != nil }
         guard runs.count == 1, let run = runs.first else { return nil }
-        let text = e.textRuns.string as NSString
+        let text = rich.string as NSString
         guard run.location >= 0, run.location + run.length <= text.length else { return nil }
         let part = text.substring(with: NSRange(location: run.location, length: run.length)).trimmingCharacters(in: .whitespacesAndNewlines)
         return part == text.trimmingCharacters(in: .whitespacesAndNewlines) ? run.link : nil
     }
 
     private func links(_ e: Element) -> [Node] {
-        guard !isPlainText(e) else { return [] }
         let pose = place(e)
         return type.links(e).enumerated().map { index, link in
             Node(element: e, screen: screen, part: UInt32(index + 1), role: .link, frame: pose.bounds(link.frame), label: link.text,

@@ -205,6 +205,24 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(events, ["tap"])
     }
 
+    func testDocumentTokensFollowTheirStateAndTheTheme() throws {
+        let screen = try open("""
+        meta background = "card"
+        meta tokens = ["card": "accent"]
+        meta tokensState = "t"
+        state t = ["card": "#ff0000"]
+        Rect().fillWidth().fillHeight().onTap { t = ["card": "text"] }
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(screen.background, Ink(rgb: 0xff0000))
+        click(screen)
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(screen.ink("card"), Ink(rgb: 0x000000))
+        screen.repaint(dark: true)
+        XCTAssertEqual(screen.ink("card"), Ink(rgb: 0xffffff))
+        XCTAssertEqual(screen.background, Ink(rgb: 0xffffff))
+    }
+
     private func focus(_ screen: Screen) throws -> UInt64 {
         var session: UInt64?
         screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
@@ -467,6 +485,30 @@ final class HostTests: XCTestCase {
         XCTAssertNotNil(child.openMenu)
         window.down(CGPoint(x: 100, y: 5), button: 0, clicks: 1, modifiers: 0)
         XCTAssertNil(child.openMenu)
+    }
+
+    func testAnImageTakesItsNaturalSizeOnceDecoded() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appendingPathComponent("page.loom"), media = folder.appendingPathComponent("media.json")
+        try """
+        state box = ["width": 0]
+        VStack {
+          Image("photo:sample").geometry($box)
+          if box.width > 40 { Text("wide").onAppear { emit("wide", box.width) } }
+        }
+        """.write(to: page, atomically: true, encoding: .utf8)
+        try "{\"photo:sample\": \"sample.png\"}".write(to: media, atomically: true, encoding: .utf8)
+        let screen = try Screen(Options([page.path, "--media", media.path]))
+        var state: UInt32 = 0, widths: [String] = []
+        screen.images.probe = { _ in (state, CGSize(width: 80, height: 60)) }
+        screen.emitted = { widths += $1.map(\.text); return true }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(widths, [])
+        state = 1
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(widths, ["80"])
     }
 
     func testASecretFieldGivesItsTextOnlyToTheHost() throws {

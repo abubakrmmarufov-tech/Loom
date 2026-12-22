@@ -15,6 +15,15 @@ final class MetalGlassPathSDFTests: XCTestCase {
         XCTAssertLessThan(mid, 26.2473000454228)
     }
 
+    func testTheDarkImageMarginIsNativesAndTheLightOneIsUnchanged() {
+        for (m, margin) in [(64, 8.890357668551713), (79, 8.890357668551713), (80, 9.108050347595269), (95, 14.62043122145985), (100, 16.51394288682274), (114, 21.94648645627689), (130, 28.35906798674353), (150, 36.24367288349053), (160, 39.83030308810147), (200, 39.83030308810147)] {
+            XCTAssertEqual(MetalGlassPathSDF.margin(m: Double(m), dark: true), margin, accuracy: 0.03, "\(m)")
+        }
+        XCTAssertEqual(MetalGlassPathSDF.margin(m: 150), 33.9567669781506, accuracy: 1e-12)
+        XCTAssertEqual(MetalGlassPathSDF.groupClamp(m: 114, spacing: 0, dark: true), 25.94648645627689, accuracy: 0.01)
+        XCTAssertEqual(MetalGlassPathSDF.imageRect(box: [0, 0, 200, 180], dark: true), [-40, -40, 280, 260])
+    }
+
     func testImageRectIsTheGrownBoxRoundedOutToWholePoints() {
         XCTAssertEqual(MetalGlassPathSDF.imageRect(box: [0.11088876850449481, 0, 199.77822246299098, 190]), [-38, -38, 276, 266])
         XCTAssertEqual(MetalGlassPathSDF.imageRect(box: [5.8708399882238345, 0, 188.25832002355233, 170]), [-33, -38, 266, 246])
@@ -102,5 +111,42 @@ final class MetalGlassPathSDFTests: XCTestCase {
         XCTAssertEqual(f.refractionAmount, -16)
         XCTAssertEqual(f.aberrationAmount, -5)
         XCTAssertEqual(f.aberrationAngle, Double.pi / 2)
+    }
+
+    func testIntersectionsAreCountedUpToTheLimit() {
+        func steps(_ points: [[Double]]) -> [MetalGlassPathSDF.Step] { [.move(points[0])] + points.dropFirst().map { .line($0) } + [.close] }
+        let square = steps([[0, 0], [10, 0], [10, 10], [0, 10]])
+        XCTAssertEqual(MetalGlassPathSDF.intersections(MetalGlassPathSDF.segments(square) ?? [], stoppingAt: 0), 0)
+        let bow = steps([[0, 0], [10, 10], [10, 0], [0, 10]])
+        XCTAssertEqual(MetalGlassPathSDF.intersections(MetalGlassPathSDF.segments(bow) ?? [], stoppingAt: 1), 1)
+        XCTAssertNil(MetalGlassPathSDF.intersections(MetalGlassPathSDF.segments(bow) ?? [], stoppingAt: 0))
+        var bars: [MetalGlassPathSDF.Step] = []
+        for i in 0..<300 {
+            let x = Double(i) * 2
+            bars += [.move([x, 0]), .line([x + 1, 0]), .line([x + 1, 100]), .line([x, 100]), .close]
+        }
+        XCTAssertTrue(MetalGlassPathSDF.fillable(bars, scale: 2))
+        var points: [[Double]] = []
+        for i in 0..<400 {
+            let x: Double = i % 2 == 0 ? 0 : 100
+            let y = Double((i * 37) % 101) / 50
+            points.append([x, y])
+        }
+        XCTAssertFalse(MetalGlassPathSDF.fillable(steps(points), scale: 2))
+    }
+
+    func testManySeparateBarsAreFillableInEitherDirection() {
+        for flipped in [false, true] {
+            var bars: [Float] = []
+            for i in 0..<1000 {
+                let x = Float(i) * 2
+                let corners: [(Float, Float)] = [(x, 0), (x + 1, 0), (x + 1, 100), (x, 100)]
+                for k in 0..<4 {
+                    let a = corners[k], b = corners[(k + 1) % 4]
+                    bars += flipped ? [a.1, a.0, b.1, b.0] : [a.0, a.1, b.0, b.1]
+                }
+            }
+            XCTAssertEqual(MetalGlassPathSDF.intersections(bars, stoppingAt: MetalGlassPathSDF.intersectionLimit), 0)
+        }
     }
 }

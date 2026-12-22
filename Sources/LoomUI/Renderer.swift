@@ -3029,16 +3029,18 @@ final class Renderer {
 
     private func staticSelf(_ e: Element) -> Bool {
         switch e.kind {
-        case .vstack, .hstack, .zstack, .text, .image, .spacer, .divider, .rect, .circle, .grid, .wrap, .svg, .button, .conditional, .forEach, .group, .bind:
+        case .vstack, .hstack, .zstack, .text, .image, .spacer, .divider, .rect, .circle, .grid, .wrap, .svg, .button, .conditional, .forEach, .group, .bind, .waveform, .radialProgress, .progress:
             break
+        case .media:
+            if e.renderObject == nil { return false }
         default:
             return false
         }
         if e.hasDynamicRows { return false }
         let s = e.style
-        if e.hasExtendedStyle, s.aboveNatives || s.belowNatives || s.zIndex != 0 || s.keyframes != nil || s.cube != .null || s.glassGroup >= 0 || s.hasSurface || s.maskContent
-            || !s.blend.isEmpty || !s.contentTransition.isEmpty || s.mask != .null { return false }
-        if let l = e.renderObject as? LoomLayer, l.surface != nil || l.zIndexed || l.keyframes != nil || l.shader != nil { return false }
+        if e.hasExtendedStyle, s.aboveNatives || s.belowNatives || s.zIndex != 0 || s.cube != .null || s.glassGroup >= 0 || s.hasSurface || s.maskContent
+            || !s.blend.isEmpty || s.mask != .null { return false }
+        if let l = e.renderObject as? LoomLayer, l.surface != nil || l.zIndexed || l.shader != nil || l.sampledTrack != nil { return false }
         return true
     }
 

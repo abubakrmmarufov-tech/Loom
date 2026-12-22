@@ -20,7 +20,37 @@ const TICK: f64 = 1. / 60.;
 struct Pixmap {
     width: u32,
     height: u32,
-    data: Vec<u8>,
+    data: PixmapData,
+}
+
+enum PixmapData {
+    Rgba { bytes: Vec<u8>, has_alpha: bool },
+    Opaque(Arc<RenderImage>),
+}
+
+impl Pixmap {
+    fn from_rgba(width: u32, height: u32, bytes: Vec<u8>) -> Self {
+        Self { width, height, data: PixmapData::Rgba { bytes, has_alpha: false } }
+    }
+
+    fn share_if_opaque(&mut self) -> Option<Arc<RenderImage>> {
+        let (bytes, has_alpha) = match &mut self.data {
+            PixmapData::Rgba { bytes, has_alpha } => (bytes, has_alpha),
+            PixmapData::Opaque(image) => return Some(Arc::clone(image)),
+        };
+        if *has_alpha || bytes.chunks_exact(4).any(|pixel| pixel[3] != 255) {
+            *has_alpha = true;
+            return None;
+        }
+        let mut bgra = std::mem::take(bytes);
+        for pixel in bgra.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let frame = ImageFrame::from_bgra(self.width, self.height, bgra, Duration::ZERO).ok()?;
+        let image = Arc::new(RenderImage::from_frames([frame]));
+        self.data = PixmapData::Opaque(Arc::clone(&image));
+        Some(image)
+    }
 }
 
 enum Job {
@@ -89,7 +119,10 @@ fn work(jobs: &Mutex<Receiver<Job>>) {
 fn frame(media: u64, seconds: f64) -> Option<Pixmap> {
     let (width, height) = (loom_media_width(media), loom_media_height(media));
     let mut data = vec![0; width as usize * height as usize * 4];
-    loom_media_frame_at(media, seconds, data.as_mut_slice().into()).then_some(Pixmap { width, height, data })
+    if !loom_media_frame_at(media, seconds, data.as_mut_slice().into()) {
+        return None;
+    }
+    Some(Pixmap::from_rgba(width, height, data))
 }
 
 fn submit(job: Job) {
@@ -175,15 +208,11 @@ pub fn count() -> u32 {
 pub fn cpu_bytes() -> usize {
     STORE.with_borrow(|s| {
         s.items.iter().fold(0, |sum, media| {
-            let pixels = media.pixels.as_ref().map_or(0, |pixmap| {
-                crate::budget::pixmap_bytes(pixmap.width, pixmap.height)
-            });
-            let prepared = media.prepared.len()
-                * media
-                    .pixels
-                    .as_ref()
-                    .map_or(0, |pixmap| crate::budget::pixmap_bytes(pixmap.width, pixmap.height));
-            sum + pixels + prepared
+            let Some(pixmap) = &media.pixels else { return sum };
+            let copies = media.prepared.values().filter(|image| {
+                !matches!(&pixmap.data, PixmapData::Opaque(original) if Arc::ptr_eq(original, image))
+            }).count();
+            sum + crate::budget::pixmap_bytes(pixmap.width, pixmap.height) * (1 + copies)
         })
     })
 }
@@ -296,25 +325,38 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
     }
 }
 
-fn prepare(pixels: &Pixmap, tint: u32, opacity: u8) -> Option<Arc<RenderImage>> {
+fn prepare(pixels: &mut Pixmap, tint: u32, opacity: u8) -> Option<Arc<RenderImage>> {
     let [tr, tg, tb, ta] = tint.to_be_bytes();
+    if ta == 0 && opacity == 255 && let Some(image) = pixels.share_if_opaque() {
+        return Some(image);
+    }
     let strength = u32::from(opacity) * if ta > 0 { u32::from(ta) } else { 255 } / 255;
-    let mut data = pixels.data.clone();
-    for p in data.chunks_exact_mut(4) {
-        if ta > 0 {
-            for (c, t) in p.iter_mut().zip([tr, tg, tb]) {
-                *c = t;
-            }
-            for c in 0..3 {
-                p[c] = (u32::from(p[c]) * u32::from(p[3]) / 255) as u8;
-            }
+    let (mut data, rgba) = match &pixels.data {
+        PixmapData::Rgba { bytes, .. } => (bytes.clone(), true),
+        PixmapData::Opaque(image) => (image.as_bytes(0)?.to_vec(), false),
+    };
+    if ta > 0 {
+        let tinted: [[u8; 4]; 256] = std::array::from_fn(|alpha| {
+            let alpha = alpha as u32;
+            let channel = |color| (u32::from(color) * alpha / 255 * strength / 255) as u8;
+            [channel(tb), channel(tg), channel(tr), (alpha * strength / 255) as u8]
+        });
+        for pixel in data.as_chunks_mut::<4>().0 {
+            *pixel = tinted[usize::from(pixel[3])];
         }
-        if strength < 255 {
-            for c in p.iter_mut() {
-                *c = (u32::from(*c) * strength / 255) as u8;
+    } else if rgba {
+        for p in data.chunks_exact_mut(4) {
+            if strength < 255 {
+                for c in p.iter_mut() {
+                    *c = (u32::from(*c) * strength / 255) as u8;
+                }
             }
+            p.swap(0, 2);
         }
-        p.swap(0, 2);
+    } else {
+        for channel in &mut data {
+            *channel = (u32::from(*channel) * strength / 255) as u8;
+        }
     }
     let image = BgraImage::from_premultiplied_bgra(pixels.width, pixels.height, data).ok()?;
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
@@ -395,14 +437,24 @@ pub fn loom_image_paint(
         }
         media.painted = true;
         media.idle = 0;
+        let tint = if tint & 0xff == 0 { 0 } else { tint };
         let key = (tint, (opacity.clamp(0., 1.) * 255.).round() as u8);
         media.used.insert(key);
         if let Some(image) = media.prepared.get(&key) {
             return Some(image.clone());
         }
-        let image = prepare(media.pixels.as_ref()?, tint, key.1)?;
+        let pixels = media.pixels.as_mut()?;
+        let image = prepare(pixels, tint, key.1)?;
         if media.prepared.len() >= crate::budget::PREPARED_COPY_CAP {
+            let neutral = if matches!(&pixels.data, PixmapData::Opaque(_)) {
+                media.prepared.remove(&(0, 255))
+            } else {
+                None
+            };
             s.retired.extend(media.prepared.drain().map(|(_, image)| image));
+            if let Some(neutral) = neutral {
+                media.prepared.insert((0, 255), neutral);
+            }
         }
         media.prepared.insert(key, image.clone());
         Some(image)
@@ -512,7 +564,7 @@ pub mod tests {
                 old_generation,
                 0,
                 99,
-                Some(Pixmap { width: 1, height: 1, data: vec![255; 4] }),
+                Some(Pixmap::from_rgba(1, 1, vec![255; 4])),
             ),
         ]);
         assert_eq!(loom_media_width(stale_handle), 0);
@@ -556,16 +608,63 @@ pub mod tests {
     }
 
     #[test]
+    fn opaque_paint_reuses_decoded_pixels_and_caches_one_neutral_key() {
+        let _guard = exclusive();
+        reset();
+        let handle = open_sample();
+        STORE.with_borrow_mut(|s| {
+            s.items.push(Media {
+                handle,
+                pixels: Some(Pixmap::from_rgba(1, 1, vec![96, 48, 16, 255])),
+                ..Media::default()
+            });
+        });
+        for tint in [0, 0x12345600] {
+            assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., tint, 1.));
+        }
+        STORE.with_borrow_mut(|s| {
+            let media = &mut s.items[0];
+            let pixels = media.pixels.as_mut().unwrap();
+            let PixmapData::Opaque(original) = &pixels.data else { panic!("opaque image") };
+            let painted = &media.prepared[&(0, 255)];
+            assert!(Arc::ptr_eq(original, painted));
+            assert_eq!(painted.as_bytes(0).unwrap(), [16, 48, 96, 255]);
+            assert_eq!(media.prepared.len(), 1);
+            assert_eq!(prepare(pixels, 0, 128).unwrap().as_bytes(0).unwrap(), [15, 47, 95, 128]);
+            assert_eq!(prepare(pixels, 0x123456ff, 255).unwrap().as_bytes(0).unwrap(), [86, 52, 18, 255]);
+        });
+        assert_eq!(cpu_bytes(), 4);
+        STORE.with_borrow_mut(|s| {
+            let media = &mut s.items[0];
+            for opacity in 0..crate::budget::PREPARED_COPY_CAP - 1 {
+                media.prepared.insert((0, opacity as u8), dummy_image(1, 1));
+            }
+        });
+        assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., 0, 0.53));
+        STORE.with_borrow(|s| {
+            let cache = &s.items[0].prepared;
+            assert_eq!(cache.len(), 2);
+            assert!(!s.retired.iter().any(|retired| Arc::ptr_eq(retired, &cache[&(0, 255)])));
+        });
+        reset();
+    }
+
+    #[test]
+    fn translucent_preparations_preserve_premultiplied_rounding() {
+        let mut pixels = Pixmap::from_rgba(1, 1, vec![50, 25, 11, 101]);
+        let neutral = prepare(&mut pixels, 0, 255).unwrap();
+        let faded = prepare(&mut pixels, 0, 17).unwrap();
+        assert_eq!(neutral.as_bytes(0).unwrap(), [27, 63, 126, 101]);
+        assert_eq!(faded.as_bytes(0).unwrap(), [0, 42, 127, 6]);
+    }
+
+    #[test]
     fn idle_media_drops_prepared_images_after_one_sweep() {
         let _guard = exclusive();
         reset();
         STORE.with_borrow_mut(|s| {
             s.items.push(Media {
-                pixels: Some(Pixmap {
-                    width: 8,
-                    height: 8,
-                    data: vec![0; 8 * 8 * 4],
-                }),
+                pixels: Some(Pixmap::from_rgba(8, 8, vec![0; 8 * 8 * 4])),
                 prepared: HashMap::from([
                     ((0, 255), dummy_image(8, 8)),
                     ((0, 128), dummy_image(8, 8)),
@@ -598,11 +697,7 @@ pub mod tests {
             let media = &mut s.items[0];
             media.size = (width, height);
             media.tick = 0;
-            media.pixels = Some(Pixmap {
-                width,
-                height,
-                data: vec![255; pixmap],
-            });
+            media.pixels = Some(Pixmap::from_rgba(width, height, vec![255; pixmap]));
         });
         let mut peak_copies = 0;
         let mut peak_bytes = 0;
@@ -633,7 +728,7 @@ pub mod tests {
             STORE.with_borrow_mut(retire_idle);
             let retained = STORE.with_borrow(|s| s.items[0].prepared.len());
             assert!(retained <= 1);
-            assert_eq!(cpu_bytes(), pixmap * 2);
+            assert_eq!(cpu_bytes(), if step == 0 { pixmap } else { pixmap * 2 });
         }
         assert!(peak_copies <= crate::budget::PREPARED_COPY_CAP);
         assert!(peak_bytes <= pixmap * (1 + crate::budget::PREPARED_COPY_CAP));

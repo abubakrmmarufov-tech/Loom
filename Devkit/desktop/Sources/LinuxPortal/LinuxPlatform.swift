@@ -17,6 +17,15 @@ public final class LinuxPlatform: PlatformServicing {
     public var application: PlatformApplication { base.application }
     public var input: PlatformInput { base.input }
     public var glass: PlatformGlassFactory { base.glass }
+    public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
+    public var mediaControls: PlatformMediaControls { base.mediaControls }
+    public var location: PlatformLocation { base.location }
+    public var userVerification: PlatformUserVerification { base.userVerification }
+    public var fonts: PlatformFonts { base.fonts }
+    public var compositor: PlatformCompositor { base.compositor }
+    public var geocoder: PlatformGeocoder { base.geocoder }
+    public var biometricsAvailable: Bool { base.biometricsAvailable }
+    public var passkeys: PlatformPasskeys { base.passkeys }
 
     init(portal: (PortalBus & PortalWorkspaceBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?) {
         base = Platform.current
@@ -27,6 +36,8 @@ public final class LinuxPlatform: PlatformServicing {
     }
 
     public func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
+    public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }
+    public func distanceString(meters: Double) -> String { base.distanceString(meters: meters) }
 
     @discardableResult public static func install() -> Bool {
         let portal = HostPortalBus.connect()

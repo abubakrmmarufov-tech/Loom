@@ -19,7 +19,9 @@ CASES = {
     "plain": (["--select", "21,194,200,194,1", *COPY], []),
     "click clears": (["--select", "30,32,30,32,2", "--click", "300,300", *COPY], []),
     "tap": (["--click", "40,238", *COPY], ["event tap()"]),
+    "covered link": (["--click", "40,333"], ["event cover()"]),
     "drag over a tap": (["--select", "21,238,300,238,1", *COPY], ['copied "Tap me"']),
+    "double click a link": (["--click", "40,287", "--select", "40,287,40,287,2"], ["event link()"]),
 }
 
 
@@ -31,7 +33,7 @@ def main(app):
 
         def run(case):
             index, (steps, _) = case
-            command = [program, screen, "--verbose", "--size", "420x340", *steps, "--shot", pathlib.Path(work, f"{index}.png")]
+            command = [program, screen, "--verbose", "--size", "420x400", *steps, "--shot", pathlib.Path(work, f"{index}.png")]
             trace = subprocess.run(command, stderr=subprocess.PIPE, timeout=120, check=True).stderr.decode("utf-8")
             return [line.split("LoomDesktop: ", 1)[1] for line in trace.splitlines() if "copied " in line or "event " in line]
 

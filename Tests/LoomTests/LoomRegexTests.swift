@@ -115,6 +115,14 @@ final class LoomRegexTests: XCTestCase {
         }
     }
 
+    func testCapturesSurviveAdjacentRepetitions() {
+        let prefix = String(repeating: "a", count: 2500)
+        let pattern = "(" + String(repeating: "a*", count: 8) + ")(b)"
+        let input = prefix + "b"
+        XCTAssertEqual(LoomRegex.extract(input, pattern: pattern, group: 1), prefix)
+        XCTAssertEqual(LoomRegex.findAll(input, pattern: pattern, group: 2), ["b"])
+    }
+
     func testAnchoredMatchesKeepLiveAlternativesAndEndChecks() {
         let suffix = String(repeating: "📦", count: 512)
         XCTAssertEqual(LoomRegex.matches("x" + suffix + "ok", pattern: "^ok"), false)

@@ -484,7 +484,7 @@ extension LoomView {
         func walk(_ x: Element) {
             for c in x.children where !c.style.hidden && x.hostsChosenAlternative(c) {
                 let r = c.style.accessibilityRole
-                if r == "none" { continue }
+                if r == "none" || (r == "sensitive" && !NSWorkspace.shared.isVoiceOverEnabled) { continue }
                 if state == nil, let cr = LoomView.role(named: r), LoomView.isState(cr) {
                     state = (cr, c.style.accessibilityValue == .null && !c.style.checkmark.isEmpty ? c.style.value != 0 : c.style.accessibilityValue.isTruthy)
                 } else if state == nil, c.kind == .toggle || (c.kind == .image && !c.style.checkmark.isEmpty) {

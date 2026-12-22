@@ -64,6 +64,15 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(board.text, value)
     }
 
+    func testUnicodeTextNormalizesCRAndLF() throws {
+        let owner = FakeOwner()
+        let board = Clipboard(owner)
+        XCTAssertTrue(board.copy("A\rB\r\nC\nD\r\r\n🌍\r"))
+        let bytes = try XCTUnwrap(owner.offers[.text])
+        XCTAssertEqual(WindowsFormat.string(bytes), "A\r\nB\r\nC\r\nD\r\n\r\n🌍\r\n")
+        XCTAssertEqual(board.text, "A\nB\nC\nD\n\n🌍\n")
+    }
+
     func testMalformedTextAndOversizedOwner() {
         let owner = FakeOwner()
         let board = Clipboard(owner)

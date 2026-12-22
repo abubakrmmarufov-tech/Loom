@@ -8,7 +8,7 @@ import XCTest
 
 final class ScreensTests: XCTestCase {
     func testScreensMatchTheSession() throws {
-        let screens = WindowsScreens()
+        let screens = WindowsClipboard.WindowsScreens()
         for screen in screens.all { print("display smoke: \(screen.displayID ?? 0) \(screen.frame) \(screen.visibleFrame) \(screen.backingScaleFactor) \(screen.maximumFramesPerSecond) Hz") }
         let primary = try XCTUnwrap(screens.primary)
         XCTAssertEqual(screens.all.count, Int(GetSystemMetrics(SM_CMONITORS)))
@@ -25,7 +25,7 @@ final class ScreensTests: XCTestCase {
         let main = monitor("main", x: 0, primary: true)
         let side = monitor("side", x: 1920)
         var connected = [main, side]
-        let screens = WindowsScreens { connected.map { ($0, false) } }
+        let screens = WindowsClipboard.WindowsScreens { connected.map { ($0, false) } }
         let before = screens.all
         var trace: [[UInt32?]] = []
         let observation = screens.observeParameters { trace.append(screens.all.map(\.displayID)) }
@@ -46,7 +46,7 @@ final class ScreensTests: XCTestCase {
 
     func testAHandlerCancelledDuringDeliveryIsNotCalled() {
         var connected = [monitor("main", x: 0, primary: true)]
-        let screens = WindowsScreens { connected.map { ($0, true) } }
+        let screens = WindowsClipboard.WindowsScreens { connected.map { ($0, true) } }
         var calls: [String] = []
         var second: PlatformObservation?
         let first = screens.observeParameters {
@@ -71,7 +71,7 @@ final class ScreensTests: XCTestCase {
         let previous = Platform.current
         defer { Platform.install(previous) }
         WindowsPlatform.install()
-        XCTAssertTrue(Platform.current.screens is WindowsScreens)
+        XCTAssertTrue(Platform.current.screens is WindowsClipboard.WindowsScreens)
         XCTAssertFalse(Platform.current.screens.all.isEmpty)
     }
 

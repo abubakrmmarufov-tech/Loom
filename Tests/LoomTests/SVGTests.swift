@@ -537,6 +537,23 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(content.nodes[0].fillOpacity, 0.5, accuracy: 0.0001)
     }
 
+    func testPresentationKeywordsIgnoreASCIICase() throws {
+        let (content, warnings) = try vector("""
+        <svg width="10" height="10">
+          <path d="M0 0h10v10z M2 2h6v6z" fill-rule="EVENODD" clip-rule="EvenOdd" stroke="black" stroke-linecap="ROUND" stroke-linejoin="BEVEL"/>
+          <g fill="red"><rect width="4" height="4" fill=" INHERIT "/></g>
+          <rect width="4" height="4" visibility="Hidden"/>
+          <rect width="4" height="4" display="NONE"/>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(content.nodes.count, 2)
+        XCTAssertTrue(content.nodes[0].evenOdd)
+        XCTAssertEqual(content.nodes[0].cap, 1)
+        XCTAssertEqual(content.nodes[0].join, 2)
+        XCTAssertEqual(content.nodes[1].fill, .color(0xff00_00ff))
+    }
+
     func testNestedViewportAppliesDeferredAspectRatioAcrossXMLWhitespace() throws {
         let (content, _) = try vector("""
         <svg width="100" height="50">
@@ -576,6 +593,20 @@ final class SVGTests: XCTestCase {
         """)
         XCTAssertEqual(styleWarnings, [])
         XCTAssertEqual(styled.nodes.map(\.fill), [.color(0xff00_8080)])
+    }
+
+    func testHSLWrapsLargeFiniteAnglesBeforeConverting() throws {
+        let (content, warnings) = try vector("""
+        <svg width="30" height="10">
+          <rect width="10" height="10" fill="hsl(1e308turn 100% 50%)"/>
+          <rect x="10" width="10" height="10" fill="hsl(1000000000000001turn 100% 50%)"/>
+          <rect x="20" width="10" height="10" fill="hsla(-1000000000000000.5turn 100% 50% / 50%)"/>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(content.nodes.map(\.fill), [
+            .color(0xff00_00ff), .color(0xff00_00ff), .color(0x00ff_ff80)
+        ])
     }
 
     func testColorLengthAspectTransformAndShapeEdgeCases() throws {

@@ -22,7 +22,7 @@ jobs:
         run: |
           set -euo pipefail
           candidate="$(git show -s --format=%P HEAD | awk '{print $NF}')"
-          test "$candidate" = 08e5a7585c348aabeb1447a129818aaf639e9b78
+          test "$candidate" = 85e4e263408a6a10ab4f2cd09cae57baca3525de
           echo "CANDIDATE=$candidate" >> "$GITHUB_ENV"
           git log -2 --oneline "$candidate"
           git diff --check "$candidate^" "$candidate"
@@ -39,8 +39,6 @@ jobs:
           cat >> Package.swift <<'SWIFT'
 
           package.targets.removeAll { $0.type == .test && !["Loom2DTests", "LoomGameTests"].contains($0.name) }
-          package.targets.first { $0.name == "Loom2DTests" }!.sources = ["GameCoreTests.swift"]
-          package.targets.first { $0.name == "LoomGameTests" }!.sources = ["SpriteFrameBoundaryTests.swift"]
           SWIFT
           git diff -- Package.swift
       - name: Check upstream movement assertion before testing sprites
@@ -85,7 +83,7 @@ jobs:
           git restore --source="$CANDIDATE" -- Sources/Loom2D/Game2D.swift
           git diff --exit-code "$CANDIDATE" -- Sources Tests
           status=0
-          swift test --filter 'GameCoreTests|SpriteFrameBoundaryTests' 2>&1 | tee "$RUNNER_TEMP/after.log" || status=$?
+          swift test --filter 'Loom2DTests|LoomGameTests' 2>&1 | tee "$RUNNER_TEMP/after.log" || status=$?
           if [[ $status == 0 ]]; then
             grep -E 'Executed [1-9][0-9]* tests?, with 0 failures' "$RUNNER_TEMP/after.log"
           else
@@ -101,3 +99,46 @@ jobs:
           for caseName in testPlayingTheCurrentClipAtFrameZeroDoesNotRepeatItsEvent testPlayingTheDefaultClipAnnouncesItOnce testInitialClipEventRequestsAFrameAndReplayingInItsHandlerDoesNotLoop testReplayingAClipThatAdvancedBackToFrameZeroDoesNotRepeatItsEvent testDeclaringTheClipAlreadyPlayingDoesNotRepeatItsEvent testPausedWorldKeepsAFirstFrameEventUntilItResumes; do
             grep -E "Test Case .*${caseName}.*passed" "$RUNNER_TEMP/after.log"
           done
+  baseline:
+    name: Compare the two pre-existing portable assertions on both upstream revisions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 64
+          persist-credentials: false
+      - name: Set up Swift on Linux
+        if: runner.os == 'Linux'
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - name: Check the original unmodified glTF base
+        run: |
+          set -euo pipefail
+          old=cddad1c03d5f09bd45ff8dd3cac6023a84e2b620
+          new=52f1a85c4199f37a7952f6405858ed9b689f19da
+          echo "NEW_BASE=$new" >> "$GITHUB_ENV"
+          git log -1 --oneline "$old"
+          git log -1 --oneline "$new"
+          git restore --source="$old" -- Sources Tests Package.swift
+          git diff --exit-code "$old" -- Sources Tests Package.swift
+          swift --version
+          status=0
+          swift test --filter 'testExtractionFindsEveryMatchThatFitsTheDocumentedLimits|testRegexWorkBudgetNeverReturnsACutOffMatch' > "$RUNNER_TEMP/previous.log" 2>&1 || status=$?
+          tail -28 "$RUNNER_TEMP/previous.log" | cut -c1-320
+          test "$status" -eq 1
+          grep -F "Test Case 'LoomRegexTests.testExtractionFindsEveryMatchThatFitsTheDocumentedLimits' failed" "$RUNNER_TEMP/previous.log"
+          grep -F "Test Case 'PluginSecurityTests.testRegexWorkBudgetNeverReturnsACutOffMatch' failed" "$RUNNER_TEMP/previous.log"
+          grep -E 'Executed 2 tests, with 4 failures [(]0 unexpected[)]' "$RUNNER_TEMP/previous.log"
+      - name: Confirm both assertions on the refreshed upstream base
+        run: |
+          set -euo pipefail
+          git restore --source="$NEW_BASE" -- Sources Tests Package.swift
+          git diff --exit-code "$NEW_BASE" -- Sources Tests Package.swift
+          swift test --filter 'LoomRegexTests|PluginSecurityTests' 2>&1 | tee "$RUNNER_TEMP/new.log"
+          grep -F "Test Case 'LoomRegexTests.testExtractionFindsEveryMatchThatFitsTheDocumentedLimits' passed" "$RUNNER_TEMP/new.log"
+          grep -F "Test Case 'PluginSecurityTests.testRegexWorkBudgetNeverReturnsACutOffMatch' passed" "$RUNNER_TEMP/new.log"
+

@@ -1,8 +1,14 @@
+meta textInteractionOccluder = "cover"
 VStack(spacing: 20, alignment: .leading) {
     Text("Héllo brave new_world, again").selectable().font(size: 20).frame(height: 26)
     Text("First paragraph\nSecond paragraph").selectable().font(size: 20).frame(height: 50)
     Text("Centered words").selectable("all").font(size: 20).frame(width: 380, height: 26).textAlign(.center)
     Text("Plain words").font(size: 20).frame(height: 26)
     Text("Tap me").selectable().font(size: 20).frame(height: 26).onTap { emit("tap") }
+    Text("[Terms](terms)").markdown().font(size: 20).frame(height: 26).onLink { emit("link") }
+    ZStack {
+        Text("[Covered](covered)").markdown().font(size: 20).frame(width: 380, height: 26).onLink { emit("link") }
+        Rect().fill(.clear).frame(width: 380, height: 26).onTap { emit("cover") }.id("cover")
+    }
     Spacer()
 }.padding(20)

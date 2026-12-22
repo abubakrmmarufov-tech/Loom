@@ -150,21 +150,6 @@ public struct ScrollRouter: Equatable, Sendable {
         return ScrollRouteResult(lockedAxis: axis, steps: steps, unconsumed: remaining)
     }
 
-    public static func loadMoreNeeded(
-        offset: Double,
-        maxOffset: Double,
-        threshold: Double = 400,
-        alreadyRequested: Bool,
-        loading: Bool
-    ) -> Bool {
-        guard !alreadyRequested, !loading,
-              offset.isFinite, maxOffset.isFinite, threshold.isFinite,
-              maxOffset > 0 else {
-            return false
-        }
-        return (maxOffset - max(0, offset)) < max(0, threshold)
-    }
-
     public static func pageOffset(
         offset: Double,
         maxOffset: Double,

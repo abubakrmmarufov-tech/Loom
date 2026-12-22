@@ -710,7 +710,15 @@ public final class LayoutEngine {
             if e.kind == .list || e.kind == .fits { return top + b }
             if rowBaseline {
                 var ascent = max(0, b)
-                for x in children where x !== c && x.storedStyle.alignSelfValue == nil { ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height) }
+                for x in children where x !== c && x.storedStyle.alignSelfValue == nil {
+                    if x.kind == .circle, x.storedStyle.height?.isFinite != true,
+                       e.kind == .hlist || !inner.width.isFinite || !isFlexible(x, vertical: false) {
+                        let width = e.kind == .hlist ? .infinity : percentMain(x, vertical: false, inner.width)
+                        ascent = max(ascent, self.size(x, CGSize(width: width, height: inner.height)).height)
+                    } else {
+                        ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height)
+                    }
+                }
                 return top + ascent
             }
             let a = e.alignment(axis: 1)

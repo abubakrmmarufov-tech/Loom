@@ -296,6 +296,41 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         XCTAssertEqual(slot(view, "line"), .string("!"))
     }
 
+    func testFormattedEditsKeepTheCaretAfterTheSameDigit() throws {
+        let (window, view) = try make("""
+        state phone = "917 123"
+        state removed = 0
+        func digits(value) = fromCodepoints(filter(codepoints(value), point => point >= 48 && point < 58))
+        VStack {
+            TextField("Phone", text: $phone).frame(width: 200, height: 22).id("prompt")
+                .onChange { phone = substring(digits(newValue), 0, 3) + " " + substring(digits(newValue), 3) }
+                .onRemove { removed += 1 }
+        }
+        """)
+        let input = try field(view, "prompt")
+        XCTAssertTrue(window.makeFirstResponder(input))
+        let editor = try XCTUnwrap(input.currentEditor() as? NSTextView)
+        editor.insertText("5", replacementRange: NSRange(location: 1, length: 0))
+        XCTAssertEqual(editor.string, "951 7123")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+        view.updateNow()
+        XCTAssertEqual(editor.string, "951 7123")
+        editor.setSelectedRange(NSRange(location: 8, length: 0))
+        editor.insertText("4", replacementRange: editor.selectedRange())
+        XCTAssertEqual(editor.string, "951 71234")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 9, length: 0))
+        XCTAssertEqual(slot(view, "removed"), .int(0))
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertTrue(view.focusField(id: "prompt"))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 9, length: 0), "focusing a field selects nothing")
+        view.textFieldInset = 0
+        view.runtime.set("phone", .string(""))
+        view.updateNow()
+        XCTAssertEqual(input.frame.width, 200)
+        editor.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        XCTAssertEqual(slot(view, "removed"), .int(1))
+    }
+
     func testShortcutNamesComeFromTheKeyEvent() throws {
         func event(_ characters: String, _ flags: NSEvent.ModifierFlags, code: UInt16 = 40) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,

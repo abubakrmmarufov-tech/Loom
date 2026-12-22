@@ -54,21 +54,33 @@ struct Canvas {
     var alpha = 1.0
     var clip: (rect: CGRect, radii: Radii)?
 
-    private func rounded(_ rect: CGRect, _ radii: Radii) -> (CGRect, Radii) {
+    func rounded(_ rect: CGRect, _ radii: Radii) -> (CGRect, Radii) {
         guard let clip, !clip.radii.isZero else { return (rect, radii) }
         let shared = rect.intersection(clip.rect)
         guard !shared.isNull, shared.width > 0, shared.height > 0 else { return (.zero, radii) }
-        var out = radii
         let c = clip.rect
         func near(_ x: CGFloat, _ y: CGFloat, _ cx: CGFloat, _ cy: CGFloat, _ radius: Double) -> Double {
             let dx = Double(abs(x - cx)), dy = Double(abs(y - cy))
             return dx < 0.5 && dy < 0.5 ? radius : 0
         }
-        out.tl = max(out.tl, near(shared.minX, shared.minY, c.minX, c.minY, clip.radii.tl))
-        out.tr = max(out.tr, near(shared.maxX, shared.minY, c.maxX, c.minY, clip.radii.tr))
-        out.br = max(out.br, near(shared.maxX, shared.maxY, c.maxX, c.maxY, clip.radii.br))
-        out.bl = max(out.bl, near(shared.minX, shared.maxY, c.minX, c.maxY, clip.radii.bl))
+        let tl = near(shared.minX, shared.minY, c.minX, c.minY, clip.radii.tl)
+        let tr = near(shared.maxX, shared.minY, c.maxX, c.minY, clip.radii.tr)
+        let br = near(shared.maxX, shared.maxY, c.maxX, c.maxY, clip.radii.br)
+        let bl = near(shared.minX, shared.maxY, c.minX, c.maxY, clip.radii.bl)
+        guard max(tl, tr, br, bl) > 0 else { return (rect, radii) }
+        var out = radii
+        out.tl = max(out.tl, tl)
+        out.tr = max(out.tr, tr)
+        out.br = max(out.br, br)
+        out.bl = max(out.bl, bl)
         return (shared, out)
+    }
+
+    private func shaped(_ rect: CGRect, _ radii: Radii) -> (Area, Radii) {
+        let area = t.area(rect), scale = t.magnitude, radii = radii.isZero ? radii : radii.map { $0 * scale }
+        guard let clip, !clip.radii.isZero else { return (area, radii) }
+        let (shared, corners) = rounded(area.rect, radii)
+        return (Area(shared), corners)
     }
 
     private func outline(_ r: CGRect, _ radii: Radii) {
@@ -129,10 +141,10 @@ struct Canvas {
             }
             return
         }
-        let (r, c) = rounded(t.bounds(rect), radii.map { $0 * t.magnitude })
+        let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return }
         if let g { gradient(g) }
-        loom_quad(Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed,
+        loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed,
                   Float(border * t.magnitude), borderInk.faded(alpha).packed)
     }
 
@@ -179,27 +191,28 @@ struct Canvas {
     }
 
     func text(_ block: TextBlock, x: Double, y: Double, width: Double, align: Align, tint: Ink? = nil) {
+        let scale = Float(t.magnitude), ink = (tint ?? .clear).packed
         for line in 0..<block.lines {
             let p = t.apply(x + block.lead(line, width: width, align: align), y + block.baselines[line])
-            loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), Float(t.magnitude), Float(alpha), tint != nil, (tint ?? .clear).packed)
+            loom_text_paint(block.id, UInt32(line), Float(p.x), Float(p.y), scale, Float(alpha), tint != nil, ink)
         }
     }
 
     func image(_ id: UInt32, _ rect: CGRect, picture: CGRect, _ radii: Radii, time: Double, tint: Ink?) -> Bool {
-        let area = t.bounds(rect), whole = t.bounds(picture)
-        let (r, c) = rounded(area, radii.map { $0 * t.magnitude })
+        let whole = t.area(picture)
+        let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return true }
-        return loom_image_paint(id, time, Float(r.minX), Float(r.minY), Float(r.width), Float(r.height), Float(whole.minX), Float(whole.minY), Float(whole.width), Float(whole.height),
+        return loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
                                 Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), tint?.packed ?? 0, Float(alpha))
     }
 
     func clipping(_ rect: CGRect, _ radii: Radii, _ body: (Canvas) -> Void) {
-        let area = t.bounds(rect)
-        loom_clip_push(Float(area.minX), Float(area.minY), Float(area.width), Float(area.height))
+        let area = t.area(rect)
+        loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
         var inner = self
         if !radii.isZero {
-            inner.clip = (area, radii.map { $0 * t.magnitude })
-        } else if let clip, !clip.rect.intersection(area).isNull {
+            inner.clip = (area.rect, radii.map { $0 * t.magnitude })
+        } else if let clip, Area(clip.rect).touches(area) {
             inner.clip = clip
         }
         body(inner)

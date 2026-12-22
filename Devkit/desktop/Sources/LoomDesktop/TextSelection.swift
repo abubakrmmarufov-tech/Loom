@@ -78,8 +78,10 @@ extension Typesetter {
         }
     }
 
-    func placed(_ e: Element) -> Placed {
-        let s = e.style, content = content(e)
+    func placed(_ e: Element) -> Placed { placed(e, content: content(e)) }
+
+    func placed(_ e: Element, content: Content) -> Placed {
+        let s = e.style
         let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
         let block = block(e, content: content, width: width)
         return Placed(content: content, block: block, align: s.textAlign, width: Double(width),

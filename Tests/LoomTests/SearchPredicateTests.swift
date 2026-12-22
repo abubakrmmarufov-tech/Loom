@@ -135,6 +135,39 @@ final class SearchPredicateTests: XCTestCase {
         XCTAssertEqual(work, 0)
     }
 
+    func testInlineSlotQueryFilterMatchesInterpreterResultsAndWork() throws {
+        let document = try LoomCompiler.compile("""
+        state items = []
+        state query = ""
+        VStack {
+            let direct = filter(items, it => query == "" || contains(it.tags, query))
+            let lowered = filter(items, it => query == "" || contains(lower(it.tags), query))
+            Text(count(direct) + count(lowered))
+        }
+        """)
+        let long = String(repeating: "smile ", count: 14)
+        let values: [Value] = [
+            .record(["id": .int(1), "tags": .string("happy smile joy")]),
+            .record(["id": .int(2), "tags": .string("Heart Love Fire")]),
+            .record(["id": .int(3), "tags": .string(long)]),
+        ]
+        var search = LoomSearch()
+        var tested = 0
+        for (index, expr) in document.exprs.enumerated() {
+            guard case .each(.filter, _, _)? = expr.code.last else { continue }
+            tested += 1
+            for q in ["", "s", "sm", "smile", "heart", "missing", long, "sm"] {
+                let slots: [Value] = [.list(values), .string(q)]
+                var work = 0, expectedWork = 0
+                let expected = VM.eval(expr, slots: slots, locals: [], env: nil, program: document.exprs, work: &expectedWork)
+                let actual = search.eval(index, slots: slots, locals: .empty, program: document.exprs, work: &work)
+                XCTAssertEqual(actual, expected, "query=\(q)")
+                XCTAssertEqual(work, expectedWork, "work mismatch for query=\(q)")
+            }
+        }
+        XCTAssertEqual(tested, 2)
+    }
+
     private func makeRuntime(
         _ rows: [Value],
         action: String = """

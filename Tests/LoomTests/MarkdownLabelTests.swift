@@ -11,6 +11,20 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(parsed.links.map(\.target), ["wiki(a(b))", "next"])
     }
 
+    func testAdjacentLinksKeepDistinctTargetSpellings() {
+        let first = "https://example.test/caf\u{e9}"
+        let second = "https://example.test/cafe\u{301}"
+        let source = "[🌐](\(first))[B](\(second))[!](\(second))"
+        let spans: Value = .list([.record(["text": "🌐", "link": .string(first)]),
+                                  .record(["text": "B", "link": .string(second)]),
+                                  .record(["text": "!", "link": .string(second)])])
+        let marked = LoomSpans.parse(.list([.string(source)]), markdown: LoomMarkdown.linksOnly, boldInk: nil)
+        for links in [LoomMarkdown.parse(source).links, LoomRichMarkdown.parse(source).links, LoomSpans.parse(spans).links, marked.links] {
+            XCTAssertEqual(links.map(\.range), [NSRange(location: 0, length: 2), NSRange(location: 2, length: 2)])
+            XCTAssertEqual(links.map { Array($0.target.utf8) }, [Array(first.utf8), Array(second.utf8)])
+        }
+    }
+
     func testEscapedBracketsDoNotChangeLabelDepth() {
         let source = #"[a \[b [c\]d] **e**](p\)q)"#
         let plain = LoomMarkdown.parse(source)
@@ -28,6 +42,28 @@ final class MarkdownLabelTests: XCTestCase {
         let parsed = LoomMarkdown.parse(#"[C:\Users\me](file:\\server\share\)x)"#)
         XCTAssertEqual(parsed.string, #"C:\Users\me"#)
         XCTAssertEqual(parsed.links.map(\.target), [#"file:\server\share)x"#])
+    }
+
+    func testRichLinkLabelsEscapeASCIIPunctuationWithoutChangingCode() {
+        let source = #"📦 [release\! 1\.0](u)"#
+        let basic = LoomMarkdown.parse(source)
+        let rich = LoomRichMarkdown.parse(source)
+        XCTAssertEqual(basic.string, "📦 release! 1.0")
+        XCTAssertEqual(rich.string, basic.string)
+        XCTAssertEqual(rich.links.map(\.range), [NSRange(location: 3, length: 12)])
+        XCTAssertEqual(rich.links.map(\.target), ["u"])
+
+        let path = LoomRichMarkdown.parse(#"[C:\Users\me](file)"#)
+        XCTAssertEqual(path.string, #"C:\Users\me"#)
+        XCTAssertEqual(path.links.map(\.range), [NSRange(location: 0, length: 11)])
+
+        let code = LoomRichMarkdown.parse(#"[`\!` \*literal\*](u)"#)
+        XCTAssertEqual(code.string, #"\! *literal*"#)
+        XCTAssertEqual(code.runs.filter(\.code).map(\.range), [NSRange(location: 0, length: 2)])
+        XCTAssertTrue(code.runs.allSatisfy { !$0.italic && $0.weight == nil })
+        XCTAssertEqual(code.links.map(\.range), [NSRange(location: 0, length: 12)])
+
+        XCTAssertEqual(LoomRichMarkdown.parse(#"Plain\!"#).string, #"Plain\!"#)
     }
 
     func testEscapedOpeningBracketsDoNotStartLinks() {

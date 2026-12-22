@@ -56,7 +56,7 @@ extension LoomDocs {
     }
 
     package static func lookup(_ query: String, limit: Int = 4000, generatedTopic: (String) -> String?) -> String? {
-        let words = query.split(whereSeparator: { $0 == " " }).map(String.init)
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard let first = words.first else { return nil }
         if words.count == 1, let text = page(first) ?? hostPage(first) { return text }
         if first == "search", words.count > 1 {
@@ -209,7 +209,7 @@ extension LoomDocs {
     }
 
     static func terms(_ text: String) -> [String] {
-        text.lowercased().split(whereSeparator: { $0 == " " }).map(String.init)
+        text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
     public static func search(_ text: String, limit: Int = 4000, maxHits: Int = 40) -> String? {

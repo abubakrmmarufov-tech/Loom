@@ -1,5 +1,34 @@
 import Foundation
 
+struct Area {
+    static let nowhere = Area(left: .infinity, top: .infinity, right: -.infinity, bottom: -.infinity)
+
+    var left: Double, top: Double, right: Double, bottom: Double
+
+    init(left: Double, top: Double, right: Double, bottom: Double) {
+        (self.left, self.top, self.right, self.bottom) = (left, top, right, bottom)
+    }
+
+    init(_ r: CGRect) {
+        let x = r.origin.x.native, y = r.origin.y.native, w = r.size.width.native, h = r.size.height.native
+        (left, right) = w < 0 ? (x + w, x) : (x, x + w)
+        (top, bottom) = h < 0 ? (y + h, y) : (y, y + h)
+    }
+
+    var width: Double { right - left }
+    var height: Double { bottom - top }
+    var rect: CGRect { CGRect(x: left, y: top, width: width, height: height) }
+
+    func touches(_ o: Area, within margin: Double = 0) -> Bool {
+        left - margin <= o.right && right + margin >= o.left && top - margin <= o.bottom && bottom + margin >= o.top
+    }
+
+    func shared(_ o: Area) -> Area {
+        guard touches(o) else { return .nowhere }
+        return Area(left: max(left, o.left), top: max(top, o.top), right: min(right, o.right), bottom: min(bottom, o.bottom))
+    }
+}
+
 struct Affine {
     var a = 1.0, b = 0.0, c = 0.0, d = 1.0, tx = 0.0, ty = 0.0
 
@@ -28,15 +57,18 @@ struct Affine {
         return Affine(a: d / k, b: -b / k, c: -c / k, d: a / k, tx: (c * ty - d * tx) / k, ty: (b * tx - a * ty) / k)
     }
 
-    func bounds(_ r: CGRect) -> CGRect {
-        if b == 0, c == 0, a >= 0, d >= 0, r.size.width >= 0, r.size.height >= 0 {
-            let first = apply(r.origin), last = apply(CGPoint(x: r.maxX, y: r.maxY))
-            if first.x.isFinite, first.y.isFinite, last.x.isFinite, last.y.isFinite {
-                return CGRect(x: first.x, y: first.y, width: last.x - first.x, height: last.y - first.y)
-            }
-        }
-        let p = apply(CGPoint(x: r.minX, y: r.minY)), q = apply(CGPoint(x: r.maxX, y: r.minY)), u = apply(CGPoint(x: r.minX, y: r.maxY)), v = apply(CGPoint(x: r.maxX, y: r.maxY))
-        let left = min(p.x, q.x, u.x, v.x), top = min(p.y, q.y, u.y, v.y)
-        return CGRect(x: left, y: top, width: max(p.x, q.x, u.x, v.x) - left, height: max(p.y, q.y, u.y, v.y) - top)
+    func moved(_ x: Double, _ y: Double) -> Affine {
+        var t = self
+        (t.tx, t.ty) = (x * a + y * c + tx, x * b + y * d + ty)
+        return t
     }
+
+    func area(_ r: CGRect) -> Area {
+        let r = Area(r)
+        if b == 0, c == 0, a >= 0, d >= 0 { return Area(left: a * r.left + tx, top: d * r.top + ty, right: a * r.right + tx, bottom: d * r.bottom + ty) }
+        let p = apply(r.left, r.top), q = apply(r.right, r.top), u = apply(r.left, r.bottom), v = apply(r.right, r.bottom)
+        return Area(left: min(p.x, q.x, u.x, v.x), top: min(p.y, q.y, u.y, v.y), right: max(p.x, q.x, u.x, v.x), bottom: max(p.y, q.y, u.y, v.y))
+    }
+
+    func bounds(_ r: CGRect) -> CGRect { area(r).rect }
 }

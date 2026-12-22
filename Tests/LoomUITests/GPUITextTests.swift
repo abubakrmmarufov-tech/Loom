@@ -1,5 +1,6 @@
 #if DEBUG && os(macOS)
 import AppKit
+import CoreText
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -198,6 +199,123 @@ final class GPUITextTests: XCTestCase {
         let layer = try XCTUnwrap(texts(view).first)
         XCTAssertNil(layer.gpuiText)
         XCTAssertTrue(layer.hasGlyphs)
+    }
+
+    private func renderText(_ box: TextBox, color: CGColor = LoomTheme.rgb(0x29354A), scale: CGFloat = 2,
+                            inset: Insets = Insets(), reusing previous: GPUIText? = nil) throws -> GPUIText {
+        let size = CGSize(width: 320, height: box.size.height + inset.vertical)
+        let space = LoomRasterSpace.sRGB
+        let key = TextRasterizer.key(box, color, size, scale, inset, .start, space)
+        let plan = TextRasterizer.Plan(key: key, size: size, inset: inset, align: .start, mode: 0)
+        return try XCTUnwrap(GPUIText.make(box, color: color, plan: plan, scale: scale, reusing: previous))
+    }
+
+    private func assertSameGlyphs(_ actual: GPUIText, _ expected: GPUIText, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(expected.spots.isEmpty, file: file, line: line)
+        XCTAssertEqual(actual.width, expected.width, file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, file: file, line: line)
+        XCTAssertEqual(actual.layered, expected.layered, file: file, line: line)
+        XCTAssertEqual(actual.spots.count, expected.spots.count, file: file, line: line)
+        let mismatch = zip(actual.spots, expected.spots).enumerated().first {
+            let (a, b) = $0.element
+            return a.x != b.x || a.y != b.y || a.color != b.color
+                || a.glyph.width != b.glyph.width || a.glyph.height != b.glyph.height
+                || a.glyph.colored != b.glyph.colored || a.glyph.pixels != b.glyph.pixels
+        }
+        XCTAssertNil(mismatch?.offset, file: file, line: line)
+    }
+
+    func testAppendedSpansReusePlacedLinesAndMatchFreshGlyphs() throws {
+        let incremental = TextSystem(theme: .light)
+        incremental.sharedBoxes = nil
+        let initialSpans: [Value] = (0..<32).map { index in
+            .record(["text": .string("Part \(index) keeps AVATAR, office, café and vivid words in order. "), "bold": .bool(index.isMultiple(of: 3))])
+        }
+        var key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
+        var spans = initialSpans + [.record(["text": .string("tail")])]
+        var previous: GPUIText?
+        var previousBox: TextBox?
+        let growth = String(repeating: " another complete set of fresh words", count: 15)
+        for token in ["", " a", " b", " c", growth] {
+            if !token.isEmpty { spans.append(.record(["text": .string(token)])) }
+            key.spans = .list(spans)
+            let box = try XCTUnwrap(incremental.layout(key, width: 290, generation: nil))
+            let cold = TextSystem(theme: .light)
+            cold.sharedBoxes = nil
+            let freshBox = try XCTUnwrap(cold.layout(key, width: 290, generation: nil))
+            XCTAssertFalse(box === freshBox)
+            XCTAssertGreaterThan(box.lines.count, 16)
+            let reusedBefore = GPUIText.reusedLines
+            let actual = try renderText(box, reusing: previous)
+            if let previousBox {
+                XCTAssertTrue(box.lines.first === previousBox.lines.first)
+                if token == growth { XCTAssertGreaterThan(box.size.height, previousBox.size.height) }
+                XCTAssertGreaterThan(GPUIText.reusedLines - reusedBefore, 16)
+            }
+            let reusedAfter = GPUIText.reusedLines
+            let expected = try renderText(freshBox)
+            XCTAssertEqual(GPUIText.reusedLines, reusedAfter)
+            assertSameGlyphs(actual, expected)
+            previous = actual
+            previousBox = box
+        }
+    }
+
+    func testPlacedLinesMatchFreshGlyphsWhenDisplayContextChanges() throws {
+        let key = TextKey(text: "", font: FontSpec(size: 14), lineLimit: 0, align: .start, strike: false, underline: false)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 14),
+            .init(kCTForegroundColorFromContextAttributeName as String): true,
+        ]
+        let lines = (0..<24).map { index in
+            CTLineCreateWithAttributedString(NSAttributedString(string: index == 18 ? "Emoji 😀 changes position" : "Line \(index) office", attributes: attributes))
+        }
+        let origins = lines.indices.map { CGPoint(x: 0, y: 14 + 18 * $0) }
+        let size = CGSize(width: 290, height: 24 * 18)
+        let box = TextBox(key: key, width: 290, lines: lines, origins: origins, size: size)
+        box.canReuseWrappedLines = true
+        let previous = try renderText(box)
+        XCTAssertTrue(previous.spots.contains { $0.glyph.colored })
+        let cases: [(CGColor, CGFloat, Insets)] = [
+            (LoomTheme.rgb(0xAD2031), 2, Insets()),
+            (LoomTheme.rgb(0x29354A), 1, Insets()),
+            (LoomTheme.rgb(0x29354A), 2, Insets(top: 0.75, leading: 1.25)),
+        ]
+        for (color, scale, inset) in cases {
+            box.gpuiText = nil
+            let reusedBefore = GPUIText.reusedLines
+            let actual = try renderText(box, color: color, scale: scale, inset: inset, reusing: previous)
+            XCTAssertEqual(GPUIText.reusedLines, reusedBefore)
+            box.gpuiText = nil
+            let expected = try renderText(box, color: color, scale: scale, inset: inset)
+            assertSameGlyphs(actual, expected)
+        }
+
+        var shifted = origins
+        shifted[18].x = 0.75
+        shifted[18].y += 0.375
+        let shiftedBox = TextBox(key: key, width: 290, lines: lines, origins: shifted, size: size)
+        let reusedBefore = GPUIText.reusedLines
+        shiftedBox.canReuseWrappedLines = true
+        let actual = try renderText(shiftedBox, reusing: previous)
+        XCTAssertEqual(GPUIText.reusedLines - reusedBefore, 18)
+        shiftedBox.gpuiText = nil
+        assertSameGlyphs(actual, try renderText(shiftedBox))
+
+        for (index, offset) in [(0, CGFloat(0x1p-40)), (18, 1.0 / 256)] {
+            var fractional = origins
+            fractional[index].y += offset
+            let sample = TextBox(key: key, width: 290, lines: lines, origins: fractional, size: size)
+            sample.canReuseWrappedLines = true
+            let original = try renderText(sample)
+            sample.gpuiText = nil
+            let repeated = try renderText(sample, reusing: original)
+            let before = GPUIText.reusedLines
+            let taller = try renderText(sample, inset: Insets(bottom: 19), reusing: repeated)
+            XCTAssertEqual(GPUIText.reusedLines, before)
+            sample.gpuiText = nil
+            assertSameGlyphs(taller, try renderText(sample, inset: Insets(bottom: 19)))
+        }
     }
 }
 #endif

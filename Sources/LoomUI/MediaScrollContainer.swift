@@ -1,5 +1,11 @@
 import AppKit
 import LoomCore
+@_exported import enum LoomCore.ScrollDirection
+@_exported import struct LoomCore.ScrollPosition
+@_exported import enum LoomCore.TableSavingSide
+@_exported import struct LoomCore.TableScrollFocus
+@_exported import class LoomCore.TableScrollListener
+@_exported import enum LoomCore.TableScrollState
 
 final class LoomMediaScrollContainer: NSView {
     final class Document: NSView {
@@ -67,22 +73,20 @@ final class LoomMediaScrollContainer: NSView {
             guard !placingMedia, !restacking, overlay != nil || raised != nil, subview !== raised, !(subview is LoomRaisedView) else { return }
             restacking = true
             defer { restacking = false }
-            if let overlay, overlay.superview === self {
-                if let top = subviews.first(where: { ($0 as? LoomRaisedView)?.plane == .above }) {
-                    if let i = subviews.firstIndex(of: overlay), let j = subviews.firstIndex(of: top), i != j - 1 {
-                        addSubview(overlay, positioned: .below, relativeTo: top)
-                    }
-                } else if subviews.last !== overlay {
-                    addSubview(overlay, positioned: .above, relativeTo: nil)
+            for plane in [LoomScrollPlane.overlay, .raised] {
+                let planes = subviews.map(self.plane)
+                guard let index = planes.firstIndex(of: plane), let move = LoomScrollPlane.move(plane, in: planes) else { continue }
+                switch move {
+                case let .below(ceiling): addSubview(subviews[index], positioned: .below, relativeTo: subviews[ceiling])
+                case .top: addSubview(subviews[index], positioned: .above, relativeTo: nil)
                 }
             }
-            guard let raised, raised.superview === self else { return }
-            if let ceiling = raisedCeiling {
-                guard let i = subviews.firstIndex(of: raised), let j = subviews.firstIndex(of: ceiling), i != j - 1 else { return }
-                addSubview(raised, positioned: .below, relativeTo: ceiling)
-            } else if subviews.last !== raised {
-                addSubview(raised, positioned: .above, relativeTo: nil)
-            }
+        }
+
+        private func plane(of view: NSView) -> LoomScrollPlane {
+            if view === raised { return .raised }
+            if view === overlay { return .overlay }
+            return (view as? LoomRaisedView)?.plane == .above ? .above : .media
         }
     }
 
@@ -233,109 +237,6 @@ extension LoomView {
         if overlay.superview !== container.document {
             container.document.addSubview(overlay)
         }
-    }
-}
-
-public enum ScrollDirection {
-    case top
-    case bottom
-    case none
-}
-
-public struct ScrollPosition: Equatable {
-    public let rect: NSRect
-    public let visibleRows: NSRange
-    public let direction: ScrollDirection
-
-    public init(_ rect: NSRect = NSZeroRect, _ direction: ScrollDirection = .none, _ visibleRows: NSRange = NSMakeRange(NSNotFound, 0)) {
-        self.rect = rect
-        self.visibleRows = visibleRows
-        self.direction = direction
-    }
-}
-
-public enum TableSavingSide: Equatable {
-    case lower
-    case upper
-    case aroundIndex(AnyHashable)
-}
-
-public struct TableScrollFocus: Equatable {
-    public static func == (lhs: TableScrollFocus, rhs: TableScrollFocus) -> Bool {
-        lhs.focus == rhs.focus
-    }
-
-    public let focus: Bool
-    public let string: String?
-    public let range: NSRange?
-    public let innerId: AnyHashable?
-    public let action: (() -> Void)?
-
-    public var isWholeRow: Bool { innerId == nil && string == nil }
-
-    public init(focus: Bool, string: String? = nil, range: NSRange? = nil, innerId: AnyHashable? = nil, action: (() -> Void)? = nil) {
-        self.focus = focus
-        self.action = action
-        self.string = string
-        self.range = range
-        self.innerId = innerId
-    }
-}
-
-public enum TableScrollState: Equatable {
-    case top(id: AnyHashable, innerId: AnyHashable?, animated: Bool, focus: TableScrollFocus, inset: CGFloat)
-    case bottom(id: AnyHashable, innerId: AnyHashable?, animated: Bool, focus: TableScrollFocus, inset: CGFloat)
-    case center(id: AnyHashable, innerId: AnyHashable?, animated: Bool, focus: TableScrollFocus, inset: CGFloat)
-    case saveVisible(TableSavingSide, Bool)
-    case none(liveUpdate: Bool)
-    case down(Bool)
-    case up(Bool)
-
-    public static var CenterEmpty: TableScrollState {
-        .center(id: 0, innerId: nil, animated: true, focus: .init(focus: true), inset: 0)
-    }
-
-    public static func CenterActionEmpty(_ f: @escaping () -> Void) -> TableScrollState {
-        .center(id: 0, innerId: nil, animated: true, focus: .init(focus: true, action: f), inset: 0)
-    }
-}
-
-public extension TableScrollState {
-    func swap(to stableId: AnyHashable, innerId: AnyHashable? = nil, focus update: (TableScrollFocus) -> TableScrollFocus = { $0 }) -> TableScrollState {
-        switch self {
-        case let .top(_, _, animated, focus, inset):
-            return .top(id: stableId, innerId: innerId, animated: animated, focus: update(focus), inset: inset)
-        case let .bottom(_, _, animated, focus, inset):
-            return .bottom(id: stableId, innerId: innerId, animated: animated, focus: update(focus), inset: inset)
-        case let .center(_, _, animated, focus, inset):
-            return .center(id: stableId, innerId: innerId, animated: animated, focus: update(focus), inset: inset)
-        default:
-            return self
-        }
-    }
-
-    var animated: Bool {
-        switch self {
-        case let .top(_, _, animated, _, _),
-             let .bottom(_, _, animated, _, _),
-             let .center(_, _, animated, _, _),
-             let .saveVisible(_, animated),
-             let .down(animated),
-             let .up(animated):
-            return animated
-        case .none:
-            return true
-        }
-    }
-}
-
-public class TableScrollListener: NSObject {
-    public let handler: (ScrollPosition) -> Void
-    public let dispatchWhenVisibleRangeUpdated: Bool
-
-    public init(dispatchWhenVisibleRangeUpdated: Bool = true, _ handler: @escaping (ScrollPosition) -> Void) {
-        self.dispatchWhenVisibleRangeUpdated = dispatchWhenVisibleRangeUpdated
-        self.handler = handler
     }
 }
 

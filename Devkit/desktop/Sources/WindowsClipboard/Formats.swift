@@ -25,7 +25,9 @@ enum WindowsFormat {
 
     static func text(_ string: String) -> [UInt8]? {
         guard string.utf8.count <= Format.text.limit * 2 else { return nil }
-        let normalized = string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+        let normalized = string.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n", options: .literal)
+            .replacingOccurrences(of: "\n", with: "\r\n")
         return wide(normalized, limit: Format.text.limit)
     }
 }

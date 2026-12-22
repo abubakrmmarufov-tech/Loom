@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
+@testable import LoomCoreAnimation
 @testable import LoomUI
 
 final class FramePacingTests: XCTestCase {

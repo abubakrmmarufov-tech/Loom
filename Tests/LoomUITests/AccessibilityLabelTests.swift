@@ -36,6 +36,17 @@ final class AccessibilityLabelTests: XCTestCase {
         XCTAssertEqual(buttonLabels(), ["Open", "Open", "Close"])
     }
 
+    func testSensitiveTextStaysOutOfTheRowAroundItWithoutVoiceOver() throws {
+        try XCTSkipIf(NSWorkspace.shared.isVoiceOverEnabled)
+        let source = "VStack { HStack { Text(\"Code\"); Text(\"1234\").accessibility(role: \"sensitive\") }.onTap { emit(\"copy\") } }"
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 160, height: 60), trust: .app)
+        view.updateNow()
+        let row = try XCTUnwrap(view.runtime.root.layoutChildren.first)
+        let info = view.accessibilityInfo(for: row, prefix: "")
+        XCTAssertEqual(info.label, "Code")
+        XCTAssertNil(info.value)
+    }
+
     func testMarkdownLinksFollowTheCurrentTextOnAnExistingAccessibilityElement() throws {
         _ = NSApplication.shared
         let source = """

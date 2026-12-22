@@ -31,6 +31,50 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(field.edit.text, "ab")
     }
 
+    private func nameScreen() throws -> Screen {
+        let document = try LoomCompiler.compile(#"VStack { TextField("Name").id("name") }"#)
+        let size = CGSize(width: 300, height: 100)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        return screen
+    }
+
+    func testHostReplacementUsesTheNewUTF16Caret() throws {
+        let screen = try nameScreen()
+        XCTAssertTrue(screen.focus(on: "name"))
+        screen.setText("name", "\u{e9}X", caret: 1)
+        screen.setText("name", "e\u{301}X", caret: 2)
+        screen.type("!")
+        XCTAssertEqual(Array(screen.text("name").utf16), Array("e\u{301}!X".utf16))
+    }
+
+    func testEquivalentReplacementReachesTheHostOnce() throws {
+        let screen = try nameScreen()
+        screen.setText("name", "e\u{301}")
+        var changes: [[UInt16]] = []
+        screen.typed = { _, text, _ in changes.append(Array(text.utf16)) }
+        for _ in 0..<2 {
+            XCTAssertTrue(screen.focus(on: "name", selectAll: true))
+            screen.type("\u{e9}")
+        }
+        XCTAssertEqual(Array(screen.text("name").utf16), [0xe9])
+        XCTAssertEqual(changes, [[0xe9]])
+    }
+
+    func testHostReplacementInvalidatesTheColumnAtTheSameOffset() throws {
+        let screen = try nameScreen()
+        var focused: Field?
+        screen.onFieldSync = { field, _ in focused = field }
+        XCTAssertTrue(screen.focus(on: "name"))
+        let field = try XCTUnwrap(focused)
+        screen.setText("name", "\u{e9}ab", caret: 3)
+        field.place(FieldSpot(offset: 3, line: 0, column: 24))
+        XCTAssertNotNil(field.spot)
+        screen.setText("name", "e\u{301}ab", caret: 3)
+        XCTAssertEqual(field.edit.caret, 3)
+        XCTAssertNil(field.spot)
+    }
+
     func testBoundFieldShowsAValueRestoredByItsAction() throws {
         let (session, field) = try open("""
         state code = ""

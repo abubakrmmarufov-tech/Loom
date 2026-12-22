@@ -121,12 +121,14 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var lineHeight: Double?
     }
 
-    var palette: Palette
+    var palette: Palette { didSet { generation += 1 } }
+    private(set) var generation = 0
     let images: Images
     let spoilers = Spoilers()
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
     private var blocks: [Key: TextBlock] = [:]
     private var frame = 0
+    private var waiting: [ObjectIdentifier: Element] = [:]
 
     init(palette: Palette, images: Images) {
         self.palette = palette
@@ -134,6 +136,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     func sweep() {
+        for (key, element) in waiting where !images.loading(element.style.image) {
+            element.invalidateLayout()
+            waiting[key] = nil
+        }
         frame += 1
         guard frame % 64 == 0 else { return }
         blocks = blocks.filter { $0.value.stamp + 128 > frame }
@@ -150,11 +156,13 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return made
     }
 
+    func keep(_ block: TextBlock) { block.stamp = frame }
+
     func line(_ text: String, _ face: Face, _ ink: Ink, width: Double = .infinity) -> TextBlock {
         block(Key(spans: [Span(text: text.isEmpty ? "\u{200b}" : text, face: face, ink: ink)], width: width, limit: 1))
     }
 
-    func content(_ e: Element) -> Content {
+    func content(_ e: Element, drawing: Bool = false) -> Content {
         let s = e.style
         let spec = e.effectiveFont
         let base = palette.ink(e.effectiveForeground, "text")
@@ -164,8 +172,9 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         let face = palette.face(spec)
         let lineHeight = spec.lineHeight(pointSize: CGFloat(face.size)).map { Double($0) }
         let parsed = s.markdown.isEmpty && s.spans.isNull ? nil : e.textRuns
+        let shown = drawing || parsed?.hasSpoiler == true ? spoilers.shown(e, parsed, drawing: drawing) : 0
         if let parsed, !parsed.isPlain, !parsed.string.isEmpty {
-            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: spoilers.shown(e, parsed.string))
+            var rich = content(parsed.rich, spec, base, flags, kern: Double(s.kerning), link: s.markdownLinkInk, shown: shown)
             rich.lineHeight = lineHeight
             return rich
         }
@@ -243,12 +252,12 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {
         let content = content(e)
         guard content.marks.contains(where: { $0.link != nil }) else { return [] }
-        let padding = e.style.padding, bytes = Array(content.spans.map(\.text).joined().utf8)
-        let block = block(e, content: content, width: e.frame.width - padding.horizontal)
-        let top = padding.top + max(0, ((e.frame.height - padding.top - padding.bottom - block.size.height) / 2).rounded())
+        let layout = placed(e, content: content)
+        let bytes = Array(layout.text.utf8)
         return content.marks.compactMap { mark in
-            guard let target = mark.link, mark.end <= bytes.count, let first = block.rects(mark.start, mark.end).first else { return nil }
-            let frame = block.rects(mark.start, mark.end).reduce(first) { $0.union($1) }.offsetBy(dx: padding.leading, dy: top)
+            guard let target = mark.link, mark.end <= bytes.count else { return nil }
+            let frame = layout.rects(mark.start..<mark.end).reduce(CGRect.null) { $0.union($1) }
+            guard !frame.isNull else { return nil }
             return (String(decoding: bytes[mark.start..<mark.end], as: UTF8.self), target, frame)
         }
     }
@@ -270,7 +279,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func imageSize(_ element: Element) -> CGSize {
         let s = element.style
-        if s.width == nil, s.height == nil, !s.image.isEmpty, let size = images.size(s.image) { return size }
+        if s.width == nil, s.height == nil, !s.image.isEmpty {
+            if let size = images.size(s.image) { return size }
+            if images.loading(s.image) { waiting[ObjectIdentifier(element)] = element }
+        }
         let side = CGFloat(palette.face(element.effectiveFont).size)
         let w = s.width.flatMap { $0.isFinite ? $0 : nil }, h = s.height.flatMap { $0.isFinite ? $0 : nil }
         return CGSize(width: w ?? h ?? side + 4, height: h ?? w ?? side + 4)

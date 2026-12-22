@@ -13,10 +13,18 @@ public enum LoomText {
     static func lower(_ value: Value) -> Value {
         guard case let .string(text) = value else { return VM.string(value.text.lowercased()) }
         if keeps(text, from: 65) { return same(value, text) }
-        guard !isASCII(text) else { return VM.string(text.lowercased()) }
+        if isASCII(text) {
+            guard text.utf8.count <= VM.stringLimit else { return .null }
+            var bytes = Array(text.utf8)
+            for i in bytes.indices {
+                let byte = bytes[i]
+                if byte &- 65 < 26 { bytes[i] = byte | 0x20 }
+            }
+            return .string(String(decoding: bytes, as: UTF8.self))
+        }
         if #available(macOS 26, *), keepsLowerScripts(text) { return same(value, text) }
-        guard let lowered = lowerScripts(text) else { return VM.string(text.lowercased()) }
-        return identical(lowered, text) ? same(value, text) : VM.string(lowered)
+        guard let (lowered, changed) = lowerScriptsResult(text) else { return VM.string(text.lowercased()) }
+        return changed ? VM.string(lowered) : same(value, text)
     }
 
     @available(macOS 26, *)
@@ -66,12 +74,20 @@ public enum LoomText {
     }
 
     static func lowerScripts(_ text: String) -> String? {
+        lowerScriptsResult(text)?.0
+    }
+
+    private static func lowerScriptsResult(_ text: String) -> (String, Bool)? {
         var bytes = Array(text.utf8)
+        var changed = false
         var i = 0
         while i < bytes.count {
             let lead = bytes[i]
             if lead < 0x80 {
-                if lead &- 65 < 26 { bytes[i] = lead + 32 }
+                if lead &- 65 < 26 {
+                    bytes[i] = lead + 32
+                    changed = true
+                }
                 i += 1
                 continue
             }
@@ -81,11 +97,14 @@ public enum LoomText {
                 if next < 0x90 {
                     bytes[i] = 0xD1
                     bytes[i + 1] = next + 0x10
+                    changed = true
                 } else if next < 0xA0 {
                     bytes[i + 1] = next + 0x20
+                    changed = true
                 } else if next < 0xB0 {
                     bytes[i] = 0xD1
                     bytes[i + 1] = next - 0x20
+                    changed = true
                 }
                 i += 2
             case 0xC2:
@@ -93,7 +112,10 @@ public enum LoomText {
                 i += 2
             case 0xC3:
                 guard next >= 0x80, next < 0xC0 else { return nil }
-                if latinCapital(next) { bytes[i + 1] = next + 0x20 }
+                if latinCapital(next) {
+                    bytes[i + 1] = next + 0x20
+                    changed = true
+                }
                 i += 2
             default:
                 let width = unchangedWidth(lead, next)
@@ -101,7 +123,7 @@ public enum LoomText {
                 i += width
             }
         }
-        return String(decoding: bytes, as: UTF8.self)
+        return (String(decoding: bytes, as: UTF8.self), changed)
     }
 
     static func upper(_ value: Value) -> Value {

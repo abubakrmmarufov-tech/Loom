@@ -1067,11 +1067,12 @@ final class Kernel {
                 v[d] = i.e > 0 ? f.memos[Int(i.e) - 1].call(fn, value) : LoomText.changeCase(fn, value)
                 break
             }
-            if n == 2, fn == .contains, i.e == 0, case let .string(text) = KArr.operand(f.operands[start], s, v) {
-                let part = KArr.operand(f.operands[start + 1], s, v)
-                st += (text.utf8.count >> 5) + VM.size(part)
+            if n == 2, fn == .contains {
+                let collection = KArr.operand(f.operands[start], s, v)
+                let needle = KArr.operand(f.operands[start + 1], s, v)
+                st += VM.size(collection) + VM.size(needle)
                 guard st <= VM.stepLimit else { return false }
-                v[d] = .bool(LoomText.contains(text, part.text))
+                v[d] = f.membership.lookup(collection, needle, site: start) ?? VM.contains(collection, needle)
                 break
             }
             f.args.removeAll(keepingCapacity: true)
@@ -1084,11 +1085,7 @@ final class Kernel {
             let args = ValueBuffer(f.args)
             st += VM.cost(fn, args)
             if st > VM.stepLimit { return false }
-            if fn == .contains, let result = f.membership.lookup(args, site: start) {
-                v[d] = result
-            } else {
-                v[d] = VM.call(fn, args, f.env)
-            }
+            v[d] = VM.call(fn, args, f.env)
         case .hostV:
             let n = Int(i.b)
             let start = Int(i.a)
