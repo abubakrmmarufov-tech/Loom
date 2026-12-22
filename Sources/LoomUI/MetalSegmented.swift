@@ -721,11 +721,10 @@ extension LoomMetalGlassPipelines {
                 let seconds = done.loomGPUSeconds
                 DispatchQueue.main.async { completion(ok, seconds) }
             }
-            cb.commit()
+            submit(cb)
             return out
         }
-        cb.commit()
-        cb.waitUntilCompleted()
+        finish(cb)
         return cb.error == nil ? out : nil
     }
 }

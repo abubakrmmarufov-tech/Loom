@@ -74,13 +74,19 @@ extension Clipboard {
 }
 
 extension WindowsFormat {
+    private static func hasDriveRoot(_ path: Substring) -> Bool {
+        let prefix = Array(path.utf8.prefix(3))
+        return prefix.count == 3 && (65...90).contains(prefix[0] & 0xdf) && prefix[1] == 58 && (prefix[2] == 47 || prefix[2] == 92)
+    }
+
     static func path(_ url: URL) -> String? {
         guard url.isFileURL, url.query == nil, url.fragment == nil,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
               !parts.percentEncodedPath.lowercased().contains("%2f"),
               !parts.percentEncodedPath.lowercased().contains("%5c") else { return nil }
         var path = parts.path
-        if let host = parts.host, !host.isEmpty {
+        if let host = parts.host, !host.isEmpty,
+           !(host.lowercased() == "localhost" && hasDriveRoot(path.dropFirst())) {
             path = "//" + host + path
         } else if path.hasPrefix("/"), !path.hasPrefix("//") {
             path.removeFirst()

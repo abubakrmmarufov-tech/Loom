@@ -1165,7 +1165,9 @@ public final class P2World {
                 sm[i].torque = 0
                 let v = state.v, w = state.w
                 let maxExtent = sm[i].maxExtent
-                if state.flags & BodyFlags.sleepEnabled == 0 || lengthSquared(v) > threshold * threshold || w * w * maxExtent * maxExtent > threshold * threshold {
+                let travels = state.flags & BodyFlags.kinematic != 0
+                    && ((v != .zero && sm[i].c != sm[i].c0) || (w != 0 && sm[i].q != normalize(sm[i].q0)))
+                if travels || state.flags & BodyFlags.sleepEnabled == 0 || lengthSquared(v) > threshold * threshold || w * w * maxExtent * maxExtent > threshold * threshold {
                     sm[i].sleepTime = 0
                 } else {
                     sm[i].sleepTime += dt
@@ -1249,7 +1251,7 @@ public final class P2World {
             let oxf = sims[ob].transform
             var s = s0.firstShape
             while s != -1 {
-                if shapes[s].flags & ShapeFlags.sensor == 0 && shapes[s].category & shapes[other].mask != 0 && shapes[other].category & shapes[s].mask != 0 {
+                if shapes[s].flags & ShapeFlags.sensor == 0 && shouldCollide(s, other) {
                     if shapes[other].flags & ShapeFlags.oneWay != 0,
                        xf2.p.y < xf1.p.y || shapeAABB(s, xf1).upper.y > shapeAABB(other, oxf).lower.y + 2 * p2LinearSlop {
                         s = shapes[s].next

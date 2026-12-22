@@ -9,6 +9,7 @@ struct Parser {
     var moduleAliases: Set<String> = []
     var enumNames: Set<String> = []
     var environmentSlots: [(String, Location)] = []
+    var warnings: [CompileError] = []
     static let environmentDirectionSlot = "env.rtl"
     static let environmentFields: Set<String> = ["rtl", "reduceMotion", "reduceTransparency"]
     var depth = 0
@@ -1197,6 +1198,8 @@ struct Parser {
                 parts.append(try sub.expr())
                 guard sub.tok.kind == .eof else { throw CompileError(message: "bad interpolation", line: sub.loc.line, column: sub.loc.column) }
                 environmentSlots = sub.environmentSlots
+                warnings.append(contentsOf: lexer.warnings)
+                warnings.append(contentsOf: sub.warnings)
                 code = ""
                 inCode = false
             } else if inCode {

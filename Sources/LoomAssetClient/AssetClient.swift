@@ -2,9 +2,14 @@ import Foundation
 import LoomAssetWire
 
 public protocol LoomAssetWireTransport: AnyObject {
+    var recoversItself: Bool { get }
     func start(onDisconnect: @escaping () -> Void)
     func send(_ request: Data, completion: @escaping (Data?) -> Void)
     func invalidate()
+}
+
+public extension LoomAssetWireTransport {
+    var recoversItself: Bool { false }
 }
 
 private final class ClosureAssetWireTransport: LoomAssetWireTransport {
@@ -37,15 +42,30 @@ private final class ClosureAssetWireTransport: LoomAssetWireTransport {
 }
 
 public final class LoomAssetClient {
+    private static let sharedLock = NSLock()
+    private static var installed: LoomAssetClient?
+
+    public static var shared: LoomAssetClient {
+        sharedLock.lock()
+        defer { sharedLock.unlock() }
+        return installed ?? bundled
+    }
+
+    public static func install(_ client: LoomAssetClient) {
+        sharedLock.lock()
+        defer { sharedLock.unlock() }
+        installed = client
+    }
+
     #if canImport(ObjectiveC)
-    public static let shared = LoomAssetClient {
+    private static let bundled = LoomAssetClient {
         let services = Bundle.main.bundleURL.appendingPathComponent("Contents/XPCServices", isDirectory: true)
         let url = services.appendingPathComponent(LoomAssetServiceInterface.bundleName, isDirectory: true)
         guard let bundleID = Bundle(url: url)?.bundleIdentifier else { return nil }
         return NSXPCConnection(serviceName: bundleID)
     }
     #else
-    public static let shared = LoomAssetClient.wire { nil }
+    private static let bundled = LoomAssetClient.wire { nil }
     #endif
 
     public enum Failure: Error, Equatable {
@@ -203,6 +223,7 @@ public final class LoomAssetClient {
     }
 
     private func invalidateWire(_ disconnected: LoomAssetWireTransport, retryDelay: TimeInterval) {
+        guard !disconnected.recoversItself else { return }
         lock.lock()
         guard wireTransport === disconnected else { lock.unlock(); return }
         wireTransport = nil

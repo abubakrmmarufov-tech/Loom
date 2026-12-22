@@ -9,6 +9,8 @@ mod glide;
 #[cfg(feature = "capture")]
 mod lifecycle;
 mod media;
+#[cfg(target_os = "linux")]
+mod monitors;
 mod pinch;
 #[cfg(target_os = "linux")]
 mod notifications;

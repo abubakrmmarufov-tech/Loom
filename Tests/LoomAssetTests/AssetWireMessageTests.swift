@@ -268,6 +268,51 @@ final class AssetWireMessageTests: XCTestCase {
         XCTAssertNil(LoomAssetWireMessage.decodeReply(forgedL10nReply.encode(), expectedOperation: .localization, requestId: 1, generation: 1))
     }
 
+    func testTheSynchronousAnswerMatchesTheQueuedOne() throws {
+        let processor = LoomAssetProcessor { XCTFail("Watchdog fired") }
+        let archive = zip([manifest, WireZipEntry("documents/main.loom", Data("Text(\"Hello\")".utf8))])
+        let requests: [(Data, Operation)] = [(archive, .archive), (archive.dropLast(), .archive), (Data("{}".utf8), .widgetState),
+                                             (Data("[1]".utf8), .widgetState), (Data("{".utf8), .json), (Data("LST1".utf8), .storeBlob)]
+        for (index, request) in requests.enumerated() {
+            let frame = try XCTUnwrap(LoomAssetWireMessage.encodeRequest(request.0, operation: request.1, requestId: UInt64(index + 1), generation: 3))
+            let queued = expectation(description: "The queued answer")
+            var answer: Data?
+            processor.prepareMessage(frame) {
+                answer = $0
+                queued.fulfill()
+            }
+            wait(for: [queued], timeout: 10)
+            XCTAssertEqual(LoomAssetProcessor.answer(frame), try XCTUnwrap(answer))
+            XCTAssertNil(LoomAssetProcessor.answer(frame.dropLast()))
+        }
+        XCTAssertNil(LoomAssetProcessor.answer(Data()))
+    }
+
+    func testATransportThatRecoversItselfServesTheNextRequestAtOnce() {
+        for recovers in [true, false] {
+            var requests = 0
+            let transport = ScriptedWireTransport(recoversItself: recovers) { frame in
+                requests += 1
+                return requests == 1 ? nil : LoomAssetProcessor.answer(frame)
+            }
+            let client = LoomAssetClient.wire { transport }
+            onWorker {
+                XCTAssertThrowsError(try client.value(Data("[1]".utf8), operation: .json)) {
+                    XCTAssertEqual($0 as? LoomAssetClient.Failure, .unavailable)
+                }
+                XCTAssertEqual(try? client.value(Data("[1]".utf8), operation: .json), recovers ? .list([.int(1)]) : nil)
+            }
+            XCTAssertEqual(transport.invalidations, recovers ? 0 : 1)
+        }
+    }
+
+    func testAnInstalledClientBecomesTheSharedOne() {
+        let original = LoomAssetClient.shared, client = LoomAssetClient.wire { nil }
+        defer { LoomAssetClient.install(original) }
+        LoomAssetClient.install(client)
+        XCTAssertTrue(LoomAssetClient.shared === client)
+    }
+
     func testClientRejectsRepliesTaggedForTheWrongOperationAndFailsClosed() throws {
         let validArchive = zip([manifest])
         let validFiles = ["plugin.json": manifest.body]
@@ -379,11 +424,13 @@ final class AssetWireMessageTests: XCTestCase {
 }
 
 private final class ScriptedWireTransport: LoomAssetWireTransport {
+    let recoversItself: Bool
     private let lock = NSLock()
     private(set) var invalidations = 0
     private let responder: (Data) -> Data?
 
-    init(responder: @escaping (Data) -> Data?) {
+    init(recoversItself: Bool = false, responder: @escaping (Data) -> Data?) {
+        self.recoversItself = recoversItself
         self.responder = responder
     }
 

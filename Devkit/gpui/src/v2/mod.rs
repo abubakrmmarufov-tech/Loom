@@ -216,6 +216,7 @@ impl Surface {
         let color = gpui::rgba(color);
         self.scene.insert_primitive(gpui::Quad {
             order: 0,
+            corner_curve: Default::default(),
             bounds,
             content_mask: gpui::ContentMask { bounds },
             background: color.opacity(0.12).into(),

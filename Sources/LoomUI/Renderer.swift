@@ -313,6 +313,12 @@ final class Renderer {
         return previous.contents
     }
 
+    func handedOffResize(for key: ImageLayer.SourceKey, source: LoomImageSource) -> (key: ImageLayer.SourceKey, contents: Any)? {
+        guard !imageHandoff.isEmpty, source === images, imageVariants[key] == nil,
+              let previous = imageHandoff[ImageHandoffKey(key, source: source)], key.differsOnlyInSize(from: previous.key) else { return nil }
+        return previous
+    }
+
     private func clearImageHandoff() {
         if !imageHandoff.isEmpty { imageHandoff.removeAll() }
         if !imageVariants.isEmpty { imageVariants.removeAll() }
@@ -333,6 +339,82 @@ final class Renderer {
         guard hasPendingImagePriorities else { return }
         pendingImages.remove(image)
         hasPendingImagePriorities = pendingImages.count > 0
+    }
+
+    static let imageResizePause = 0.25
+    private var postponedImages: [ImageLayer] = []
+    private(set) var postponesImages = false
+    private var lastDistantResize = -CFTimeInterval.infinity
+    private var postponedImagesTimer: Timer?
+
+    var imageResizeClock: () -> CFTimeInterval = CACurrentMediaTime
+
+    var distantImagesResize: Bool { imageResizeClock() - lastDistantResize < Renderer.imageResizePause }
+
+    func postpone(_ image: ImageLayer) {
+        postponedImages.append(image)
+    }
+
+    func loadPostponedImages() {
+        guard !postponedImages.isEmpty else { return }
+        var images: [ImageLayer] = []
+        swap(&images, &postponedImages)
+        var distant: [(image: ImageLayer, key: ImageLayer.SourceKey)] = []
+        for image in images {
+            guard let postponed = image.postponed else { continue }
+            image.postponed = nil
+            if nearsViewport(image, margin: image.contents == nil ? createMargin : 0) {
+                loadPostponed(image)
+            } else {
+                if postponed.resized { lastDistantResize = imageResizeClock() }
+                distant.append((image, postponed.key))
+            }
+        }
+        guard !distant.isEmpty else { return }
+        guard distantImagesResize else { return distant.forEach { loadPostponed($0.image) } }
+        for (image, key) in distant {
+            image.postponed = (key, resized: false)
+            postponedImages.append(image)
+        }
+        schedulePostponedImages()
+    }
+
+    func updatePostponedImages() {
+        guard !postponedImages.isEmpty else { return }
+        loadPostponedImages()
+        if hasPendingImagePriorities { updateImagePriorities() }
+    }
+
+    private func loadPostponed(_ image: ImageLayer) {
+        guard let e = image.owner, e.renderObject === image else { return }
+        image.configure(e, theme: theme)
+    }
+
+    private func schedulePostponedImages() {
+        guard postponedImagesTimer == nil else { return }
+        let wait = max(0.01, lastDistantResize + Renderer.imageResizePause - imageResizeClock())
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.postponedImagesTimer = nil
+            if self.distantImagesResize { return self.schedulePostponedImages() }
+            LoomFrameCommit.deliver { [weak self] in self?.updatePostponedImages() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        postponedImagesTimer = timer
+    }
+
+    private func nearsViewport(_ image: ImageLayer, margin: CGFloat) -> Bool {
+        var inner: CALayer = image
+        var outer = image.superlayer
+        while let layer = outer, layer !== root {
+            if let scroll = layer as? ScrollLayer, let e = scroll.owner {
+                let presented = scroll.presentedRect(offset: e.scrollOffset, size: scroll.bounds.size)
+                guard inner.convert(inner.bounds, to: scroll.content).intersects(presented.insetBy(dx: -margin, dy: -margin)) else { return false }
+                inner = scroll
+            }
+            outer = layer.superlayer
+        }
+        return outer == nil || inner.convert(inner.bounds, to: root).intersects(root.bounds.insetBy(dx: -margin, dy: -margin))
     }
 
     private func updateImagePriorities() {
@@ -1637,7 +1719,10 @@ final class Renderer {
         TextRasterizer.shared.beginSync()
         FlatRasterizer.shared.beginSync()
         glassMotionPassStart = glassPlacementClock()
+        postponesImages = true
         walk(scroll, host: host, offset: offset, forced: false, visible: nil)
+        postponesImages = false
+        loadPostponedImages()
         FlatRasterizer.shared.endSync()
         TextRasterizer.shared.endSync()
         TextRasterizer.shared.flushBatch()
@@ -1716,6 +1801,7 @@ final class Renderer {
         CATransaction.setDisableActions(true)
         root.frame = frame
         CATransaction.commit()
+        updatePostponedImages()
     }
 
     func render(_ rootElement: Element, removed: [Element], animation: Double, explicit: Bool = false, flushCurve: LoomCurve? = nil, asyncText: Bool = false,
@@ -1786,7 +1872,10 @@ final class Renderer {
         FlatRasterizer.shared.beginSync()
         glassMotionPassStart = glassPlacementClock()
         presentationRoutesChanged = false
+        postponesImages = true
         walk(rootElement, host: root, offset: .zero, forced: false, visible: nil)
+        postponesImages = false
+        loadPostponedImages()
         if !pendingSinks.isEmpty { sinkRetiringLayers() }
         FlatRasterizer.shared.endSync()
         TextRasterizer.shared.endSync()
@@ -1910,6 +1999,7 @@ final class Renderer {
             gradientSpaces.resample(in: root)
             CATransaction.commit()
         }
+        updatePostponedImages()
         if outer { CATransaction.commit() }
         if !metalGlass.isEmpty { scheduleMetalGlass() }
         return true
@@ -2758,10 +2848,7 @@ final class Renderer {
                 if let shift = rowShift(id), shift != 0 {
                     for r in s.content.sublayers ?? [] where (r as? LoomLayer)?.owner == nil && r.animation(forKey: "retire") != nil { r.position.y += shift }
                 }
-                childVisible = CGRect(origin: e.scrollOffset, size: frame.size)
-                if let from = s.revealFrom { childVisible = childVisible?.union(CGRect(origin: from, size: frame.size)) }
-                if let trail = s.activeTrail { childVisible = childVisible?.union(CGRect(x: e.scrollOffset.x, y: trail.lowerBound, width: frame.width, height: trail.upperBound - trail.lowerBound + frame.height)) }
-                if s.hasResiduals { childVisible = childVisible?.union(CGRect(x: e.scrollOffset.x, y: e.scrollOffset.y + s.residualOffsetY(), width: frame.width, height: frame.height)) }
+                childVisible = s.presentedRect(offset: e.scrollOffset, size: frame.size)
                 if let ahead = s.glideAhead(at: e.scrollOffset.y) { childVisible = childVisible?.union(CGRect(x: e.scrollOffset.x, y: ahead.lowerBound, width: frame.width, height: ahead.upperBound - ahead.lowerBound + frame.height)) }
                 scrollLift = (childVisible?.minY ?? e.scrollOffset.y) - (pinOffsets.isEmpty ? e.scrollOffset.y : pinOffset(id) ?? e.scrollOffset.y)
                 scrollMoving = compensateShifts && (navigating || s.hasResiduals)

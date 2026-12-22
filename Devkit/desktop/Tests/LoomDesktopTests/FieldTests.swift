@@ -69,6 +69,37 @@ final class FieldTests: XCTestCase {
         XCTAssertFalse(screen.editing)
     }
 
+    func testTabSkipsOptedOutFieldsWithoutBlockingExplicitFocus() throws {
+        let document = try LoomCompiler.compile("""
+        state include = false
+        VStack {
+            TextField("First").id("first")
+            TextField("Middle").id("middle").focusable(false)
+            VStack { TextField("Last").id("last") }.focusable(include)
+        }
+        """)
+        let size = CGSize(width: 300, height: 200)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertFalse(screen.hasMultipleFields)
+        XCTAssertTrue(screen.focus(on: "last"))
+        screen.key("tab", modifiers: 1)
+        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "First")
+        screen.key("tab", modifiers: 0)
+        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "First")
+
+        screen.change(0) { $0.set("include", .bool(true)) }
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(screen.hasMultipleFields)
+        screen.key("tab", modifiers: 0)
+        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Last")
+        screen.key("tab", modifiers: 1)
+        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "First")
+        XCTAssertTrue(screen.focus(on: "middle"))
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Middle")
+    }
+
     func testFocusLeavesAnInactiveAlternative() throws {
         let document = try LoomCompiler.compile("""
         ViewThatFits {

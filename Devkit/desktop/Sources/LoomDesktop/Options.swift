@@ -7,6 +7,8 @@ struct Failure: Error, CustomStringConvertible {
 }
 
 struct Options {
+    struct HelpRequested: Error {}
+
     enum Step {
         case click(Double, Double), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), pinch(Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), wait(Double)
     }
@@ -89,6 +91,7 @@ struct Options {
                 screen = argument
                 continue
             }
+            if argument == "--help" { throw HelpRequested() }
             if argument == "--verbose" {
                 verbose = true
                 continue

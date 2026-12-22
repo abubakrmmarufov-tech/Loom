@@ -205,7 +205,11 @@ public enum LoomCompiler {
                 throw CompileError(message: "too many source subscriptions", line: 1, column: 1)
             }
         }
-        if let warnings = warnings { gen.warnings.forEach(warnings) }
+        if let warnings = warnings {
+            lexer.warnings.forEach(warnings)
+            parser.warnings.forEach(warnings)
+            gen.warnings.forEach(warnings)
+        }
         var map: [Int32: Range<Int>] = [:]
         for (node, start) in gen.sourceMap ?? [:] {
             if let end = file.spans[start], end > start { map[node] = start..<end }

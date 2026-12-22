@@ -1255,6 +1255,7 @@ extension LoomCompletion {
         "colorAnimation": ".colorAnimation(duration: s, curve: \"easeOut\", delay: d)",
         "contentTransition": ".contentTransition(\"push\"|\"pushUp\"|\"pushNumeric\"|\"fade\"|\"textMorph\"|\"stream\")",
         "placeholderLines": ".placeholderLines(0)",
+        "contentType": ".contentType(\"password\")",
         "allow": ".allow(\"[0-9.,]\")",
         "rich": ".rich([\"entities\": [], \"transforms\": true])",
         "scale": ".scale(s) · .scale(x: sx, y: sy)",

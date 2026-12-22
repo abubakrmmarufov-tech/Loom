@@ -62,12 +62,49 @@ MENU = {
 }
 
 
+def help_arguments(program, folder, work):
+    prefix = [program, folder / "demo/input.loom", "--verbose", "--size", "420x560", "--scale", "1", "--click", "200,133"]
+    usage = "usage: LoomDesktop"
+    failed = False
+
+    def run(args, image):
+        result = subprocess.run(args + ["--shot", image], capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+        fields = [match for line in result.stderr.splitlines() if (match := FIELD.search(line))]
+        return result, fields
+
+    for option in ("type", "commit"):
+        image = work / f"help-value-{option}.png"
+        result, fields = run([*prefix, f"--{option}", "--help"], image)
+        ok = (result.returncode == 0 and usage not in result.stdout and fields and fields[-1][2] == '"--help"'
+              and image.is_file() and image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+        failed |= not ok
+        print("same" if ok else "DIFFERENT", f"literal --help for --{option}")
+
+    for name, args in (
+        ("standalone", [program, "--help"]),
+        ("after screen", [program, folder / "demo/input.loom", "--verbose", "--help"]),
+        ("after value", [program, "--type", "--type", "--help"]),
+    ):
+        image = work / f"help-flag-{name}.png"
+        result, _ = run(args, image)
+        ok = result.returncode == 0 and usage in result.stdout and not image.exists()
+        failed |= not ok
+        print("same" if ok else "DIFFERENT", f"help flag {name}")
+
+    image = work / "help-unknown.png"
+    result, _ = run([*prefix, "--type", "--help", "--unknown", "value"], image)
+    ok = result.returncode == 1 and "unknown option --unknown" in result.stderr and not image.exists()
+    print("same" if ok else "DIFFERENT", "unknown flag after literal --help")
+    return failed or not ok
+
+
 def replay(app):
     failed = False
     folder = pathlib.Path(app)
     program = next(p for p in (folder / "LoomDesktop.exe", folder / "LoomDesktop") if p.exists())
     undo = "cmd-z" if sys.platform == "darwin" else "ctrl-z"
     with tempfile.TemporaryDirectory() as work:
+        failed |= help_arguments(program, folder, pathlib.Path(work))
         trace, image = pathlib.Path(work, "trace.log"), pathlib.Path(work, "shot.png")
 
         def draw(steps, scale):

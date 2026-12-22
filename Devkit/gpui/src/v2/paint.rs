@@ -72,16 +72,18 @@ impl State {
         corner_radii: Radii,
         opacity: f32,
     ) {
-        scene.insert_primitive(PolychromeSprite {
+        let sprite = PolychromeSprite {
             order: 0,
             pad: 0,
+            corner_curve: Default::default(),
             tile,
             grayscale: false.into(),
             opacity: opacity * self.alpha,
             bounds,
             content_mask: self.mask(),
             corner_radii,
-        });
+        };
+        scene.insert_primitive(sprite.with_premultiplied_alpha());
     }
 
     fn image(self, scene: &mut Scene, item: &Record, retained: &mut Vec<Rc<Texture>>) {
@@ -192,6 +194,7 @@ impl State {
         if blur_radius.0 == 0. {
             scene.insert_primitive(Quad {
                 order: 0,
+                corner_curve: Default::default(),
                 bounds: shape_bounds,
                 corner_radii: radii,
                 content_mask: self.mask(),
@@ -203,6 +206,7 @@ impl State {
         } else {
             scene.insert_primitive(Shadow {
                 order: 0,
+                corner_curve: Default::default(),
                 blur_radius,
                 bounds: shape_bounds.dilate(blur_radius * 3.),
                 corner_radii: Default::default(),
@@ -229,6 +233,7 @@ impl State {
         }
         scene.insert_primitive(Quad {
             order: 0,
+            corner_curve: Default::default(),
             bounds,
             corner_radii,
             content_mask: self.mask(),

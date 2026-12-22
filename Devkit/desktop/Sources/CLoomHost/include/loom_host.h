@@ -131,6 +131,14 @@ void loom_notifications_text(const char *_Nonnull name, const char *_Nonnull tex
 void loom_notifications_flag(const char *_Nonnull name, bool on);
 bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body);
 void loom_notifications_close(uint32_t id);
+typedef struct { double x, y, width, height; } LoomArea;
+typedef struct {
+    LoomArea bounds, work;
+    double scale, refresh;
+    bool primary;
+} LoomMonitor;
+bool loom_monitors_observe(void (*_Nonnull changed)(void));
+void loom_monitors_list(void (*_Nonnull monitor)(const char *_Nonnull name, LoomMonitor monitor));
 #endif
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));

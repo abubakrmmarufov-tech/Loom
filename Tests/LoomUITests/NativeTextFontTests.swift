@@ -57,6 +57,28 @@ final class NativeTextFontTests: XCTestCase {
         return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
     }
 
+    func testClippedNativeTextHasNoEllipsis() throws {
+        var theme = LoomTheme.light
+        theme.nativeFonts["fileTitle"] = .systemFont(ofSize: 13)
+        let (view, window) = try mount(theme, scale: 2, documentSource: """
+        VStack {
+            Text("Quarterly report with a very long file name.pdf").font("fileTitle").lineBreak(.clip).lineLimit(1).frame(width: 90).id("clip")
+        }
+        """)
+        defer { window.contentView = nil }
+        let line = try XCTUnwrap(try box(view, "clip").lines.first)
+        XCTAssertLessThan(CTLineGetStringRange(line).length, 47)
+        var character: UniChar = 0x2026
+        var ellipsis: CGGlyph = 0
+        for run in try XCTUnwrap(CTLineGetGlyphRuns(line) as? [CTRun]) {
+            let font = try XCTUnwrap((CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName as NSString]) as! CTFont
+            XCTAssertTrue(CTFontGetGlyphsForCharacters(font, &character, &ellipsis, 1))
+            var glyphs = [CGGlyph](repeating: 0, count: CTRunGetGlyphCount(run))
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            XCTAssertFalse(glyphs.contains(ellipsis))
+        }
+    }
+
     func testRichNativeTruncationUsesInkFromTheVisibleSpan() throws {
         let typeface = try XCTUnwrap(NSFont(name: "AvenirNext-Regular", size: 13))
         var theme = LoomTheme.light

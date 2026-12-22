@@ -150,6 +150,7 @@ A native text field. `onChange` runs after every edit with `newValue`, `onTap` o
 - `.disabled(cond)` disables the built-in AppKit field and ends any active editing session when it becomes disabled.
 - `.lineLimit(n)` (or `.lines(n)`) with n ≥ 2 is a growing field: it wraps, grows a line at a time up to n lines, then scrolls; Shift-Return and Option-Return add a line. Without it the field is one line in `loomc`.
 - `.secure()` is a password field; `.limit(n)` a hard character limit; `.placeholderLines(n)` lets the placeholder wrap.
+- `.contentType("username" | "password" | "oneTimeCode")` tells the system what the field holds, so it can offer saved accounts, passwords and codes from Messages or Mail. Any other name, or none, offers nothing.
 - `.caretColor(.text)` colours the text cursor while the field is edited; without it the host's `fieldCaret` token or the system colour applies.
 - `.secretField("name")` makes a `TextField` or `CodeField` a secret input for a login code or password. Leave out `text:` / `code:`: the text never enters a state slot, a binding or an action argument.
   The host binds a `LoomSecretField` to that name (`LoomView.bindSecretField`); it receives the text on Return, a full code or its own submit, and can read, set, clear and focus the field.

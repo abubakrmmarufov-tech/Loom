@@ -16,7 +16,7 @@ final class TextMeasureTests: XCTestCase {
     func testMeasureEqualsShapeAttributedText() {
         for (fontValue, width, limit) in Self.fonts {
             let font = LoomTextMeasure.font(fontValue)
-            for text in Self.samples {
+            for text in Self.samples where limit != 1 || !text.contains("\n") {
                 let measured = LoomTextMeasure.measure(text, font: fontValue, maxWidth: width.isFinite && width < 1e10 ? .double(Double(width)) : nil, lineLimit: limit.map { .int($0) })
                 let attributed = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.textColor])
                 let legacy = TextSystem.shapeAttributedText(attributed, maxWidth: width, alignment: .leading, lineLimit: limit)
@@ -51,6 +51,16 @@ final class TextMeasureTests: XCTestCase {
                 let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
                 XCTAssertEqual(box.lines.count, limit, "\(modifier) \(text)")
                 XCTAssertEqual(LoomTypesetter.lineWidth(try XCTUnwrap(box.lines.last)), width(last), accuracy: 0.5, "\(modifier) \(text)")
+            }
+        }
+    }
+
+    func testMeasuringALabelWithALineBreakLeavesRoomForAllOfIt() {
+        for label in ["x\ny Grape", "Star\nof the North"] {
+            let whole = LoomTypesetter.lineWidth(LoomTypesetter.line(label, font: LoomTextMeasure.font(.int(13))))
+            for source in [Value.string(label), .list([.record(["text": .string(label)])])] {
+                XCTAssertEqual(LoomTextMeasure.measure(source, font: .int(13), maxWidth: .int(160), lineLimit: .int(1)), [Double(ceil(whole)), 16, 1], label)
+                XCTAssertEqual(LoomTextMeasure.measure(source, font: .int(13), maxWidth: .int(160), lineLimit: .int(1), exact: true)[0], Double(whole), accuracy: 0.001, label)
             }
         }
     }

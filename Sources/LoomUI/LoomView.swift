@@ -61,6 +61,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             heldScrolls.removeAll()
             loadMoreGeneration = -1
             loadMoreTargets.removeAll()
+            loadMoreScrolls.removeAll()
             loadMoreGates.removeAll()
             accessibilityGroupContext = nil
             refreshTooltipDocument()
@@ -334,6 +335,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var heldScrolls: [ObjectIdentifier: HeldScroll] = [:]
     var loadMoreGeneration = -1
     var loadMoreTargets: [LoomLoadMoreTarget] = []
+    var loadMoreScrolls: [LoomLoadMoreScroll] = []
     var geometryTargets: [LoomGeometryTarget] = []
     var scrollRequests: [LoomScrollRequest] = []
     var hapticState: LoomHapticState?
@@ -2683,6 +2685,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 let alignment: NSTextAlignment = !e.rightToLeft ? .natural : (e.style.textAlign == .center ? .center : (e.style.textAlign == .start ? .left : .right))
                 if field.alignment != alignment { field.alignment = alignment }
                 if e.style.secretField.isEmpty { showBoundText(boundText(e), in: field, id: id) }
+                LoomTextContentType.apply(e.style.contentType, to: field)
                 applyCaretColor(e, field)
             }
             let r: CGRect
@@ -4561,16 +4564,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let activatesOnRelease = usesTableRowPointerActivation ? !e.style.tapOnPress : !firedOnPress
         firedOnPress = false
         guard activatesOnRelease else { return }
-        let disabled = e.style.disabled
+        let disabledButton = e.kind == .button && e.style.disabled
         if let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
-            if !disabled, l.isOn != (t.style.value != 0) {
+            if !disabledButton, l.isOn != (t.style.value != 0) {
                 activate(e, directInput: true)
                 updateNow()
             }
-            if disabled || t.style.disabled || t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
+            if e.style.disabled || t.style.disabled || t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
             return
         }
-        guard !disabled, windowPress?.hasDragged != true else { return }
+        guard !disabledButton, windowPress?.hasDragged != true else { return }
         let point: CGPoint?
         if let windowPress, windowPress.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
@@ -4632,9 +4635,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil) {
-        if e.style.disabled || runtime.hasBusy && e.isInBusySubtree { return }
+        if e.kind == .button && e.style.disabled || runtime.hasBusy && e.isInBusySubtree { return }
         activeElement = e
-        if e.kind == .toggle {
+        if e.kind == .toggle, !e.style.disabled {
             let newValue = Value.bool(e.style.value == 0)
             if e.style.binding != nil {
                 runtime.writeBinding(e, newValue)
@@ -6388,6 +6391,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if pacesHostedStartsWhileScrolling { noteHostedScroll(e.scrollOffset) }
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
         defer { if !LoomFlights.pending.isEmpty { flushFlights() } }
+        defer { renderer.updatePostponedImages() }
         let scrollRuntime = requiresMainThreadHostText ? runtime : nil
         if renderer.tracksHostedGlass { renderer.noteHostedGlassScroll(e) }
         if let s = e.renderObject as? ScrollLayer, s.horizontal, s.revealFrom != nil, s.revealTarget != e.scrollOffset.x { s.cancelReveal() }

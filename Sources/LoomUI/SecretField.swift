@@ -178,6 +178,20 @@ extension LoomView {
     }
 }
 
+public enum LoomTextContentType {
+    public static func apply(_ name: String, to field: NSTextField) {
+        guard #available(macOS 11.0, *) else { return }
+        let type: NSTextContentType?
+        switch name {
+        case "username": type = .username
+        case "password": type = .password
+        case "oneTimeCode": type = .oneTimeCode
+        default: type = nil
+        }
+        if field.contentType != type { field.contentType = type }
+    }
+}
+
 enum LoomSecureField {
     static func configure(_ field: NSTextField, secure: Bool) {
         let value = field.stringValue

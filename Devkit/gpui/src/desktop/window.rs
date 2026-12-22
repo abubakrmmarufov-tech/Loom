@@ -214,10 +214,16 @@ impl Drop for Screen {
     }
 }
 
-const NAMED: [&str; 17] = [
+const NAMED: [&str; 18] = [
     "enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a",
-    "c", "x", "z",
+    "c", "x", "z", "space",
 ];
+
+fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
+    let at = NAMED.iter().position(|n| *n == key)?;
+    let sent = if key == "space" { !modifiers.alt && !field::active() } else { at < 13 || secondary(modifiers) };
+    sent.then_some(at as u32)
+}
 
 fn canonical(stroke: &Keystroke) -> (&str, Modifiers) {
     let (control, shift) = (Modifiers::control(), Modifiers::shift());
@@ -239,14 +245,13 @@ impl Render for Screen {
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 GLIDE.with_borrow_mut(Glide::stop);
                 let (key, modifiers) = canonical(&event.keystroke);
-                let command = secondary(modifiers);
                 if event.prefer_character_input {
                     return;
                 }
-                if command && key == "v" {
+                if secondary(modifiers) && key == "v" {
                     paste(cx);
-                } else if let Some(at) = NAMED.iter().position(|n| *n == key).filter(|at| command || *at < 13) {
-                    input(|h| (h.key)(0, at as u32, mask(modifiers)));
+                } else if let Some(code) = code(key, modifiers) {
+                    input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else {
                     return;
                 }
@@ -445,6 +450,8 @@ pub fn loom_host_run(
             load_fonts(cx);
             #[cfg(target_os = "windows")]
             super::displays::watch(cx);
+            #[cfg(target_os = "linux")]
+            super::monitors::watch(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
                 titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
@@ -746,6 +753,10 @@ mod tests {
     }
 
     fn received(strokes: &[&'static str]) -> Vec<Vec<Received>> {
+        pressed(strokes, false)
+    }
+
+    fn pressed(strokes: &[&'static str], is_held: bool) -> Vec<Vec<Received>> {
         install_hooks(frame, mouse, scroll, key);
         PASTE.set(Some(paste));
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
@@ -755,7 +766,8 @@ mod tests {
         strokes
             .iter()
             .map(|stroke| {
-                cx.dispatch_keystroke(handle.into(), Keystroke::parse(stroke).unwrap());
+                let event = KeyDownEvent { keystroke: Keystroke::parse(stroke).unwrap(), is_held, prefer_character_input: false };
+                cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx)).unwrap();
                 RECEIVED.take()
             })
             .collect()
@@ -776,6 +788,19 @@ mod tests {
             received(&["ctrl-y", "ctrl-insert", "shift-insert", "shift-delete"]),
             [vec![], vec![], vec![], vec![Received::Key("delete", 1)]]
         );
+    }
+
+    #[test]
+    fn space_reaches_the_screen_unless_a_field_or_the_window_menu_needs_it() {
+        assert_eq!(received(&["space", "shift-space", "alt-space"]), [vec![Received::Key("space", 0)], vec![Received::Key("space", 1)], vec![]]);
+        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        assert_eq!(received(&["space", "left"]), [vec![], vec![Received::Key("left", 0)]]);
+        field::reset();
+    }
+
+    #[test]
+    fn a_held_key_is_marked_as_repeated() {
+        assert_eq!(pressed(&["down", "shift-down"], true), [[Received::Key("down", 32)], [Received::Key("down", 33)]]);
     }
 
     #[test]

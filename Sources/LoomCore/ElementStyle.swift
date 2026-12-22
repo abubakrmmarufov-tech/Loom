@@ -285,6 +285,7 @@ public struct ElementStyle {
     public var allow: String { element.storedStyle.allow }
     public var prefix: String { element.storedStyle.prefix }
     public var suffix: String { element.storedStyle.suffix }
+    public var contentType: String { element.storedStyle.contentType }
     public var rawText: String { element.storedStyle.rawText }
     public var text: String {
         let raw = element.storedStyle.rawText

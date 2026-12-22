@@ -152,7 +152,7 @@ final class ToggleLensTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(0))
     }
 
-    func testADisabledViewDoesNotRunItsTap() throws {
+    func testADisabledViewRunsItsTapAndKeepsItsSwitch() throws {
         for source in [
             "Toggle(value: false).disabled(true).onTap { taps += 1 }",
             "HStack { Toggle(value: false) }.disabled(true).onTap { taps += 1 }",
@@ -163,9 +163,37 @@ final class ToggleLensTests: XCTestCase {
             let row = try XCTUnwrap(toggle.parent)
             view.activate(toggle.style.disabled ? toggle : row)
             view.updateNow()
-            XCTAssertEqual(view.runtime.value(of: "taps"), .int(0), source)
+            XCTAssertEqual(view.runtime.value(of: "taps"), .int(2), source)
             XCTAssertFalse(layer.isOn, source)
         }
+    }
+
+    func testADisabledBoundToggleTellsWhyWithoutChangingItsValue() throws {
+        let (view, toggle, layer) = try hostedView("""
+        state on = false
+        state taps = 0
+        VStack { Toggle(isOn: $on).disabled(true).onTap { taps += 1 } }
+        """)
+        view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
+        view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
+        XCTAssertEqual(view.runtime.value(of: "on"), .bool(false))
+        XCTAssertFalse(layer.isOn)
+    }
+
+    func testASwitchDraggedInADisabledRowRunsTheTapAndGoesBack() throws {
+        let (view, toggle, layer) = try hostedView("""
+        state taps = 0
+        HStack { Toggle(value: false) }.disabled(true).onTap { taps += 1 }
+        """)
+        view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
+        view.mouseDragged(with: mouse(.leftMouseDragged, at: toggle, dx: 12, in: view))
+        XCTAssertTrue(layer.isOn)
+        view.mouseUp(with: mouse(.leftMouseUp, at: toggle, dx: 12, in: view))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
+        XCTAssertFalse(layer.isOn)
     }
 
     func testASwitchDisabledDuringADragInsideATappableRowGoesBack() throws {

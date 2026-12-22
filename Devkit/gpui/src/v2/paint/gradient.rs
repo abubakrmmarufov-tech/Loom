@@ -32,6 +32,7 @@ impl State {
             if !content_mask.bounds.is_empty() {
                 scene.insert_primitive(Quad {
                     order: 0,
+                    corner_curve: Default::default(),
                     bounds,
                     corner_radii,
                     content_mask,

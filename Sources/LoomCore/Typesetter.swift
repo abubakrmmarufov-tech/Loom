@@ -120,8 +120,8 @@ public enum LoomTypesetter {
             LoomTypesetter.containerLayout(bridged, in: NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude)))
         }
 
-        public func lines(maxWidth: CGFloat, lineLimit: Int?, truncation: CTLineTruncationType, exact: Bool = false, token: (TokenSite) -> CTLine) -> Lines? {
-            LoomTypesetter.lines(bridged, maxWidth: maxWidth, lineLimit: lineLimit, truncation: truncation, exact: exact, token: token)
+        public func lines(maxWidth: CGFloat, lineLimit: Int?, truncation: CTLineTruncationType, exact: Bool = false, endsAtHardBreak: Bool = true, token: (TokenSite) -> CTLine) -> Lines? {
+            LoomTypesetter.lines(bridged, maxWidth: maxWidth, lineLimit: lineLimit, truncation: truncation, exact: exact, endsAtHardBreak: endsAtHardBreak, token: token)
         }
     }
 
@@ -187,7 +187,7 @@ public enum LoomTypesetter {
     }
 
     public static func lines(_ text: NSAttributedString, maxWidth: CGFloat, lineLimit: Int?, truncation: CTLineTruncationType,
-                             mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false, exact: Bool = false,
+                             mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false, exact: Bool = false, endsAtHardBreak: Bool = true,
                              token: (TokenSite) -> CTLine) -> Lines? {
         guard text.length > 0, maxWidth.isFinite, maxWidth > 0,
               let font = LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) else { return nil }
@@ -240,7 +240,7 @@ public enum LoomTypesetter {
             } else if !wrapsBeforeTruncating, lines.count + 1 == lineLimit {
                 let start = index
                 func ellipsis() -> CTLine { token(.lastLine(start: start, breaker: breaker)) }
-                if let cut = paragraphEndLine(text, from: start, maxWidth: maxWidth, truncation: truncation, token: ellipsis) {
+                if endsAtHardBreak, let cut = paragraphEndLine(text, from: start, maxWidth: maxWidth, truncation: truncation, token: ellipsis) {
                     line = cut
                     truncated = true
                 } else {

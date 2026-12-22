@@ -118,6 +118,30 @@ final class MultilineTextFieldTests: XCTestCase {
         }
     }
 
+    func testContentTypeReachesTheNativeField() throws {
+        guard #available(macOS 11.0, *) else { return }
+        let view = try make(lines: 1, source: """
+        state user = ""
+        state pass = ""
+        state code = ""
+        state kind = "password"
+        VStack {
+            TextField("Email", text: $user).contentType("username").id("user")
+            TextField("Password", text: $pass).secure().contentType(kind).id("pass")
+            TextField("Code", text: $code).contentType("oneTimeCode").id("code")
+            TextField("Other", text: $code).contentType("street").id("other")
+        }
+        """)
+        func type(_ id: String) throws -> NSTextContentType? { try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: id)))).contentType }
+        XCTAssertEqual(try type("user"), .username)
+        XCTAssertEqual(try type("pass"), .password)
+        XCTAssertEqual(try type("code"), .oneTimeCode)
+        XCTAssertNil(try type("other"))
+        view.runtime.set("kind", .string(""))
+        view.updateNow()
+        XCTAssertNil(try type("pass"))
+    }
+
     func testTypingPastingAndComposingKeepToAllow() throws {
         let view = try make(lines: 1, source: """
         state amount = ""

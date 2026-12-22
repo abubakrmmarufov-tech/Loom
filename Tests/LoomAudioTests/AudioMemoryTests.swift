@@ -121,7 +121,10 @@ final class AudioMemoryTests: XCTestCase {
         defer { session.close() }
         let rate = 22050
         let frames = rate * 2
-        let samples = (0..<frames).map { Float(sin(Double($0) * 2 * .pi * 441 / Double(rate))) * 0.5 }
+        let samples = (0..<frames).map { i in
+            let phase = Double(i) * 2 * Double.pi * 441 / Double(rate)
+            return Float(sin(phase)) * 0.5
+        }
         let clip = try LoomAudioClip(name: "r", data: LoomAudioPayload(sampleRate: rate, channels: 1, frames: frames, samples: samples).encoded(), limits: .plugin)
         XCTAssertEqual(clip.ownedByteCost, 0)
         session.play(clip, loop: true)

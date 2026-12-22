@@ -439,6 +439,25 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(compileError("VStack { Text(\"a\") } { Text(\"b\") }")?.message, "VStack takes one { … } block")
     }
 
+    func testAQuotedStringWithAnUnknownEscapeIsAWarning() throws {
+        var found: [CompileError] = []
+        let source = """
+        Text("a\\rb")
+        Text("tab\\t line\\n")
+        Text("quote \\" slash \\\\ dot \\.")
+        Text("interpolated \\(1 + 1)")
+        Text("nested \\(replace("a", "\\r", "b"))")
+        """
+        let plain = try LoomCompiler.compile(source).encoded()
+        let linted = try LoomCompiler.compile(source, warnings: { found.append($0) }).encoded()
+        XCTAssertEqual(plain, linted)
+        XCTAssertEqual(found.map(\.line), [1, 5])
+        XCTAssertEqual(found.first?.message, "\\r is not a string escape: the backslash is dropped and the text keeps \"r\". For a regular expression write \\\\r; for a character by its code use fromCodepoints([114])")
+        XCTAssertEqual(found.last?.message, found.first?.message)
+        XCTAssertEqual(found.last?.column, 30)
+        XCTAssertFalse(found.contains(where: \.strict))
+    }
+
     func testATextTransitionOutsideATextIsAWarning() throws {
         var found: [CompileError] = []
         let source = """

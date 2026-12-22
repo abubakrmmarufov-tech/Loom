@@ -223,8 +223,8 @@ public final class LoomNavGrid {
     public init?(originX: Float, originZ: Float, sizeX: Float, sizeZ: Float, cell: Float, maxCells: Int = 1 << 20, shapeCellBudget: Int? = nil) {
         guard LoomNavShape.valid(originX, originZ), cell.isFinite, cell >= 0.01, cell <= 100,
               sizeX.isFinite, sizeZ.isFinite, sizeX > 0, sizeZ > 0, sizeX <= LoomNavShape.sizeLimit, sizeZ <= LoomNavShape.sizeLimit, maxCells > 0 else { return nil }
-        let columns = max(1, Int((sizeX / cell - 0.001).rounded(.up)))
-        let rows = max(1, Int((sizeZ / cell - 0.001).rounded(.up)))
+        let columns = max(1, Int((sizeX / cell - 0.5).rounded(.up)))
+        let rows = max(1, Int((sizeZ / cell - 0.5).rounded(.up)))
         guard columns <= maxCells, rows <= maxCells, columns * rows <= maxCells else { return nil }
         self.originX = originX
         self.originZ = originZ

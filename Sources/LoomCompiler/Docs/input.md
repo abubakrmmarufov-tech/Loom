@@ -7,7 +7,7 @@ Pointer actions, feedback, key routing, focus, text input, list selection and dr
 ## Rules
 
 1. Action modifiers run a block: `.onTap { … }`, `.onDoubleTap`, `.onLongPress`, `.onHover`, `.onDrag`, `.onMagnify`, `.onRotate`, `.onPress`, `.onScroll`, `.onSwipe`, `.onMenu`, `.onLink`, `.onChange`, `.onDrop`. Blocks read the table values as plain names.
-2. The deepest view with a handler under the pointer gets the event; `.disabled(true)` turns a view's handlers off.
+2. The deepest view with a handler under the pointer gets the event; `.disabled(true)` turns a view's handlers off (see `disabled`).
 3. Keys go to the focused control first (Space and Return activate it, arrows move a slider), then to a focused text field, then to the document's `on key(name, modifiers)`.
 4. `on key` receives keys only when no text field has focus. Use `on fieldKey` for keys typed into fields in the app's screens and add-ons.
 5. Tab and Shift-Tab traverse buttons, tappable views, toggles, sliders and text fields in document order. Escape clears focus. Each enclosing scroll view reveals a focused button.
@@ -208,7 +208,7 @@ A click that reveals a spoiler in a `Text` inside the view runs the handler once
 
 ### disabled
 
-`disabled(cond)`: dims a control and turns its handlers off; a disabled `Button` does not hover, press or tap, and tests report it as `element(id).disabled`.
+`disabled(cond)`: dims a control and turns its handlers off. Only `onTap` still runs, so a screen can say why it is off, but not on a `Button`. Tests read `element(id).disabled`.
 
 ### hitThrough
 

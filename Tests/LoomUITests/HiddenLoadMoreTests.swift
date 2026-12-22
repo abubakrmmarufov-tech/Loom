@@ -55,6 +55,60 @@ final class HiddenLoadMoreTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "loads"), .int(3))
     }
 
+    private func hosted(_ source: String) throws -> (LoomView, NSWindow) {
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 240)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: frame)
+        window.contentView = view
+        view.updateNow()
+        return (view, window)
+    }
+
+    func testListsWithoutIdsInOneScrollViewLoadTogether() throws {
+        for secondToken in ["rows", "rows + 100"] {
+            let (view, window) = try hosted("""
+            state rows = 1
+            state loads = 0
+            ScrollView {
+                VStack {
+                    VStack { Text("First") }.loadMore(token: rows)
+                    VStack { Text("Second") }.loadMore(token: \(secondToken))
+                }
+            }
+            on loadMore(id) { if id == "list" { loads = loads + 1 } }
+            """)
+            defer { window.close() }
+            view.checkLoadMore()
+            view.checkLoadMore()
+            XCTAssertEqual(view.runtime.value(of: "loads"), .int(1), secondToken)
+            view.runtime.set("rows", .int(2))
+            view.updateNow()
+            view.checkLoadMore()
+            XCTAssertEqual(view.runtime.value(of: "loads"), .int(2), secondToken)
+        }
+    }
+
+    func testAListKeepsItsPageWhenTheOneBeforeItLeaves() throws {
+        let (view, window) = try hosted("""
+        state first = true
+        state loads = 0
+        VStack {
+            if first {
+                ScrollView { Text("First") }.frame(height: 100).loadMore(token: 1)
+            }
+            ScrollView { Text("Second") }.frame(height: 100).loadMore(token: 2)
+        }
+        on loadMore(id) { loads = loads + 1 }
+        """)
+        defer { window.close() }
+        XCTAssertEqual(view.runtime.value(of: "loads"), .int(2))
+        view.runtime.set("first", .bool(false))
+        view.updateNow()
+        view.checkLoadMore()
+        XCTAssertEqual(view.runtime.value(of: "loads"), .int(2))
+    }
+
     func testListsWithoutIdsEachLoadOnce() throws {
         let doc = try LoomCompiler.compile("""
         state loads = 0

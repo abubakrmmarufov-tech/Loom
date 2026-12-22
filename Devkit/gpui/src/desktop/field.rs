@@ -115,7 +115,7 @@ pub fn track(div: Div) -> Stateful<Div> {
 }
 
 pub fn paste(text: &str) {
-    edit(0, FIELD.with_borrow(|f| f.session), None, text, None);
+    edit(4, FIELD.with_borrow(|f| f.session), None, text, None);
 }
 
 pub fn attend(window: &mut Window, cx: &mut App) {
@@ -135,6 +135,10 @@ pub fn attend(window: &mut Window, cx: &mut App) {
             window.notify_text_selection_changed(&focus);
         }
     }
+}
+
+pub fn active() -> bool {
+    FIELD.with_borrow(|f| f.session != 0)
 }
 
 pub fn moved() -> bool {
@@ -286,8 +290,10 @@ mod tests {
 
         thread_local! {
             static EDITS: Cell<u32> = const { Cell::new(0) };
+            static KIND: Cell<Option<u32>> = const { Cell::new(None) };
         }
-        extern "C" fn edited(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+        extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+            KIND.set(Some(kind));
             EDITS.set(EDITS.get() + 1);
         }
         extern "C" fn rect(_: u32, _: u32, _: u32) -> LoomHostRect {
@@ -308,6 +314,7 @@ mod tests {
         cx.write_to_clipboard(ClipboardItem::new_string("日本".into()));
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 1);
+        assert_eq!(KIND.get(), Some(4));
     }
 
     #[test]

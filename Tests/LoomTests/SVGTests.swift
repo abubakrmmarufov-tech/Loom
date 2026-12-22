@@ -99,6 +99,20 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.clips.count, 2)
     }
 
+    func testInheritedCurrentColorFollowsTheShapeColor() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 48 48">
+          <g color="#ff0000" fill="currentColor" stroke="currentColor">
+            <rect width="8" height="8" color="#0000ff"/>
+            <rect width="8" height="8"/>
+          </g>
+          <g fill="currentColor"><rect width="8" height="8" color="#00ff00"/></g>
+        </svg>
+        """)
+        XCTAssertEqual(c.nodes.map(\.fill), [.color(0x0000_ffff), .color(0xff00_00ff), .color(0x00ff_00ff)])
+        XCTAssertEqual(c.nodes.prefix(2).map(\.stroke), [.color(0x0000_ffff), .color(0xff00_00ff)])
+    }
+
     func testInheritKeepsTheParentVisibilityAndFillRules() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 48 48">
@@ -267,6 +281,17 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.points[p + 2 + 4], 15, accuracy: 0.001)
         XCTAssertEqual(c.points[p + 2 + 10], 20, accuracy: 0.001)
         XCTAssertEqual(c.points[p + 2 + 11], 10, accuracy: 0.001)
+    }
+
+    func testDashArraysAcceptCarriageReturnSeparators() throws {
+        for separator in ["&#13;", "\r", "\r\n"] {
+            let (content, warnings) = try vector("<svg viewBox='0 0 20 20'><rect width='12' height='8' stroke='black' stroke-dasharray='1" + separator + "2'/></svg>")
+            XCTAssertEqual(warnings, [], separator)
+            XCTAssertEqual(content.nodes.count, 1, separator)
+            let node = content.nodes[0]
+            XCTAssertEqual(node.dashCount, 2, separator)
+            XCTAssertEqual(Array(content.dashes[Int(node.dashStart)..<Int(node.dashStart + node.dashCount)]), [1, 2], separator)
+        }
     }
 
     func testRemLengthsSizeTheRootAndShapes() throws {
@@ -478,6 +503,29 @@ final class SVGTests: XCTestCase {
         let expected = SVGBuilder.transform("translate(10 0) scale(2)")
         XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\nscale(2)"), expected)
         XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\n  scale(2)\r\n"), expected)
+    }
+
+    func testPreserveAspectRatioAcceptsXMLWhitespace() throws {
+        for separator in [" ", "\t", "\n", "\r", "\r\n", "&#x9;", "&#xA;", "&#xD;", "&#xD;&#xA;"] {
+            let (content, _) = try vector("<svg preserveAspectRatio='xMinYMax\(separator)slice'><rect width='1' height='1'/></svg>")
+            XCTAssertEqual(content.align, 7, separator.debugDescription)
+            XCTAssertTrue(content.slice, separator.debugDescription)
+        }
+        let aspect = SVGBuilder.aspect("xMinYMax\u{00A0}slice")
+        XCTAssertEqual(aspect.0, 5)
+        XCTAssertFalse(aspect.1)
+    }
+
+    func testNestedViewportAppliesDeferredAspectRatioAcrossXMLWhitespace() throws {
+        let (content, _) = try vector("""
+        <svg width="100" height="50">
+          <svg width="100" height="50" viewBox="0 0 10 10" preserveAspectRatio="defer&#x9;xMinYMax&#xD;&#xA;slice">
+            <rect width="10" height="10"/>
+          </svg>
+        </svg>
+        """)
+        let node = try XCTUnwrap(content.nodes.first)
+        XCTAssertEqual(content.transform(node.transform), CGAffineTransform(a: 10, b: 0, c: 0, d: 10, tx: 0, ty: -50))
     }
 
     func testFunctionalColorsAcceptCSSWhitespace() throws {

@@ -142,6 +142,7 @@ struct Lexer {
     var u16 = 0
     var comments: [(Int, Int)] = []
     var produced: [Token] = []
+    var warnings: [CompileError] = []
     private(set) var restartPoints: [RestartPoint]?
     private var lastRestartOffset: Int?
 
@@ -436,6 +437,7 @@ struct Lexer {
                     if ch == "\"" { advance(); break }
                     if ch == "\\" && i + 1 < chars.count {
                         let n = chars[i + 1]
+                        let escapeLine = line, escapeColumn = col
                         advance(); advance()
                         switch n {
                         case "n": s.append("\n")
@@ -448,7 +450,12 @@ struct Lexer {
                             for index in start..<i { s.append(chars[index]) }
                             s.append("\u{2}")
                             advance()
-                        default: s.append(n)
+                        default:
+                            if n.isASCII, n.isLetter || n.isNumber {
+                                let code = n.unicodeScalars.first?.value ?? 0
+                                warnings.append(CompileError(message: "\\\(n) is not a string escape: the backslash is dropped and the text keeps \"\(n)\". For a regular expression write \\\\\(n); for a character by its code use fromCodepoints([\(code)])", line: escapeLine, column: escapeColumn))
+                            }
+                            s.append(n)
                         }
                         continue
                     }

@@ -31,6 +31,9 @@ final class DropTests: XCTestCase {
         let paths = [#"D:\my #1\🎨.png"#, #"\\host\共享\two.txt"#, #"D:\my #1\🎨.png"#]
         let urls = paths.compactMap(WindowsFormat.fileURL)
         XCTAssertEqual(urls.compactMap(WindowsFormat.path), paths)
+        XCTAssertEqual(WindowsFormat.path(try XCTUnwrap(URL(string: "file://localhost/C:/photo.jpg"))), #"C:\photo.jpg"#)
+        XCTAssertEqual(WindowsFormat.path(try XCTUnwrap(URL(string: "file://LOCALHOST/D:/dir/a%20b.txt"))), #"D:\dir\a b.txt"#)
+        XCTAssertEqual(WindowsFormat.path(try XCTUnwrap(URL(string: "file://localhost/share/two.txt"))), #"\\localhost\share\two.txt"#)
         XCTAssertEqual(urls.first?.absoluteString, "file:///D:/my%20%231/%F0%9F%8E%A8.png")
         XCTAssertTrue(board.copyPaths(paths))
         XCTAssertEqual(board.paths, paths)

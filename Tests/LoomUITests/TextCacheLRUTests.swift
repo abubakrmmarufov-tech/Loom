@@ -136,4 +136,23 @@ final class TextCacheLRUTests: XCTestCase {
         let layer = try XCTUnwrap(view.element(id: "box")?.renderObject as? CALayer)
         XCTAssertNotNil(layer.animation(forKey: kCATransition))
     }
+
+    func testAHashedKeyMatchesAFreshOneAndForgetsItsHashWhenTheContentChanges() {
+        let composed = key("Caf\u{E9}"), decomposed = key("Cafe\u{301}")
+        XCTAssertEqual(composed.hashingContentOnce(), decomposed)
+        XCTAssertEqual(composed.hashingContentOnce().hashValue, decomposed.hashValue)
+        XCTAssertEqual(composed.hashingContentOnce().hashingContentOnce().hashValue, composed.hashValue)
+
+        var changed = composed.hashingContentOnce()
+        changed.text = "Tea"
+        XCTAssertNil(changed.contentHash.value)
+        XCTAssertEqual(changed.hashingContentOnce(), key("Tea"))
+        XCTAssertEqual(changed.hashingContentOnce().hashValue, key("Tea").hashValue)
+
+        changed = changed.hashingContentOnce()
+        changed.spans = .list([.record(["text": "Tea"])])
+        XCTAssertNil(changed.contentHash.value)
+        XCTAssertNotEqual(changed, key("Tea"))
+        XCTAssertEqual(changed.hashingContentOnce().hashValue, changed.hashValue)
+    }
 }

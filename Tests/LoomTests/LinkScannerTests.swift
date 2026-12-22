@@ -87,6 +87,8 @@ final class LinkScannerTests: XCTestCase {
             ("mailto:john@example.com", ["mailto:john@example.com"]),
             ("詳見john@example.com", ["john@example.com"]),
             ("john@𐓘𐓻𐓣.com", ["john@𐓘𐓻𐓣.com"]),
+            ("john#tag@𐓘𐓻𐓣.com", ["john#tag@𐓘𐓻𐓣.com"]),
+            ("mailto:john%23tag@𐓘𐓻𐓣.com?subject=hi.", ["mailto:john%23tag@𐓘𐓻𐓣.com?subject=hi"]),
             ("John@Example.Com", ["John@Example.Com"]),
             ("john@example", []),
             ("вася@example.unknownzone", ["вася@example.unknownzone"]),
@@ -95,6 +97,31 @@ final class LinkScannerTests: XCTestCase {
             ("john@https://example.com", ["https://example.com"]),
         ]
         for (text, expected) in cases { XCTAssertEqual(scanned(text), expected, text) }
+    }
+
+    func testHashInMailLocalPartKeepsAdjacentHashtagSeparate() {
+        let address = "john#tag@example.com"
+        let text = "\(address) #swift"
+        XCTAssertEqual(scanned(text), [address])
+        #if !canImport(ObjectiveC)
+        XCTAssertEqual(detected(text, hashtags: true), [address, "#swift"])
+        #endif
+    }
+
+    func testMailtoRequiresAnEncodedHashInTheLocalPart() {
+        XCTAssertEqual(scanned("mailto:john%23tag@example.com?subject=hi."), ["mailto:john%23tag@example.com?subject=hi"])
+        XCTAssertEqual(scanned("mailto:%23john@example.com"), ["mailto:%23john@example.com"])
+        XCTAssertEqual(scanned("mailto:john#tag@example.com?subject=hi.test"), [])
+        XCTAssertEqual(scanned("MAILTO:john.com#tag@example.com https://example.com/#tag"), ["https://example.com/#tag"])
+        XCTAssertEqual(scanned("mailto:#tag@example.com"), [])
+    }
+
+    func testInvalidMailtoKeepsAdjacentLinksOutsideItsBrackets() {
+        let address = "mailto:john#tag@example.com"
+        let url = "https://example.org"
+        for text in ["\(address)(\(url))", "[\(address)]\(url)", "{\(address)}\(url)"] {
+            XCTAssertEqual(scanned(text), [url], text)
+        }
     }
 
     func testUnsupportedSchemesStayPlain() {

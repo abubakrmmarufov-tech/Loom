@@ -1353,7 +1353,9 @@ public final class P3World {
                 sm[i].torque = .zero
                 let v = state.v, w = state.w
                 let maxExtent = sm[i].maxExtent
-                if state.flags & P3BodyFlags.sleepEnabled == 0 || lenSq3(v) > threshold * threshold || lenSq3(w) * maxExtent * maxExtent > threshold * threshold {
+                let travels = state.flags & P3BodyFlags.kinematic != 0
+                    && ((v != .zero && sm[i].c != sm[i].c0) || (w != .zero && sm[i].q.vector != simd_normalize(sm[i].q0).vector))
+                if travels || state.flags & P3BodyFlags.sleepEnabled == 0 || lenSq3(v) > threshold * threshold || lenSq3(w) * maxExtent * maxExtent > threshold * threshold {
                     sm[i].sleepTime = 0
                 } else {
                     sm[i].sleepTime += dt
@@ -1457,7 +1459,7 @@ public final class P3World {
             let oxf = shapeTransform(other, sims[ob].transform)
             var s = s0.firstShape
             while s != -1 {
-                if shapes[s].flags & P3ShapeFlags.sensor == 0 && shapes[s].category & shapes[other].mask != 0 && shapes[other].category & shapes[s].mask != 0 {
+                if shapes[s].flags & P3ShapeFlags.sensor == 0 && shouldCollide(s, other) {
                     let t = timeOfImpact(s, s0, other, oxf, tMax: tMin)
                     if t < tMin { tMin = t }
                 }

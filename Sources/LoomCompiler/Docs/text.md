@@ -156,7 +156,7 @@ Use `text.containerSize(title, 13, maxWidth)` for the native text container's us
 
 `import text`, then `text.measure(string, font, maxWidth, lineLimit)` returns `[width, height, lineCount]` of the string shaped by CoreText exactly as hosts shape an attributed string (`TextSystem.shapeAttributedText`).
 
-Lines wrap at `maxWidth` (default unlimited) and the last of `lineLimit` lines ends in an ellipsis; `width` is the widest line rounded up and `height` is `lines × (floor(ascent + descent) + floor(12 %))`.
+Lines wrap at `maxWidth` (default unlimited) and the last of `lineLimit` lines ends in an ellipsis; a line break in the last of them takes no width and adds no ellipsis, so the width leaves room for the whole text, while a `Text` ends that line at the break with an ellipsis; `width` is the widest line rounded up and `height` is `lines × (floor(ascent + descent) + floor(12 %))`.
 
     let size = text.measure(name, ["size": 26, "weight": "medium"], 300)
     Text(name).frame(width: size[0], height: size[1])
@@ -284,9 +284,11 @@ Use it to place a glyph by what it draws, not by its advance: `offset(x: -text.i
 
 ## Text field properties
 
-### text, secure, placeholderLines
+### text, secure, placeholderLines, contentType
 
 `text("…")` is the text of a `Text`; `image("name")` the name of an `Image`; `placeholder("…")` belongs to a `TextField`. `secure()` makes a `TextField` a password field; `limit(n)` is its hard character limit (0: none). `placeholderLines(n)` lets an empty field's placeholder wrap onto up to n lines (0: as many as it needs) and keeps that height with text.
+
+`contentType("username" | "password" | "oneTimeCode")` names what the field holds so the system can offer autofill; any other name offers nothing.
 
 ### value, minValue, maxValue
 

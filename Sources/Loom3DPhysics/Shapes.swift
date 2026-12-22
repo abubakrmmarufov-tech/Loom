@@ -136,14 +136,14 @@ enum P3HullBuilder {
             faces.append(sorted.map { Int32(used[$0]) })
         }
         var cleaned: [[Int32]] = []
-        for f in faces {
+        for (plane, f) in zip(planes, faces) {
             var loop = f
             var changed = true
             while changed && loop.count > 3 {
                 changed = false
                 for i in 0..<loop.count {
                     let a = verts[Int(loop[(i + loop.count - 1) % loop.count])], b = verts[Int(loop[i])], c = verts[Int(loop[(i + 1) % loop.count])]
-                    if len3(cross3(b - a, c - b)) < 1e-6 * scale * scale {
+                    if dot3(cross3(b - a, c - b), plane.0) < 1e-6 * scale * scale {
                         loop.remove(at: i)
                         changed = true
                         break

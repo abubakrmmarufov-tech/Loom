@@ -78,6 +78,8 @@ pub(super) const GUTTER: u32 = crate::budget::GUTTER;
 pub(super) struct Page {
     pub level: u32,
     pub height: u32,
+    needed: u32,
+    owner: Option<usize>,
     pub texture: GpuTexture,
     owns_texture: bool,
     pub scene: Scene,
@@ -100,6 +102,7 @@ impl Page {
         let at = (self.x + GUTTER, self.y + GUTTER);
         self.x += w;
         self.shelf = self.shelf.max(h);
+        self.needed = self.needed.max(self.y + self.shelf);
         Some(at)
     }
 }
@@ -115,6 +118,7 @@ pub(in crate::v2) struct Cache {
     pool: Map<(u32, u32), Vec<(GpuTexture, u64)>>,
     large_sizes: Map<(u32, u32), (u64, u64)>,
     pool_bytes: usize,
+    scratch_needed: u32,
     // Uncached targets drawn this frame return to the pool when it ends.
     transient: Vec<Layer>,
     #[cfg(has_effects)]
@@ -145,6 +149,7 @@ const MAX_GRADIENT_PIXELS: usize = 256 * 256;
 const LAYER_BUDGET: usize = 256 * 1024 * 1024;
 const POOL_BUDGET: usize = 128 * 1024 * 1024;
 const POOL_IDLE_FRAMES: u64 = 2;
+const SPARE_SCENE_LIMIT: usize = 8;
 
 fn texture_bytes((w, h): (u32, u32)) -> usize {
     w as usize * h as usize * 4
@@ -191,6 +196,27 @@ impl Cache {
         self.frame += 1;
         self.raster_budget = RASTER_BUDGET;
         self.gradient_damage.clear();
+        self.drop_unused_scratch_pages();
+    }
+
+    fn drop_unused_scratch_pages(&mut self) {
+        let keep = self.scratch_needed;
+        if keep == 0 {
+            return;
+        }
+        let mut freed = 0usize;
+        self.pool.retain(|size, textures| {
+            if size.0 == PAGE
+                && size.1 > keep
+                && matches!(size.1, SHORT_PAGE_HEIGHT | MEDIUM_PAGE_HEIGHT | PAGE)
+            {
+                freed += textures.len() * texture_bytes(*size);
+                false
+            } else {
+                true
+            }
+        });
+        self.pool_bytes = self.pool_bytes.saturating_sub(freed);
     }
 
     pub(super) fn project_gradient_damage(&mut self, start: usize, bounds: [f32; 4]) {
@@ -233,12 +259,24 @@ impl Cache {
         self.layer_seen.retain(|_, (_, last)| *last == frame);
         self.large_sizes
             .retain(|_, (_, last)| frame.saturating_sub(*last) <= POOL_IDLE_FRAMES + 1);
+        let mut scratch_needed = 0u32;
         for mut page in std::mem::take(&mut self.pages) {
             page.scene.clear();
             self.spare_scenes.push(page.scene);
             if page.owns_texture {
+                let fit = crate::budget::scratch_page_height(page.needed);
+                scratch_needed = scratch_needed.max(fit);
+                if page.height > fit {
+                    continue;
+                }
                 self.give((PAGE, page.height), page.texture);
+            } else {
+                scratch_needed = scratch_needed.max(crate::budget::scratch_page_height(page.needed));
             }
+        }
+        self.scratch_needed = scratch_needed;
+        if self.spare_scenes.len() > SPARE_SCENE_LIMIT {
+            self.spare_scenes.truncate(SPARE_SCENE_LIMIT);
         }
         let mut freed = 0usize;
         self.pool.retain(|size, textures| {
@@ -318,32 +356,36 @@ impl Cache {
         if let Some(index) = last
             && let Some((x, y)) = self.pages[index].alloc(w, h)
         {
+            if let Some(owner) = self.pages[index].owner {
+                let needed = self.pages[index].needed;
+                self.pages[owner].needed = self.pages[owner].needed.max(needed);
+            }
             return Ok(Some((index, x, y)));
         }
         let shared = if last.is_none() && level >= 2 {
             self.pages
                 .iter()
-                .find(|page| page.level == level - 2 && page.height >= padded_height)
+                .position(|page| page.level == level - 2 && page.height >= padded_height)
         } else {
             None
         };
         let owns_texture = shared.is_none();
-        let (height, texture) = if let Some(page) = shared {
+        let needed = crate::budget::scratch_page_height(padded_height);
+        let (height, texture) = if let Some(index) = shared {
+            let page = &self.pages[index];
             (page.height, Some(page.texture.clone()))
-        } else if let Some(texture) = self.take((PAGE, PAGE)) {
-            (PAGE, Some(texture))
-        } else if padded_height <= MEDIUM_PAGE_HEIGHT
-            && let Some(texture) = self.take((PAGE, MEDIUM_PAGE_HEIGHT))
-        {
-            (MEDIUM_PAGE_HEIGHT, Some(texture))
-        } else if padded_height <= SHORT_PAGE_HEIGHT {
-            (SHORT_PAGE_HEIGHT, self.take((PAGE, SHORT_PAGE_HEIGHT)))
-        } else if padded_height <= MEDIUM_PAGE_HEIGHT
-            && last.is_none_or(|index| self.pages[index].height == SHORT_PAGE_HEIGHT)
-        {
-            (MEDIUM_PAGE_HEIGHT, None)
         } else {
-            (PAGE, None)
+            let mut reused = None;
+            for height in crate::budget::scratch_reuse_heights(needed) {
+                if height == 0 {
+                    continue;
+                }
+                if let Some(texture) = self.take((PAGE, height)) {
+                    reused = Some((height, Some(texture)));
+                    break;
+                }
+            }
+            reused.unwrap_or((needed, None))
         };
         let texture = match texture {
             Some(texture) => texture,
@@ -361,6 +403,8 @@ impl Cache {
         let mut page = Page {
             level,
             height,
+            needed: 0,
+            owner: shared,
             texture,
             owns_texture,
             scene: self.spare_scenes.pop().unwrap_or_default(),
@@ -369,6 +413,9 @@ impl Cache {
             shelf: 0,
         };
         let (x, y) = page.alloc(w, h).context("scratch page overflow")?;
+        if let Some(owner) = page.owner {
+            self.pages[owner].needed = self.pages[owner].needed.max(page.needed);
+        }
         self.pages.push(page);
         Ok(Some((self.pages.len() - 1, x, y)))
     }

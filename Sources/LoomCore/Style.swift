@@ -899,6 +899,10 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
         get { text?.v.suffix ?? "" }
         set { mutateText { $0.suffix = newValue } }
     }
+    var contentType: String {
+        get { text?.v.contentType ?? "" }
+        set { mutateText { $0.contentType = newValue } }
+    }
     var steps: Value {
         get { control?.v.steps ?? .null }
         set { mutateControl { $0.steps = newValue } }
@@ -1490,6 +1494,7 @@ private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inou
     @usableFromInline var allow: String = ""
     @usableFromInline var prefix: String = ""
     @usableFromInline var suffix: String = ""
+    @usableFromInline var contentType: String = ""
     @usableFromInline var compact: Bool = false
     @usableFromInline var overlapping: Bool = false
     @usableFromInline var fit: Bool = false
@@ -2830,6 +2835,10 @@ public struct Style: Hashable {
         get { rare?.v.text?.v.suffix ?? "" }
         set { mutateRare { $0.suffix = newValue } }
     }
+    public var contentType: String {
+        get { rare?.v.text?.v.contentType ?? "" }
+        set { mutateRare { $0.contentType = newValue } }
+    }
 
     public var rawText = ""
     @inlinable
@@ -3278,6 +3287,7 @@ public struct Style: Hashable {
         case .allow: allow = v.text
         case .prefix: prefix = v.text
         case .suffix: suffix = v.text
+        case .contentType: contentType = v.text
         case .dropKinds: dropKinds = DropKinds.parse(v)
         case .chartType: chartType = v.text
         case .series: series = v

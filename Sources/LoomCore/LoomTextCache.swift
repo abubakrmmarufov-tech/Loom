@@ -1,139 +1,113 @@
-import Foundation
+struct LoomSearch {
+    private static let predicate: [Instr] = [
+        .local(1), .push(.string("")), .binary(.eq), .shortCircuit(.or, 8),
+        .local(0), .call(.lower, 1), .local(1), .call(.contains, 2)
+    ]
+    private static let filterLimit = 4
+    private var filters: [Int: Filter] = [:]
 
-struct LoomByteKey: Hashable {
-    var text: String
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        LoomText.identical(lhs.text, rhs.text)
-    }
-
-    func hash(into hasher: inout Hasher) {
-        var hash = 5381
-        var count = 0
-        for byte in text.utf8 {
-            hash = ((hash << 5) &+ hash) &+ Int(byte)
-            count += 1
+    mutating func eval(_ index: Int, slots: [Value], locals: ValueBuffer, program: [Expr], work: inout Int) -> Value? {
+        let code = program[index].code
+        guard code.count == 2, case let .slot(slot) = code[0], case let .each(.filter, body, base) = code[1],
+              slots.indices.contains(Int(slot)), case let .list(items) = slots[Int(slot)] else { return nil }
+        let filter: Filter
+        if let cached = filters[index] {
+            filter = cached
+        } else {
+            guard program.indices.contains(Int(body)),
+                  let compiled = Filter(program[Int(body)].code, item: Int32(base), program: program) else { return nil }
+            if filters.count >= Self.filterLimit { filters.removeAll(keepingCapacity: true) }
+            filters[index] = compiled
+            filter = compiled
         }
-        hasher.combine(count)
-        hasher.combine(hash)
-    }
-}
-
-enum LoomSearch {
-    struct FilterMemo {
-        var source: Value = .null
-        var query = ""
-        var hits: Value = .null
-        var filled = false
-    }
-
-    static let lock = NSLock()
-    static var chatMemo = FilterMemo()
-    static var messageMemo = FilterMemo()
-    static func eval(_ expr: Expr, slots: [Value], locals: ValueBuffer, program: [Expr]) -> Value? {
-        if let value = filter(expr, slots: slots, locals: locals, program: program) { return value }
-        return nil
-    }
-
-    static var lowered: [LoomByteKey: String] = [:]
-
-    static func lowerText(_ value: Value) -> String {
-        let text = value.text
-        let key = LoomByteKey(text: text)
-        lock.lock()
-        if let hit = lowered[key] {
-            lock.unlock()
-            return hit
-        }
-        lock.unlock()
-        let result = LoomText.lower(value).text
-        lock.lock()
-        if lowered.count >= 8192 { lowered.removeAll(keepingCapacity: true) }
-        lowered[key] = result
-        lock.unlock()
-        return result
-    }
-
-    static func note(_ expr: Expr, slots: [Value], locals: ValueBuffer, program: [Expr], result: Value) {
-        let code = expr.code
-        guard code.count == 2, case let .slot(slot) = code[0], case let .each(.filter, body, base) = code[1] else { return }
-        guard body >= 0, Int(body) < program.count, isSearchBody(program[Int(body)], program) else { return }
-        guard slot >= 0, Int(slot) < slots.count, base >= 1, let queryValue = locals.at(0), case let .string(query) = queryValue else { return }
-        let fields = searchFields(program[Int(body)])
-        guard !fields.isEmpty else { return }
-        remember(fields.count == 1, source: slots[Int(slot)], query: query, hits: result)
-    }
-
-    static func filter(_ expr: Expr, slots: [Value], locals: ValueBuffer, program: [Expr]) -> Value? {
-        let code = expr.code
-        guard code.count == 2, case let .slot(slot) = code[0], case let .each(.filter, body, base) = code[1] else { return nil }
-        guard body >= 0, Int(body) < program.count, isSearchBody(program[Int(body)], program) else { return nil }
-        guard slot >= 0, Int(slot) < slots.count, case let .list(items) = slots[Int(slot)] else { return nil }
-        guard base >= 1, let queryValue = locals.at(0), case let .string(query) = queryValue else { return nil }
-        let fields = searchFields(program[Int(body)])
-        guard !fields.isEmpty else { return nil }
-        if query.isEmpty {
-            let hits = Value.list(items)
-            remember(fields.count == 1, source: slots[Int(slot)], query: query, hits: hits)
-            return hits
-        }
-        lock.lock()
-        let memo = fields.count == 1 ? messageMemo : chatMemo
-        let same = memo.filled && sameSource(memo.source, slots[Int(slot)])
-        let grow = same && extends(query, memo.query)
-        let previous = memo.hits.asList ?? []
-        lock.unlock()
-        guard grow, previous.count * 3 < items.count else { return nil }
-        var out: [Value] = []
-        out.reserveCapacity(previous.count)
-        for item in previous where matches(item, fields, query) { out.append(item) }
-        let hits = Value.list(out)
-        remember(fields.count == 1, source: slots[Int(slot)], query: query, hits: hits)
+        var steps = code.count
+        guard case let .string(query) = filter.query.value(slots, locals, &steps),
+              let hits = filter.run(items, query, &steps) else { return nil }
+        work += steps
         return hits
     }
 
-    static func sameSource(_ cached: Value, _ current: Value) -> Bool {
-        cached == current
-    }
+    private final class Filter {
+        let query: Operand
+        let fields: [LoomFieldSite]
 
-    static func remember(_ messages: Bool, source: Value, query: String, hits: Value) {
-        let stored = FilterMemo(source: source, query: query, hits: hits, filled: true)
-        lock.lock()
-        if messages { messageMemo = stored } else { chatMemo = stored }
-        lock.unlock()
-    }
-
-    static func matches(_ item: Value, _ fields: [String], _ query: String) -> Bool {
-        for field in fields {
-            let lowered = lowerText(VM.field(item, field))
-            if LoomText.contains(lowered, query) { return true }
+        init?(_ code: [Instr], item: Int32, program: [Expr]) {
+            guard code.count == 4 || code.count == 9,
+                  case .local(item) = code[0], case let .field(first) = code[1],
+                  let query = Operand(code[2]), query.isLoopInvariant(before: Int(item)),
+                  case let .apply(fn, 2) = code[3], program.indices.contains(Int(fn)),
+                  program[Int(fn)].code == LoomSearch.predicate else { return nil }
+            if case .constant = query { return nil }
+            self.query = query
+            if code.count == 4 {
+                fields = [first]
+            } else {
+                guard case .shortCircuit(.or, 9) = code[4], case .local(item) = code[5],
+                      case let .field(second) = code[6], code[7] == code[2], code[8] == code[3] else { return nil }
+                fields = [first, second]
+            }
         }
-        return false
-    }
 
-    static func extends(_ query: String, _ previous: String) -> Bool {
-        guard !previous.isEmpty, query.utf8.count >= previous.utf8.count else { return false }
-        return query.utf8.starts(with: previous.utf8)
-    }
-
-    static func isSearchBody(_ body: Expr, _ program: [Expr]) -> Bool {
-        !searchFields(body).isEmpty && body.code.contains { instr in
-            if case let .apply(fn, 2) = instr, fn >= 0, Int(fn) < program.count { return isMatches(program[Int(fn)]) }
-            return false
+        private struct Cell {
+            let source: String
+            let lower: String
         }
-    }
 
-    static func searchFields(_ body: Expr) -> [String] {
-        body.code.compactMap { instr in
-            if case let .field(site) = instr { return site.name }
-            return nil
+        private static let cellLimit = 8192
+        private static let byteLimit = 1 << 20
+        private static let fieldCallSteps = 4 + 1
+        private static let emptyQuerySteps = 4
+        private var cells: [Cell?] = []
+        private var bytes = 0
+
+        private func lower(_ text: String, at index: Int) -> String? {
+            let old = cells[index]
+            if let old, LoomText.identical(old.source, text) { return old.lower }
+            guard case let .string(lower) = LoomText.lower(.string(text)) else { return nil }
+            if let old { bytes -= old.source.utf8.count + old.lower.utf8.count }
+            let size = text.utf8.count + lower.utf8.count
+            if bytes + size <= Self.byteLimit {
+                cells[index] = Cell(source: text, lower: lower)
+                bytes += size
+            } else {
+                cells[index] = nil
+            }
+            return lower
         }
-    }
 
-    static func isMatches(_ expr: Expr) -> Bool {
-        let code = expr.code
-        return code.contains { if case .call(.lower, 1) = $0 { return true }; return false }
-            && code.contains { if case .call(.contains, 2) = $0 { return true }; return false }
-            && code.contains { if case .push(.string("")) = $0 { return true }; return false }
+        func run(_ items: [Value], _ query: String, _ steps: inout Int) -> Value? {
+            guard items.count <= Self.cellLimit / fields.count else { return nil }
+            let rowSteps = 1 + (fields.count - 1)
+            if query.isEmpty {
+                for item in items {
+                    guard case .record = item else { return nil }
+                }
+                steps += items.count * (rowSteps + Self.fieldCallSteps + Self.emptyQuerySteps)
+                return .list(items)
+            }
+            let count = items.count * fields.count
+            if cells.count != count {
+                cells = Array(repeating: nil, count: count)
+                bytes = 0
+            }
+            let queryCost = query.utf8.count >> 5
+            let callCost = Self.fieldCallSteps + LoomSearch.predicate.count + 2 * queryCost
+            var hits: [Value] = []
+            for (row, item) in items.enumerated() {
+                guard case let .record(record) = item else { return nil }
+                steps += rowSteps
+                for (column, field) in fields.enumerated() {
+                    guard case let .string(text) = field.read(record),
+                          let folded = lower(text, at: row * fields.count + column) else { return nil }
+                    steps += callCost + (text.utf8.count >> 5) + (folded.utf8.count >> 5)
+                    guard steps <= LoomRuntimeLimits.appExpressionSteps else { return nil }
+                    if LoomText.contains(folded, query) {
+                        hits.append(item)
+                        break
+                    }
+                }
+            }
+            return .list(hits)
+        }
     }
 }

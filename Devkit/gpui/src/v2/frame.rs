@@ -1,10 +1,15 @@
 use super::*;
 use list::{List, Run};
 use gpui::{
-    AtlasKey, AtlasTile, FontId, GlyphId, Hsla, ImageFrame, Pixels, PlatformAtlas, RenderGlyphParams,
-    RenderImage, RenderImageParams, rgba,
+    AtlasKey, AtlasTile, FontId, GlyphId, Hsla, ImageId, Pixels, PlatformAtlas, RenderGlyphParams,
+    RenderImageParams, rgba,
 };
-use std::{borrow::Cow, ops::Range, rc::Rc};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 
 pub(super) const KEEP: u32 = 32;
 
@@ -34,42 +39,6 @@ fn check_floats(bytes: &[u8]) -> Result<()> {
         "invalid geometry"
     );
     Ok(())
-}
-
-fn unpremultiply_pixel(pixel: &mut [u8; 4]) {
-    let [color @ .., alpha] = pixel;
-    if (1..255).contains(alpha) {
-        let alpha = *alpha as f32 / 255.;
-        for channel in color {
-            *channel = (*channel as f32 / alpha) as u8;
-        }
-    }
-}
-
-pub(super) fn unpremultiply(bgra: &mut [u8]) {
-    let (blocks, rest) = bgra.as_chunks_mut::<16>();
-    for block in blocks {
-        let pixels = block.as_chunks_mut::<4>().0;
-        let translucent = pixels
-            .iter()
-            .fold(0, |bits, pixel| bits | pixel[3].wrapping_add(1) & !1);
-        if translucent != 0 {
-            pixels.iter_mut().for_each(unpremultiply_pixel);
-        }
-    }
-    rest.as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .for_each(unpremultiply_pixel);
-}
-
-/// Rounds large buffers up, so that an image that grows a little every frame
-/// reuses freed blocks instead of leaving one of every size in the allocator.
-pub(super) fn reusable_capacity(len: usize) -> usize {
-    if len <= 1 << 17 {
-        return len;
-    }
-    len.next_multiple_of(1 << (len.ilog2() - 1))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,28 +94,52 @@ impl Drop for Texture {
     }
 }
 
+thread_local! {
+    static NEXT_IMAGE: Cell<usize> = const { Cell::new(0) };
+    static TIGHT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+const TIGHT_KEPT: usize = 1 << 20;
+
+/// Copies the wanted part of every row next to each other, into one buffer
+/// that all uploads share, unless the rows already are.
+fn with_tight<T>(
+    bgra: &[u8],
+    stride: usize,
+    x: Range<usize>,
+    y: Range<usize>,
+    f: impl FnOnce(&[u8]) -> T,
+) -> T {
+    if x.len() * 4 == stride {
+        return f(&bgra[y.start * stride..y.end * stride]);
+    }
+    TIGHT.with_borrow_mut(|tight| {
+        tight.clear();
+        for row in bgra.chunks_exact(stride).take(y.end).skip(y.start) {
+            tight.extend_from_slice(&row[x.start * 4..x.end * 4]);
+        }
+        let result = f(tight);
+        if tight.capacity() > TIGHT_KEPT {
+            *tight = Vec::new();
+        }
+        result
+    })
+}
+
 impl Texture {
     fn upload(
         renderer: &MetalRenderer,
-        w: u32,
-        h: u32,
-        bgra: Vec<u8>,
+        size: Size<DevicePixels>,
+        bgra: &[u8],
         kept: Option<Kept>,
     ) -> Result<Rc<Self>> {
-        let image =
-            RenderImage::from_frames([ImageFrame::from_bgra(w, h, bgra, Default::default())?]);
         let key = AtlasKey::Image(RenderImageParams {
-            image_id: image.id,
+            image_id: ImageId(NEXT_IMAGE.replace(NEXT_IMAGE.get() + 1)),
             frame_index: 0,
         });
         let atlas = renderer.sprite_atlas().clone();
         let tile = atlas
-            .get_or_insert_with(key.clone(), &mut || {
-                Ok(Some((
-                    image.size(0),
-                    Cow::Borrowed(image.as_bytes(0).unwrap()),
-                )))
-            })?
+            .get_or_insert_with(key.clone(), &mut || Ok(Some((size, Cow::Borrowed(bgra)))))?
             .context("no atlas tile")?;
         Ok(Rc::new(Self {
             atlas,
@@ -197,12 +190,8 @@ impl Texture {
             Some(kept) => (kept.x.clone(), kept.y.clone()),
             None => (0..w as usize, 0..h as usize),
         };
-        let mut data = Vec::with_capacity(reusable_capacity(x.len() * y.len() * 4));
-        for bytes in bgra.chunks_exact(stride).take(y.end).skip(y.start) {
-            data.extend_from_slice(&bytes[x.start * 4..x.end * 4]);
-        }
-        unpremultiply(&mut data);
-        Self::upload(renderer, x.len() as u32, y.len() as u32, data, kept)
+        let size = dimensions(x.len() as u32, y.len() as u32)?;
+        with_tight(bgra, stride, x, y, |bytes| Self::upload(renderer, size, bytes, kept))
     }
 
     fn coverage(renderer: &MetalRenderer, id: u64, w: u32, h: u32, mask: &[u8]) -> Result<Rc<Self>> {

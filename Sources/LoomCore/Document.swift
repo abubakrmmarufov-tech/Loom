@@ -233,6 +233,7 @@ public enum PropKey: UInt16, CaseIterable {
 
     case hoverPoint
     case rowHeight
+    case contentType
 
     static let byName: [String: PropKey] = {
         var r: [String: PropKey] = [:]
