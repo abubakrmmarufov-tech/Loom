@@ -1,6 +1,6 @@
 import Foundation
 import LoomBenchScenes
-import LoomLayoutBenchCore
+@testable import LoomLayoutBenchCore
 import XCTest
 
 final class LayoutBenchTests: XCTestCase {
@@ -29,6 +29,16 @@ final class LayoutBenchTests: XCTestCase {
             throw XCTSkip("set LOOM_LAYOUT_TIMES=1 to build the bench in Release and check times")
         }
         try check(["--runs", "3"], against: "ca")
+    }
+
+    func testMirrorStagesReportEachStageOnItsOwn() {
+        let frames = (1...100).map { FrameSample(copying: Double($0), recording: Double($0) / 10) }
+        XCTAssertEqual(MirrorStages(frames, encodingTimes: (1...60).map(Double.init)).lines("chat still").map { $0.split(separator: " ").joined(separator: " ") }, [
+            "chat still copying 50000.0 95000.0 99000.0",
+            "chat still recording 5000.0 9500.0 9900.0",
+            "chat still encoding 10000.0 55000.0 59000.0 drew 60 of 100 frames",
+        ])
+        XCTAssertNil(MirrorStages(frames, encodingTimes: nil).encodingMicros)
     }
 
     private static func baseline(_ name: String) -> URL { folder.appendingPathComponent("Baselines/\(name).json") }

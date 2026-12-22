@@ -38,5 +38,7 @@ import AppKit
                                    submit: surface.submitSeconds * 1000, visited: statistics.visited, drawn: statistics.drawn,
                                    submissions: surface.submissions)
     }
+
+    public func takeEncodingTimes() -> [Double]? { view.window.flatMap(LoomGPUIHost.surface)?.takeEncodingTimes() }
 }
 #endif

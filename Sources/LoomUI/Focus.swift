@@ -198,7 +198,6 @@ extension LoomView {
         case 48:
             moveFocus(forward: !event.modifierFlags.contains(.shift))
         case 49, 36, 76:
-            if let e = focused, e.kind == .button, e.style.disabled { return }
             if let e = focused, e.kind == .toggle {
                 activate(e, flipping: e, directInput: !event.isARepeat)
             } else if let e = focused { activate(e, directInput: !event.isARepeat) } else { super.keyDown(with: event) }

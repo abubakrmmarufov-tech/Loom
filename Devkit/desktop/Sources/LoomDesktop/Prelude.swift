@@ -118,7 +118,7 @@ final class Environment: LoomEnvironment {
 
     static func parse(_ text: String) throws -> [String: String] {
         var result: [String: String] = [:]
-        for line in text.split(separator: "\n") where line.hasPrefix("\"") {
+        for line in text.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) where line.hasPrefix("\"") {
             let body = line.trimmingCharacters(in: .whitespaces)
             guard body.hasSuffix(";"), let pair = body.range(of: "\" = \"") else { throw Failure("bad string line: \(line)") }
             func clean(_ s: Substring) -> String {

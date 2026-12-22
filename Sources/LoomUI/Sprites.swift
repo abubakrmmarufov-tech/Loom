@@ -5,6 +5,11 @@ import LoomCore
 final class LoomSpriteView: SKView {
     private var observer: NSObjectProtocol?
     private var signature: Value = .null
+    private var emitterNode: SKEmitterNode?
+    private var fieldNode: SKFieldNode?
+    private var origin = CGPoint(x: 0.5, y: 0.5)
+    private var birthRate: CGFloat = 0
+    private var playing = true
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -46,14 +51,32 @@ final class LoomSpriteView: SKView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         scene?.size = newSize
+        place()
         refreshPause()
     }
 
     func configure(_ e: Element, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) {
         let v = e.style.particles
-        let signature: Value = .list([v, .string(e.style.image), .bool(theme.isDark)])
-        guard signature != self.signature else { return }
-        self.signature = signature
+        let signature: Value = .list([LoomSurfaceValues.unplaced(v), .string(e.style.image), .bool(theme.isDark)])
+        if signature != self.signature {
+            self.signature = signature
+            build(e, theme: theme, limits: limits, scale: scale)
+        }
+        origin = CGPoint(x: LoomSurfaceValues.number(v, "x", default: 0.5), y: LoomSurfaceValues.number(v, "y", default: 0.5))
+        place()
+        let playing = LoomSurfaceValues.field(v, "playing")?.isTruthy ?? true
+        guard let emitter = emitterNode, playing != self.playing else { return }
+        self.playing = playing
+        if playing && emitter.numParticlesToEmit > 0 && (LoomSurfaceValues.number(v, "count", default: 0) > 0 || e.style.image.hasSuffix(".sks")) {
+            emitter.resetSimulation()
+        }
+        emitter.particleBirthRate = playing ? birthRate : 0
+    }
+
+    private func build(_ e: Element, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) {
+        emitterNode = nil
+        fieldNode = nil
+        playing = true
         let scene = SKScene(size: bounds.size)
         scene.backgroundColor = .clear
         scene.scaleMode = .resizeFill
@@ -62,18 +85,24 @@ final class LoomSpriteView: SKView {
             presentScene(nil)
             return
         }
-        let x = LoomSurfaceValues.number(v, "x", default: 0.5), y = LoomSurfaceValues.number(v, "y", default: 0.5)
-        emitter.position = CGPoint(x: bounds.width * x, y: bounds.height * (1 - y))
+        emitterNode = emitter
+        birthRate = emitter.particleBirthRate
         emitter.targetNode = scene
         scene.addChild(emitter)
-        if let field = LoomSpriteView.field(v) {
-            field.position = emitter.position
+        if let field = LoomSpriteView.field(e.style.particles) {
+            fieldNode = field
             field.categoryBitMask = 1
             emitter.fieldBitMask = 1
             scene.addChild(field)
         }
         presentScene(scene)
         refreshPause()
+    }
+
+    private func place() {
+        let point = CGPoint(x: bounds.width * origin.x, y: bounds.height * (1 - origin.y))
+        emitterNode?.position = point
+        fieldNode?.position = point
     }
 
     static func emitter(_ e: Element, theme: LoomTheme, limits: LoomLimits, scale: CGFloat) -> SKEmitterNode? {

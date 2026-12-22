@@ -233,7 +233,7 @@ final class ChartPreviewLayer: LoomLayer {
         lastMiniKey = key
         miniRedraws += 1
 
-        let type: ChartType = chartType == .pie ? .percent : chartType
+        let type: ChartType = chartType == .pie ? .percent : chartType == .bars ? .stackedBars : chartType
         let weights = series.indices.map { $0 < visibleMask.count && !visibleMask[$0] ? 0.0 : 1.0 }
         let yBounds = ChartMath.visibleYRange(data: data, type: type, visible: visibleMask, weights: weights, window: 0..<data.count, dualAxis: options.dualAxis)
         let colors = series.enumerated().map { palette.seriesColor($0.element, index: $0.offset, theme: theme) }

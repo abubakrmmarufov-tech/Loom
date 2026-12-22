@@ -83,6 +83,8 @@ public final class Stage: SceneStage {
 
     func presentMirror() -> LoomBenchMirrorPass? { driver.presentMirror(at: now) }
 
+    func takeEncodingTimes() -> [Double]? { driver.takeEncodingTimes() }
+
     public func set(_ slot: String, _ value: Value, animation: Double) {
         if animation > 0 { view.runtime.set(slot, value, animation: animation) } else { view.runtime.set(slot, value) }
     }

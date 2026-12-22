@@ -11,8 +11,8 @@ capture = ["desktop", "dep:image", "gpui/test-support", "gpui_platform/headless-
 
 [dependencies]
 futures = { version = "0.3", optional = true }
-gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "f3f671a3e7f5fdc413e15b774c61fc55a22ffb1b", default-features = false }
-gpui_platform = { git = "https://github.com/TelegramMessenger/gpui", rev = "f3f671a3e7f5fdc413e15b774c61fc55a22ffb1b", default-features = false, features = ["font-kit", "wayland", "x11"], optional = true }
+gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "6504900fb8b78578317daa71dc972a682abdb8d2", default-features = false }
+gpui_platform = { git = "https://github.com/TelegramMessenger/gpui", rev = "6504900fb8b78578317daa71dc972a682abdb8d2", default-features = false, features = ["font-kit", "wayland", "x11"], optional = true }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 loom_media = { path = "../media", optional = true }
@@ -30,7 +30,7 @@ winsafe = { version = "0.0.29", features = ["gdi"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 anyhow = "1"
-gpui_renderer_metal = { git = "https://github.com/TelegramMessenger/gpui", rev = "f3f671a3e7f5fdc413e15b774c61fc55a22ffb1b", features = ["headless-renderer"] }
+gpui_renderer_metal = { git = "https://github.com/TelegramMessenger/gpui", rev = "6504900fb8b78578317daa71dc972a682abdb8d2", features = ["headless-renderer"] }
 objc2 = "0.6"
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLAllocation", "MTLCommandBuffer", "MTLResource", "MTLTexture"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CAMetalLayer"] }

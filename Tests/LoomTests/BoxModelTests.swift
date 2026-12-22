@@ -30,6 +30,35 @@ final class BoxModelTests: XCTestCase {
         return found!
     }
 
+    func testCircleUsesItsHeightInAHorizontalScrollView() throws {
+        let root = try layout("""
+        ScrollView(.horizontal) {
+            Circle().frame(height: 24).id("dot")
+            Circle().frame(width: 16, height: 28).id("next")
+        }.frame(width: 30, height: 28)
+        """, CGSize(width: 30, height: 28))
+        XCTAssertEqual(find(root, "dot").frame.size, CGSize(width: 24, height: 24))
+        XCTAssertEqual(find(root, "next").frame, CGRect(x: 24, y: 0, width: 16, height: 28))
+        XCTAssertEqual(root.contentSize.width, 40)
+    }
+
+    func testNaturalScrollHeightIncludesBothContentInsets() throws {
+        let root = try layout("""
+        VStack(spacing: 0) {
+            ScrollView {
+                Rect().frame(height: 30).id("row")
+            }.contentInsets(top: 4, bottom: 6).padding(v: 5).id("scroll")
+            Rect().frame(height: 10).id("footer")
+        }
+        """, CGSize(width: 200, height: CGFloat.infinity))
+        let scroll = find(root, "scroll")
+        XCTAssertEqual(find(root, "row").frame.minY, 9)
+        XCTAssertEqual(scroll.frame.height, 50)
+        XCTAssertEqual(scroll.contentSize.height, 50)
+        XCTAssertEqual(scroll.maxScrollOffset, 0)
+        XCTAssertEqual(find(root, "footer").frame.minY, 50)
+    }
+
     func testWrapRemeasuresFillChildWhenMarginsForceANewRow() throws {
         let root = try layout("""
         Wrap(spacing: 4) {

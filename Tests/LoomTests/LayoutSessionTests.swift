@@ -151,10 +151,13 @@ final class LayoutSessionTests: XCTestCase {
         scroll.scrollOffset.y = 30_000
         for _ in 0..<3 { _ = session.layout(in: size) }
         XCTAssertNotNil(kept.parent)
-        XCTAssertNil(dropped)
+        XCTAssertNotEqual(dropped?.locals.last, .int(1))
         session.keptElements = []
         for _ in 0..<3 { _ = session.layout(in: size) }
         XCTAssertNil(session.runtime.lazyForEaches.first?.lazyRows?[0])
+        session.runtime.set("messages", .list([]))
+        _ = session.layout(in: size)
+        XCTAssertNil(dropped)
     }
 
     func testVisibleGridCellsMatchAFullLayout() throws {
@@ -329,6 +332,27 @@ final class LayoutSessionTests: XCTestCase {
         _ = session.layout(in: size)
         XCTAssertEqual(scroll.scrollOffset.y, label.frame.minY, accuracy: 0.01)
         XCTAssertGreaterThan(label.frame.minY, 2_200)
+    }
+
+    func testRightToLeftStripKeepsItsLeadingOffsetWhenResized() throws {
+        let session = try makeSession("""
+        ScrollView(.horizontal) {
+            for i in range(10) key i { Rect().frame(width: 100, height: 20) }
+        }
+        """, [:])
+        session.engine.rightToLeft = true
+        session.engine.visibleResizeOnly = true
+        let strip = try first(.hscroll, session.layout(in: CGSize(width: 400, height: 100)))
+        XCTAssertEqual(strip.scrollOffset.x, 600)
+        _ = session.layout(in: CGSize(width: 300, height: 100))
+        XCTAssertEqual(strip.scrollOffset.x, 700)
+        strip.scrollOffset.x -= 80
+        _ = session.layout(in: CGSize(width: 500, height: 100))
+        XCTAssertEqual(strip.scrollOffset.x, 420)
+        _ = session.layout(in: CGSize(width: 1100, height: 100))
+        XCTAssertEqual(strip.scrollOffset.x, 0)
+        _ = session.layout(in: CGSize(width: 300, height: 100))
+        XCTAssertEqual(strip.scrollOffset.x, 700)
     }
 
     func testUntouchedRightToLeftStripsAreReleased() throws {

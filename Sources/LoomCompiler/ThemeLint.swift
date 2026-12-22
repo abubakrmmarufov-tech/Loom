@@ -122,8 +122,8 @@ extension Codegen {
     mutating func lintTitledButtonInk(_ modifiers: ArraySlice<Modifier>, loc: Location, scope: Scope) {
         let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
         guard loc.offset < LoomCompiler.preludeBase || importedFile != nil else { return }
-        let colorModifier = modifiers.last { $0.name == "color" }
-        let backgroundModifier = modifiers.last { $0.name == "background" }
+        let colorModifier = modifiers.last { PropKey.named($0.name) == .foreground }
+        let backgroundModifier = modifiers.last { PropKey.named($0.name) == .background }
         let ink: String? = colorModifier.map(Codegen.literalColorToken) ?? "accentText"
         let fill: String? = backgroundModifier.map(Codegen.literalColorToken) ?? "accent"
         guard let color = ink, let background = fill, color == background, color != "", color != "clear" else { return }

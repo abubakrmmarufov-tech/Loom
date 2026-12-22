@@ -9,6 +9,8 @@ struct FrameSample {
     var prepare = 0.0
     var commit = 0.0
     var mirror = 0.0
+    var copying = 0.0
+    var recording = 0.0
     var submit = 0.0
     var runLoop = 0.0
     var commits = 0.0
@@ -17,7 +19,7 @@ struct FrameSample {
     var footprint = 0.0
 
     static let fields: [WritableKeyPath<FrameSample, Double>] = [
-        \.frame, \.cpu, \.instructions, \.update, \.layout, \.prepare, \.commit, \.mirror, \.submit, \.runLoop, \.commits, \.heapBlocks, \.heapBytes, \.footprint,
+        \.frame, \.cpu, \.instructions, \.update, \.layout, \.prepare, \.commit, \.mirror, \.copying, \.recording, \.submit, \.runLoop, \.commits, \.heapBlocks, \.heapBytes, \.footprint,
     ]
 
     static func medians(_ runs: [[FrameSample]]) -> [FrameSample] {
@@ -64,6 +66,8 @@ struct RunCounters {
 public struct RunRecord {
     var frames: [FrameSample]
     var counters: RunCounters
+    var encodingTimes: [Double]?
+    var still: MirrorStages?
 }
 
 public enum Statistics {

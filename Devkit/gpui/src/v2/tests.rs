@@ -326,6 +326,118 @@ fn resource_lifetime_and_atomic_validation() {
     }
 }
 
+#[test]
+fn a_refused_frame_leaves_every_resource_as_it_was() {
+    let mut s = surface(32, 32);
+    let mut first = List::new();
+    first.upload(1);
+    first.image(1, 0., 0.);
+    s.prepare(&first.finish()).unwrap();
+    let mut refused = List::new();
+    refused.push(14, &[1, 0, 1, 0]);
+    refused.push(8, &[]);
+    assert!(s.prepare(&refused.finish()).is_err());
+    assert_eq!(s.resources.images[&1].0, 1);
+    let mut replaced = List::new();
+    replaced.push(14, &[1, 0, 1, 0]);
+    replaced.upload(1);
+    replaced.image(1, 0., 0.);
+    s.prepare(&replaced.finish()).unwrap();
+    assert_eq!(s.resources.images.len(), 1);
+    assert_eq!(s.resources.uploaded().0, 2);
+    let mut gone = List::new();
+    gone.push(14, &[1, 0, 1, 0]);
+    gone.image(1, 0., 0.);
+    assert!(s.prepare(&gone.finish()).is_err());
+    assert_eq!(s.resources.images.len(), 1);
+}
+
+fn picture(w: usize, h: usize, corners: u8, dot: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
+    let mut bytes: Vec<u8> = (0..w * h).flat_map(|i| dot(i % w, i / w)).collect();
+    for i in [0, w - 1, w * (h - 1), w * h - 1] {
+        bytes[i * 4 + 3] = bytes[i * 4 + 3].max(corners);
+    }
+    bytes
+}
+
+fn upload_picture(list: &mut List, w: u32, h: u32, bgra: &[u8]) {
+    let mut words = vec![1, 0, 1, 0, w, h, w * 4];
+    words.extend(bgra.as_chunks::<4>().0.iter().map(|p| u32::from_le_bytes(*p)));
+    list.push(13, &words);
+}
+
+#[test]
+fn only_the_visible_part_of_a_picture_is_kept() {
+    let kept = |w: usize, h: usize, dots: &[(usize, usize)]| {
+        let bytes = picture(w, h, 0, |x, y| if dots.contains(&(x, y)) { [9; 4] } else { [0; 4] });
+        let mut list = List::new();
+        upload_picture(&mut list, w as u32, h as u32, &bytes);
+        let mut s = surface(8, 8);
+        s.prepare(&list.finish()).unwrap();
+        let image = &s.resources.images[&1].1;
+        let size = image.tile.bounds.size;
+        (
+            image.kept.as_ref().map(|k| (k.x.clone(), k.y.clone())),
+            (size.width.0, size.height.0),
+        )
+    };
+    assert_eq!(kept(40, 30, &[(17, 9)]), (Some((16..19, 8..11)), (3, 3)));
+    assert_eq!(kept(40, 30, &[(0, 0), (20, 4)]), (Some((0..22, 0..6)), (22, 6)));
+    assert_eq!(kept(37, 30, &[(36, 29)]), (Some((35..37, 28..30)), (2, 2)));
+    assert_eq!(kept(37, 30, &[(15, 3), (16, 20)]), (Some((14..18, 2..22)), (4, 20)));
+    assert_eq!(kept(40, 30, &[(0, 0), (39, 29)]), (None, (40, 30)));
+    assert_eq!(kept(40, 30, &[]), (None, (40, 30)));
+}
+
+#[test]
+fn a_trimmed_picture_draws_like_the_whole_one() {
+    let (w, h) = (48usize, 40usize);
+    let dot = |x: usize, y: usize| {
+        let (dx, dy) = (x as f32 - 20., y as f32 - 22.);
+        let cover = (13.5 - dx.hypot(dy)).clamp(0., 1.);
+        let alpha = (cover * if (x + y) % 5 == 0 { 140. } else { 255. }) as u8;
+        let shade = |part: usize| (alpha as usize * part / 48) as u8;
+        [shade(x), shade(y), alpha, alpha]
+    };
+    let places = [
+        ([3., 4., 48., 40.], 0., [0., 0., 1., 1.]),
+        ([3.3, 4.6, 62.4, 52.], 0., [0., 0., 1., 1.]),
+        ([5.5, 2.25, 28.8, 24.], 0., [0., 0., 1., 1.]),
+        ([4., 4., 60., 50.], 25., [0., 0., 1., 1.]),
+        ([2., 3., 50., 44.], 9., [0.25, 0.3, 0.5, 0.45]),
+        ([2., 3., 50., 44.], 0., [0.9, 0.9, 0.1, 0.1]),
+    ];
+    for (rect, radius, source) in places {
+        let draw = |corners: u8| {
+            let mut list = List::new();
+            list.quad([0., 0., 40., 64.], 0x3366ccff);
+            upload_picture(&mut list, w as u32, h as u32, &picture(w, h, corners, dot));
+            let mut words = vec![1, 0, 1, 0];
+            words.extend(rect.map(f32::to_bits));
+            words.extend([radius; 4].map(f32::to_bits));
+            words.extend(source.map(f32::to_bits));
+            words.push(f32::to_bits(0.8));
+            list.push(5, &words);
+            let mut s = surface(72, 64);
+            let pixels = s.read(&list.finish()).unwrap();
+            (pixels, s.resources.images[&1].1.kept.is_some())
+        };
+        let (trimmed, whole) = (draw(0), draw(1));
+        assert!(trimmed.1 && !whole.1);
+        let premultiplied = |bytes: &[u8]| -> Vec<f32> {
+            let pixels = bytes.as_chunks::<4>().0.iter();
+            pixels
+                .flat_map(|&[b, g, r, a]| [b, g, r, 255].map(|c| c as f32 * a as f32 / 255.))
+                .collect()
+        };
+        let worst = premultiplied(&trimmed.0)
+            .into_iter()
+            .zip(premultiplied(&whole.0))
+            .fold(0f32, |worst, (a, b)| worst.max((a - b).abs()));
+        assert!(worst <= 2., "differs by {worst} at {rect:?}");
+    }
+}
+
 fn mixed() -> Vec<u8> {
     let mut list = List::new();
     list.push(11, &[F(1.), 0, 0, F(1.), 0, 0]);
@@ -1010,6 +1122,33 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
         assert_eq!(warm.cache.layer_count(), 0);
         assert_eq!(warm.cache.pooled_pages(256), 2);
         assert_eq!(warm.cache.target_bytes().1, 4 * 1024 * 1024);
+    }
+}
+
+#[test]
+fn overflowing_short_groups_keep_short_scratch_pages() {
+    let frame = |step: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 2048., 420.], WHITE);
+        for i in 0..2 {
+            list.push(9, &[F(0.45 + step as f32 * 0.01)]);
+            list.quad([0., i as f32 * 210., 2000., 200.], RED);
+            list.quad([step as f32, i as f32 * 210., 24., 24.], BLUE);
+            list.push(10, &[]);
+        }
+        list.finish()
+    };
+    let mut warm = surface(2048, 420);
+    for step in 0..4 {
+        let pixels = warm.read(&frame(step)).unwrap();
+        assert!(pixels == surface(2048, 420).read(&frame(step)).unwrap());
+        assert_eq!(warm.cache.pooled_pages(256), 2);
+        assert_eq!(warm.cache.pooled_pages(1024), 0);
+        assert_eq!(warm.cache.pooled_pages(2048), 0);
+        assert_eq!(
+            warm.cache.target_bytes().1,
+            crate::budget::scratch_page_bytes(256) * 2
+        );
     }
 }
 

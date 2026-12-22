@@ -1,0 +1,13 @@
+[package]
+name = "gpui-windows"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Standalone Windows GPUI surface lifecycle example"
+
+[dependencies]
+gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "f3f671a3e7f5fdc413e15b774c61fc55a22ffb1b", default-features = false }
+gpui_platform = { git = "https://github.com/TelegramMessenger/gpui", rev = "f3f671a3e7f5fdc413e15b774c61fc55a22ffb1b", default-features = false, features = ["runtime_shaders", "x11"] }
+
+[dev-dependencies]
+gpui_platform = { git = "https://github.com/TelegramMessenger/gpui", rev = "f3f671a3e7f5fdc413e15b774c61fc55a22ffb1b", default-features = false, features = ["test-support"] }

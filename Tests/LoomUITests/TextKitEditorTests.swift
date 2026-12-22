@@ -200,6 +200,105 @@ final class TextKitEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "hi 漢")
     }
 
+    func testCompositionUndoPreservesAnIdenticalCharacterWithDifferentAttributes() {
+        let (editor, view, _) = makeEditor()
+        let text = NSMutableAttributedString(string: "A日", attributes: editor.typingAttributes)
+        text.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 1, length: 1))
+        editor.setAttributedText(text)
+        let caret = NSRange(location: 1, length: 0)
+        editor.select(caret)
+        let original = editor.attributedText
+        view.setMarkedText("に", selectedRange: caret, replacementRange: notFound)
+        view.insertText("日", replacementRange: notFound)
+        XCTAssertEqual(editor.string, "A日日")
+        let committed = editor.attributedText
+
+        view.undo(nil)
+        XCTAssertEqual(editor.attributedText, original)
+        XCTAssertEqual(view.selectedRange(), caret)
+        view.redo(nil)
+        XCTAssertEqual(editor.attributedText, committed)
+    }
+
+    func testCompositionUndoRestoresFormattingForAnExplicitReplacement() {
+        let (editor, view, _) = makeEditor()
+        let text = NSMutableAttributedString(string: "A日", attributes: editor.typingAttributes)
+        text.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 1, length: 1))
+        editor.setAttributedText(text)
+        editor.select(NSRange(location: 0, length: 0))
+        let original = editor.attributedText
+        view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 1, length: 1))
+        view.insertText("日", replacementRange: notFound)
+        XCTAssertEqual(editor.string, "A日")
+        XCTAssertNotEqual(editor.attributedText, original)
+        view.undo(nil)
+        XCTAssertEqual(editor.attributedText, original)
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 0))
+    }
+
+    func testRejectedCompositionPreservesFormattingOutsideTheReplacement() {
+        let (editor, view, _) = makeEditor()
+        let text = NSMutableAttributedString(string: "A日", attributes: editor.typingAttributes)
+        text.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 1, length: 1))
+        editor.setAttributedText(text)
+        editor.select(NSRange(location: 0, length: 0))
+        let expected = NSMutableAttributedString(attributedString: editor.attributedText)
+        editor.shouldChangeText = { _, _ in false }
+        view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 1, length: 1))
+        editor.textStorage.addAttribute(.foregroundColor, value: NSColor.blue, range: NSRange(location: 0, length: 1))
+        view.insertText("日", replacementRange: notFound)
+        expected.addAttribute(.foregroundColor, value: NSColor.blue, range: NSRange(location: 0, length: 1))
+        XCTAssertEqual(editor.attributedText, expected)
+    }
+
+    func testRevertedMarkDoesNotExpandALaterExplicitReplacement() {
+        let (editor, view, _) = makeEditor()
+        let caret = NSRange(location: 1, length: 0)
+        let last = NSRange(location: 2, length: 1)
+        editor.setAttributedText(NSAttributedString(string: "ABC", attributes: editor.typingAttributes))
+        view.setMarkedText("XB", selectedRange: caret, replacementRange: NSRange(location: 0, length: 2))
+        view.setMarkedText("A", selectedRange: caret, replacementRange: NSRange(location: 0, length: 1))
+        editor.textStorage.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 1, length: 1))
+        let before = editor.attributedText
+        editor.shouldChangeText = { range, _ in
+            XCTAssertEqual(range, last)
+            return true
+        }
+        view.insertText("D", replacementRange: last)
+        XCTAssertEqual(editor.string, "ABD")
+        view.undo(nil)
+        XCTAssertEqual(editor.attributedText, before)
+    }
+
+    func testMovingTheMarkAcrossRepeatedCharactersUndoesTheOriginalInsertion() {
+        let (editor, view, _) = makeEditor()
+        let text = NSMutableAttributedString(string: "AA", attributes: editor.typingAttributes)
+        text.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 1, length: 1))
+        editor.setAttributedText(text)
+        editor.select(NSRange(location: 0, length: 0))
+        let original = editor.attributedText
+        let caret = NSRange(location: 1, length: 0)
+        view.setMarkedText("A", selectedRange: caret, replacementRange: NSRange(location: 2, length: 0))
+        view.setMarkedText("A", selectedRange: caret, replacementRange: NSRange(location: 0, length: 1))
+        view.unmarkText()
+        view.undo(nil)
+        XCTAssertEqual(editor.attributedText, original)
+    }
+
+    func testRejectingADisjointCommitRestoresTheEarlierMark() {
+        let (editor, view, _) = makeEditor()
+        let text = NSMutableAttributedString(string: "ABC", attributes: editor.typingAttributes)
+        text.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 0, length: 1))
+        editor.setAttributedText(text)
+        editor.select(NSRange(location: 3, length: 0))
+        let original = editor.attributedText
+        editor.shouldChangeText = { _, _ in false }
+        view.setMarkedText("A", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: 0, length: 1))
+        XCTAssertNotEqual(editor.attributedText, original)
+        view.insertText("D", replacementRange: NSRange(location: 2, length: 1))
+        XCTAssertEqual(editor.attributedText, original)
+    }
+
     func testTypingCoalescesUntilTheSelectionMoves() {
         let (editor, view, _) = makeEditor()
         for letter in ["a", "b", "c"] { view.insertText(letter, replacementRange: notFound) }

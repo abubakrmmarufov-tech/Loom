@@ -102,6 +102,20 @@ final class KernelTests: XCTestCase {
         try compare(speculate: false)
     }
 
+    func testIntegerMembershipMatchesEqualityInShortLists() {
+        let large = 9_007_199_254_740_993
+        let lists: [[Value]] = [
+            [], [.int(3), .int(Int.max)], [.string("3"), .bool(true), .null, .list([.int(3)])],
+            [.double(-0.0), .double(3), .double(3.5), .double(Double(large)), .double(.nan), .double(.infinity)]
+        ]
+        for items in lists {
+            for target in [0, 1, 3, large - 1, large, Int.max] {
+                let expected = items.contains { VM.equal($0, .int(target)) }
+                XCTAssertEqual(VM.contains(.list(items), .int(target)), .bool(expected))
+            }
+        }
+    }
+
     func testRepeatedContainsPreservesEqualityAndWorkLimit() throws {
         let predicate = Expr(code: [.slot(1), .local(0), .call(.contains, 2)])
         let filter = Expr(code: [.slot(0), .each(.filter, 0, 0)])
@@ -130,6 +144,36 @@ final class KernelTests: XCTestCase {
         var steps = 0
         XCTAssertNil(kernel.run(large, .empty, nil, program, &steps))
         XCTAssertEqual(steps, 0)
+    }
+
+    func testKernelKeepsConstantsThatAreEqualButNotIdentical() throws {
+        func exact(_ value: Value) -> [String] {
+            switch value {
+            case let .double(number): return [String(number.bitPattern, radix: 16)]
+            case let .string(text): return [text.utf8.map { String($0, radix: 16) }.joined(separator: " ")]
+            case let .list(items): return items.flatMap { exact($0) }
+            default: return []
+            }
+        }
+        let pairs: [(Value, Value)] = [(.string("\u{E9}"), .string("e\u{301}")), (.double(0), .double(-0.0))]
+        for (first, second) in pairs {
+            let choice = Expr(code: [.local(0), .jumpIfFalse(4), .push(first), .jump(5), .push(second)])
+            let list = Expr(code: [.push(first), .push(second), .local(0), .makeList(3)])
+            let program = [choice, list]
+            for index in program.indices {
+                for speculate in [true, false] {
+                    let kernel = try XCTUnwrap(Kernel.build(index, program, speculate: speculate))
+                    for flag in [true, false] {
+                        let expected = index == 0 ? exact(flag ? first : second) : exact(first) + exact(second)
+                        let interpreted = VM.eval(program[index], slots: [], locals: [.bool(flag)], env: nil, program: program)
+                        XCTAssertEqual(exact(interpreted), expected)
+                        var steps = 0
+                        let result = try XCTUnwrap(kernel.run([], ValueBuffer([.bool(flag)]), nil, program, &steps))
+                        XCTAssertEqual(exact(result), expected, "expr \(index) flag \(flag)")
+                    }
+                }
+            }
+        }
     }
 
     func testContainsHandlesChangingKeysWithinFilter() throws {

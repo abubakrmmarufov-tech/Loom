@@ -1242,6 +1242,7 @@ struct Codegen {
             for (i, a) in plain.enumerated() {
                 try positional(kind: kind, index: i, arg: a, props: &props, children: &childIdx, scope: scope, loc: loc, exclusive: buttonExclusive)
             }
+            if kind == .waveform, !plain.contains(where: { $0.label == "to" }) { props.append(Prop(.maxValue, .constant(.double(.greatestFiniteMagnitude)))) }
             if let t = trailing { props.append(Prop(.onTap, .action(try action(t, scope, exclusive: buttonExclusive)))) }
             if kind == .text, let c = children {
                 props.append(Prop(.spans, try propValue(try spans(c), scope)))

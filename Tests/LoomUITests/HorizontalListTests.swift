@@ -20,12 +20,13 @@ final class HorizontalListTests: XCTestCase {
         .list((0..<n).map { .record(["id": .int($0), "w": .double(width($0))]) })
     }
 
-    func make(_ items: Value) throws -> (LoomView, NSWindow) {
+    func make(_ items: Value, rightToLeft: Bool = false) throws -> (LoomView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(Self.source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 80))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
+        if rightToLeft { view.userInterfaceLayoutDirection = .rightToLeft }
         view.runtime.set("items", items)
         view.updateNow()
         return (view, window)
@@ -90,6 +91,28 @@ final class HorizontalListTests: XCTestCase {
         let first = try XCTUnwrap((0..<2_000).first { i in fe.lazyRows?[i] != nil && fe.rowOffsets[i] + (fe.lazyRows?[i]?.children.first?.frame.width ?? 0) > s.scrollOffset.x })
         XCTAssertNotNil(fe.lazyRows?[first])
         XCTAssertEqual(fe.lazyRows?[first]?.children.first?.frame.width, first % 3 == 0 ? 120 : 40)
+    }
+
+    func testRightToLeftColumnsStayInPlaceWhileWidthsAreMeasured() throws {
+        let (view, window) = try make(Self.items(2_000, width: { $0 % 3 == 0 ? 120 : 40 }), rightToLeft: true)
+        defer { window.close() }
+        let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let s = try XCTUnwrap(strip(view))
+        func frame(_ i: Int) -> CGRect? { fe.lazyRows?[i]?.children.first?.frame }
+        func check(_ delta: CGFloat) throws {
+            let i = try XCTUnwrap((0..<2_000).first { i in frame(i).map { (100..<250).contains($0.minX - s.scrollOffset.x) } == true })
+            let before = try XCTUnwrap(frame(i)).minX - s.scrollOffset.x
+            view.scroll(s, byX: delta)
+            XCTAssertEqual(try XCTUnwrap(frame(i)).minX - s.scrollOffset.x, before - delta, accuracy: 0.5)
+            for k in 0..<2_000 {
+                guard let f = frame(k) else { continue }
+                XCTAssertEqual(f.maxX, s.contentSize.width - fe.rowOffsets[k], accuracy: 0.5)
+            }
+        }
+        for _ in 0..<10 { try check(-50) }
+        view.scroll(s, byX: -20_000)
+        view.scroll(s, byX: -1)
+        for _ in 0..<20 { try check(50) }
     }
 
     func testAnimatedInsertSlidesColumns() throws {

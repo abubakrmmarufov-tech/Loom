@@ -115,6 +115,8 @@ final class LoomGPUIWindowSurface {
     private(set) var submitSeconds = 0.0
     var statistics: GPUIMirror.Statistics { mirror.statistics }
 
+    func takeEncodingTimes() -> [Double]? { handle.flatMap { LoomGPUIRenderer.call(["encodingTimes", $0]) as? [Double] } }
+
     func pass(at driven: Double? = nil) { autoreleasepool { present(at: driven) } }
 
     private func present(at driven: Double?) {

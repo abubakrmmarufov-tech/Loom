@@ -95,12 +95,16 @@ impl Media {
             ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
-                let decoder = reader.into_decoder().ok()?;
+                let mut decoder = reader.into_decoder().ok()?;
                 let (width, height) = decoder.dimensions();
-                let size = Size::new(width, height)?;
-                let pixels = image::DynamicImage::from_decoder(decoder)
-                    .ok()?
-                    .into_rgba8();
+                let mut size = Size::new(width, height)?;
+                let orientation = decoder
+                    .orientation()
+                    .unwrap_or(image::metadata::Orientation::NoTransforms);
+                let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+                image.apply_orientation(orientation);
+                let pixels = image.into_rgba8();
+                (size.width, size.height) = pixels.dimensions();
                 Self::raster(size, vec![0], 0, pixels.into_raw())
             }
             _ => None,

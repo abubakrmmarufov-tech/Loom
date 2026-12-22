@@ -13,19 +13,17 @@ final class WaveformTests: XCTestCase {
         super.tearDown()
     }
 
-    private static let source = """
-    state peaks = []
-    state lo = 0
-    state hi = 0
-    state progress = 0
-    state alignment = "center"
-    ZStack(alignment: .topLeading) {
-        Waveform(peaks, from: lo, to: hi, progress: progress, color: "#0000ffff", outside: "#ff0000ff", played: "#00ff00ff", bars: ["alignment": alignment]).frame(width: 30, height: 20).id("wave")
-    }
-    """
-
-    private func makeView() throws -> (LoomView, WaveformLayer) {
-        let doc = try LoomCompiler.compile(Self.source)
+    private func makeView(range: String = "from: lo, to: hi,") throws -> (LoomView, WaveformLayer) {
+        let doc = try LoomCompiler.compile("""
+        state peaks = []
+        state lo = 0
+        state hi = 0
+        state progress = 0
+        state alignment = "center"
+        ZStack(alignment: .topLeading) {
+            Waveform(peaks, \(range) progress: progress, color: "#0000ffff", outside: "#ff0000ff", played: "#00ff00ff", bars: ["alignment": alignment]).frame(width: 30, height: 20).id("wave")
+        }
+        """)
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 30, height: 20))
         let window = RetinaTestWindow(contentRect: NSRect(x: 0, y: 0, width: 30, height: 20), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -90,6 +88,16 @@ final class WaveformTests: XCTestCase {
         }
     }
 
+    func testAWaveformWithoutFromAndToPlaysAcrossAllBars() throws {
+        let (view, layer) = try makeView(range: "")
+        view.runtime.set("progress", .double(10))
+        view.updateNow()
+        XCTAssertEqual(layer.drawing.trim, 0 ..< .greatestFiniteMagnitude)
+        XCTAssertEqual(layer.playedWidth, 10)
+        XCTAssertEqual(pixel(layer, 7, 10), [0, 255, 0])
+        XCTAssertEqual(pixel(layer, 13, 10), [0, 0, 255])
+    }
+
     func testBarsTakeTheirRangeColours() throws {
         let (_, layer) = try makeView()
         XCTAssertEqual(layer.drawing.peaks.count, 10)
@@ -134,6 +142,54 @@ final class WaveformTests: XCTestCase {
         XCTAssertEqual(layer.drawing.trim, 6 ..< 12)
         XCTAssertEqual(layer.playedWidth, 6)
     }
+
+    #if DEBUG && os(macOS)
+    func testMirrorReusesWaveformPixelsUntilTheBarsChange() throws {
+        let (view, layer) = try makeView()
+        let mirror = GPUIMirror()
+        let sink = GPUIRecordingSink()
+        func record() {
+            view.updateNow()
+            CATransaction.flush()
+            _ = mirror.frame(root: layer, size: layer.bounds.size, scale: 2, time: 1, sink: sink)
+        }
+
+        view.runtime.set("progress", .double(10))
+        record()
+        let first = sink.images.map(\.resource)
+        let pixels = sink.uploads.map(\.bgra)
+        let reads = mirror.resources.work.readbacks.count
+        XCTAssertEqual(first.count, 2)
+        XCTAssertEqual(sink.uploads.map(\.resource), first)
+        XCTAssertEqual(reads, 2)
+        let before = sink.items
+        view.runtime.set("progress", .double(15))
+        record()
+        XCTAssertEqual(layer.playedWidth, 9)
+        XCTAssertNotEqual(sink.items, before)
+        XCTAssertEqual(sink.images.map(\.resource), first)
+        XCTAssertTrue(sink.uploads.isEmpty)
+        XCTAssertEqual(mirror.resources.work.readbacks.count, reads)
+
+        view.runtime.set("peaks", .list(Array(repeating: .double(0.25), count: 10)))
+        record()
+        XCTAssertEqual(sink.uploads.count, 2)
+        XCTAssertEqual(sink.uploads.map(\.resource), sink.images.map(\.resource))
+        for (old, new) in zip(pixels, sink.uploads) {
+            XCTAssertNotEqual(new.bgra, old)
+        }
+        let updated = mirror.resources.work.readbacks.count
+        record()
+        XCTAssertEqual(mirror.resources.work.readbacks.count, updated)
+
+        view.runtime.set("peaks", .list([]))
+        record()
+        XCTAssertEqual(sink.uploads.count, 2)
+        for upload in sink.uploads {
+            XCTAssertTrue(upload.bgra.allSatisfy { $0 == 0 })
+        }
+    }
+    #endif
 
     func testPeaksAndBarsSurviveTheBinaryRoundTrip() throws {
         let decoded = try Document(data: try LoomCompiler.compile("Waveform([0.5, 1], bars: [\"width\": 3]).frame(width: 10, height: 10)").encoded())

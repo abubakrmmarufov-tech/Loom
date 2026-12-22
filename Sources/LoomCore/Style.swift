@@ -21,8 +21,12 @@ public enum ColorRef: Hashable {
         self.init(string: s)
     }
 
+    static func fits(_ s: String) -> Bool {
+        s.utf8.count <= maxLength || (s.utf8.count <= maxMixedLength && (s.hasPrefix("mix") || s.contains("|mix")))
+    }
+
     public init?(string s: String) {
-        guard !s.isEmpty, s != "clear", s != "none", s.utf8.count <= ColorRef.maxLength || (s.utf8.count <= ColorRef.maxMixedLength && s.hasPrefix("mix")) || (s.utf8.count <= ColorRef.maxMixedLength && s.contains("|mix")) else { return nil }
+        guard !s.isEmpty, s != "clear", s != "none", ColorRef.fits(s) else { return nil }
         if let bar = s.utf8.firstIndex(of: UInt8(ascii: "|")) {
             let rest = s[s.utf8.index(after: bar)...]
             guard !rest.utf8.contains(UInt8(ascii: "|")), let light = ColorRef(side: s[..<bar]), let dark = ColorRef(side: rest) else { return nil }

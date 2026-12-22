@@ -111,9 +111,9 @@
          "info": true
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -163,9 +163,9 @@
          "card": "c3/"
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -422,9 +422,9 @@
          "info": true
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -474,9 +474,9 @@
          "card": "c3/"
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -703,9 +703,9 @@
          "info": true
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -762,9 +762,9 @@
          "card": "c3/"
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -997,9 +997,9 @@
          "info": true
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -1032,9 +1032,9 @@
          "card": "c3/"
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -1273,9 +1273,9 @@
          "info": true
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -1308,9 +1308,9 @@
          "card": "c3/"
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -1598,9 +1598,9 @@
          "info": true
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -1632,9 +1632,9 @@
          "card": "c3/"
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -2917,9 +2917,9 @@
          "info": true
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -3003,9 +3003,9 @@
          "info": true
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -3055,9 +3055,9 @@
          "card": "c3/"
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -3453,9 +3453,9 @@
          "info": true
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -3505,9 +3505,9 @@
          "card": "c3/"
         }
        ],
-       "separator": "#e0e0e0ff",
+       "separator": "separator",
        "icon": "",
-       "fill": "#ffffffff",
+       "fill": "card",
        "fillClear": "#ffffff00",
        "width": 380,
        "resizeDuration": 0,
@@ -3549,8 +3549,23 @@
    "libraries": {
     "ui.request": {
      "sequence": [
-      {"value": [{"title": "Work", "included": false, "enabled": true}, {"title": "Friends", "included": true, "enabled": true}]},
-      {"value": null}
+      {
+       "value": [
+        {
+         "title": "Work",
+         "included": false,
+         "enabled": true
+        },
+        {
+         "title": "Friends",
+         "included": true,
+         "enabled": true
+        }
+       ]
+      },
+      {
+       "value": null
+      }
      ]
     }
    }

@@ -423,8 +423,8 @@ struct SVGBuilder {
         if let v = p["color"], v != "inherit", let col = SVGBuilder.color(v, current: parent.color) { s.color = col }
         if let v = p["fill"], v != "inherit" { s.fill = paint(v, current: s.color) }
         if let v = p["fill-opacity"], let f = SVGBuilder.fraction(v) { s.fillOpacity = f }
-        if let v = p["fill-rule"] { s.evenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
-        if let v = p["clip-rule"] { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
+        if let v = p["fill-rule"], v != "inherit" { s.evenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
+        if let v = p["clip-rule"], v != "inherit" { s.clipEvenOdd = v.trimmingCharacters(in: .whitespaces) == "evenodd" }
         if let v = p["stroke"], v != "inherit" { s.stroke = paint(v, current: s.color) }
         if let v = p["stroke-opacity"], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
         if let v = p["stroke-width"], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
@@ -473,7 +473,7 @@ struct SVGBuilder {
             }
         }
         if let v = p["stroke-dashoffset"], let f = length(v, axis: 2) { s.dashOffset = Float(f) }
-        if let v = p["visibility"] {
+        if let v = p["visibility"], v != "inherit" {
             let trimmed = v.trimmingCharacters(in: .whitespaces)
             s.visible = trimmed != "hidden" && trimmed != "collapse"
         }
@@ -628,7 +628,9 @@ struct SVGBuilder {
         if let open = lower.firstIndex(of: "("), lower.hasSuffix(")") {
             let fn = lower[..<open]
             let body = lower[lower.index(after: open)..<lower.index(before: lower.endIndex)]
-            let parts = body.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" }).map { String($0) }
+            let parts = body.unicodeScalars.split(whereSeparator: {
+                $0 == "," || $0 == "/" || $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\u{000C}"
+            }).map(String.init)
             guard parts.count >= 3 else { return nil }
             func channel(_ s: String, _ scale: Double) -> Double? {
                 if s.hasSuffix("%") { return Double(s.dropLast()).map { $0 / 100 * scale } }
@@ -791,7 +793,10 @@ struct SVGBuilder {
             let outer = viewport
             defer { viewport = outer }
             var inner = local
-            if e.name == "svg", !isRoot { inner = nestedViewport(e, p).concatenating(local) }
+            if e.name == "svg", !isRoot {
+                guard let fit = nestedViewport(e, p) else { return }
+                inner = fit.concatenating(local)
+            }
             let children = e.name == "switch" ? SVGBuilder.switchChoice(e) : e.children
             if opacity < 1 || clip >= 0 {
                 try spend()
@@ -850,12 +855,13 @@ struct SVGBuilder {
         }
     }
 
-    mutating func nestedViewport(_ e: XMLElement, _ p: [String: String]) -> CGAffineTransform {
+    mutating func nestedViewport(_ e: XMLElement, _ p: [String: String]) -> CGAffineTransform? {
         let x = p["x"].flatMap { length($0, axis: 0) } ?? 0
         let y = p["y"].flatMap { length($0, axis: 1) } ?? 0
         let box = SVGBuilder.numbers(e.attrs["viewBox"] ?? "")
         let vw = p["width"].flatMap { length($0, axis: 0) } ?? Double(viewport.width)
         let vh = p["height"].flatMap { length($0, axis: 1) } ?? Double(viewport.height)
+        guard vw != 0, vh != 0 else { return nil }
         viewport = CGSize(width: vw, height: vh)
         var t = CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y))
         if box.count == 4, box[2] > 0, box[3] > 0, vw > 0, vh > 0 {
@@ -901,7 +907,8 @@ struct SVGBuilder {
         if target.name == "symbol" || target.name == "svg" {
             var size = props(target).filter { $0.key == "width" || $0.key == "height" }
             size.merge(p.filter { $0.key == "width" || $0.key == "height" }) { $1 }
-            content = nestedViewport(target, size)
+            guard let fit = nestedViewport(target, size) else { return }
+            content = fit
             g.children = target.children
             var attrs = target.attrs
             attrs["transform"] = nil

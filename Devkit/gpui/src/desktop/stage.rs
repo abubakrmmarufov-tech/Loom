@@ -149,6 +149,15 @@ fn strip(bounds: Bounds<Pixels>, angle: f32, from: f32, to: f32) -> Option<Bound
     }
 }
 
+impl Item {
+    fn covers(&self, background: &Item) -> bool {
+        let Shape::Quad(base, _, Fill::Solid(_), _, _) = &background.shape else { return false };
+        let Shape::Quad(bounds, radii, Fill::Solid(color), edges, _) = &self.shape else { return false };
+        color.a == 1. && self.clip == background.clip && bounds == base
+            && *radii == Corners::default() && *edges == Edges::default()
+    }
+}
+
 impl Scene {
     pub fn paint(&self, window: &mut Window) {
         window.set_window_cursor_style(match self.cursor {
@@ -158,7 +167,11 @@ impl Scene {
             4 => CursorStyle::ResizeUpDown,
             _ => CursorStyle::Arrow,
         });
-        for item in self.items.iter() {
+        let items = match self.items.as_slice() {
+            [background, next, ..] if next.covers(background) => &self.items[1..],
+            items => items,
+        };
+        for item in items {
             window.with_content_mask(Some(ContentMask { bounds: item.clip }), |window| item.shape.paint(window));
         }
     }

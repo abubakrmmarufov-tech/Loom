@@ -18,6 +18,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         var text: NSAttributedString
         var selection: NSRange
         let attributes: [NSAttributedString.Key: Any]
+        var singleRange = true
     }
 
     public let textStorage = NSTextStorage()
@@ -261,7 +262,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
             let range = replacementRange.location == NSNotFound ? markedRange : clamp(replacementRange)
             mutateStorage { textStorage.replaceCharacters(in: range, with: typed) }
             setSelection(NSRange(location: range.location + typed.length, length: 0), user: false)
-            finishComposition()
+            finishComposition(committed: range == markedRange ? NSRange(location: range.location, length: typed.length) : nil)
             return
         }
         let range = replacementRange.location == NSNotFound ? selection : clamp(replacementRange)
@@ -288,6 +289,8 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         if composition == nil {
             closeUndoGroup()
             composition = Composition(text: attributedText, selection: selection, attributes: typingAttributes)
+        } else if range != markedRange {
+            composition?.singleRange = false
         }
         let marked = NSAttributedString(string: text, attributes: composition?.attributes ?? typingAttributes)
         mutateStorage { textStorage.replaceCharacters(in: range, with: marked) }
@@ -303,7 +306,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
 
     public func unmark() {
         guard composition != nil, allowsInputChanges?() != false else { return }
-        finishComposition()
+        finishComposition(committed: markedRange)
         view?.inputContext?.discardMarkedText()
     }
 
@@ -800,7 +803,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         if wasOpen, history.groupingLevel > 0 { history.endUndoGrouping() }
     }
 
-    func finishComposition() {
+    func finishComposition(committed: NSRange?) {
         guard let original = composition else { return }
         composition = nil
         markedRange = NSRange(location: NSNotFound, length: 0)
@@ -809,14 +812,21 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         let initial = original.text.string as NSString
         var prefix = 0
         let shortest = min(final.length, initial.length)
-        while prefix < shortest, final.character(at: prefix) == initial.character(at: prefix) { prefix += 1 }
+        let mark = original.singleRange ? committed : nil
+        let prefixLimit = min(shortest, mark?.location ?? shortest)
+        while prefix < prefixLimit, final.character(at: prefix) == initial.character(at: prefix) { prefix += 1 }
         var suffix = 0
-        while suffix < shortest - prefix, final.character(at: final.length - 1 - suffix) == initial.character(at: initial.length - 1 - suffix) { suffix += 1 }
+        let suffixLimit = min(shortest - prefix, mark.map { final.length - NSMaxRange($0) } ?? shortest)
+        while suffix < suffixLimit, final.character(at: final.length - 1 - suffix) == initial.character(at: initial.length - 1 - suffix) { suffix += 1 }
         let changed = NSRange(location: prefix, length: final.length - prefix - suffix)
         let replaced = original.text.attributedSubstring(from: NSRange(location: prefix, length: initial.length - prefix - suffix))
-        if changed.length > 0 || replaced.length > 0 {
-            if let shouldChangeText, !shouldChangeText(NSRange(location: prefix, length: replaced.length), textStorage.attributedSubstring(from: changed)) {
-                mutateStorage { textStorage.setAttributedString(original.text) }
+        let replacement = textStorage.attributedSubstring(from: changed)
+        if !replaced.isEqual(to: replacement) {
+            if let shouldChangeText, !shouldChangeText(NSRange(location: prefix, length: replaced.length), replacement) {
+                mutateStorage {
+                    if mark != nil { textStorage.replaceCharacters(in: changed, with: replaced) }
+                    else { textStorage.setAttributedString(original.text) }
+                }
                 anchor = original.selection.location
                 head = NSMaxRange(original.selection)
                 textDidChange()

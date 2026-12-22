@@ -93,6 +93,23 @@ final class AssignmentTargetTests: XCTestCase {
         }
     }
 
+    func testFieldOfARecordKeyChangesThatEntry() throws {
+        let runtime = try run("""
+        state rows = ["a": ["on": false, "n": 1], "b": ["on": false, "n": 5]]
+        on go() {
+            rows["a"].on.toggle()
+            rows["b"].n += 2
+        }
+        Text("x")
+        """)
+        let rows = runtime.value(of: "rows")?.fields
+        XCTAssertEqual(rows?.keys.sorted(), ["a", "b"])
+        XCTAssertEqual(rows?["a"]?.fields?["on"], .bool(true))
+        XCTAssertEqual(rows?["a"]?.fields?["n"], .int(1))
+        XCTAssertEqual(rows?["b"]?.fields?["on"], .bool(false))
+        XCTAssertEqual(rows?["b"]?.fields?["n"], .int(7))
+    }
+
     func testExistingTargetsKeepTheirOperations() throws {
         let document = try LoomCompiler.compile("""
         state n = 0

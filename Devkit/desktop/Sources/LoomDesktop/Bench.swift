@@ -33,6 +33,7 @@ final class Bench: SceneStage {
     private var usage = Usage()
 
     init(_ name: String, frames: Int, output: URL) throws {
+        guard frames <= Int.max - Self.warmUp - Self.settle else { throw Failure("--frames is too large") }
         scenario = try .named(name)
         data = SeededData(seed: scenario.seed)
         size = scenario.size

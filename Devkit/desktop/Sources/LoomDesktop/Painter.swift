@@ -51,7 +51,7 @@ final class Painter {
         return children.enumerated().sorted { ($0.element.style.zIndex, $0.offset) < ($1.element.style.zIndex, $1.offset) }.map(\.element)
     }
 
-    private func below(_ target: Element?, _ e: Element) -> Bool {
+    func below(_ target: Element?, _ e: Element) -> Bool {
         var p: Element? = e
         while let x = p {
             if x === target { return target != nil }
@@ -276,7 +276,7 @@ final class Painter {
         }
         c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign, tint: content.tint)
         for mark in content.marks {
-            guard let name = mark.image, let rect = block.rects(mark.start, mark.end).first else { continue }
+            guard let name = mark.image, let rect = block.rects(mark.start, mark.end, origin: { CGPoint(x: block.lead($0, width: Double(inner.width), align: s.textAlign), y: 0) }).first else { continue }
             let side = min(rect.width, rect.height * 1.25)
             image(e, name, c, CGRect(x: CGFloat(x) + rect.minX, y: CGFloat(y) + rect.midY - side / 2, width: rect.width, height: side), Radii())
         }

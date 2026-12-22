@@ -185,6 +185,26 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(LoomImagePipeline.cachedBytes, 0)
     }
 
+    func testAFailedLoadIsTriedAgainByTheNextRequest() {
+        let pipeline = LoomImagePipeline()
+        var starts = 0
+        pipeline.register("photo:") { _, _, _, deliver in
+            starts += 1
+            deliver(nil, true)
+            return nil
+        }
+        for _ in 0 ..< 2 {
+            let failed = expectation(description: "failure delivered")
+            let request = pipeline.loadImage("photo:8", size: CGSize(width: 20, height: 20), scale: 2) { image, _ in
+                XCTAssertNil(image)
+                failed.fulfill()
+            }
+            wait(for: [failed], timeout: 5)
+            request?.cancel()
+        }
+        XCTAssertEqual(starts, 2)
+    }
+
     func testQueuedBakedStagesCoalesceAndPromotedRequestStartsFirst() {
         let pipeline = LoomImagePipeline()
         let blocked = expectation(description: "both workers are occupied")

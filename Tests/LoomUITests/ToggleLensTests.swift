@@ -152,6 +152,39 @@ final class ToggleLensTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(0))
     }
 
+    func testADisabledViewDoesNotRunItsTap() throws {
+        for source in [
+            "Toggle(value: false).disabled(true).onTap { taps += 1 }",
+            "HStack { Toggle(value: false) }.disabled(true).onTap { taps += 1 }",
+        ] {
+            let (view, toggle, layer) = try hostedView("state taps = 0\nVStack { \(source) }")
+            view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
+            view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
+            let row = try XCTUnwrap(toggle.parent)
+            view.activate(toggle.style.disabled ? toggle : row)
+            view.updateNow()
+            XCTAssertEqual(view.runtime.value(of: "taps"), .int(0), source)
+            XCTAssertFalse(layer.isOn, source)
+        }
+    }
+
+    func testASwitchDisabledDuringADragInsideATappableRowGoesBack() throws {
+        let (view, toggle, layer) = try hostedView("""
+        state locked = false
+        state taps = 0
+        HStack { Toggle(value: false).disabled(locked) }.onTap { taps += 1 }
+        """)
+        view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
+        view.runtime.set("locked", .bool(true))
+        view.updateNow()
+        view.mouseDragged(with: mouse(.leftMouseDragged, at: toggle, dx: 12, in: view))
+        XCTAssertTrue(layer.isOn)
+        view.mouseUp(with: mouse(.leftMouseUp, at: toggle, dx: 12, in: view))
+        view.updateNow()
+        XCTAssertFalse(layer.isOn)
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
+    }
+
     func testADraggedSwitchInsideATappableRowKeepsItsPositionUnlessControlled() throws {
         for (allow, controlled) in [(false, false), (true, false), (false, true), (true, true)] {
             let body = "HStack { Text(\"Row\"); Spacer(); Toggle(value: on).controlled(\(controlled)) }.frame(width: 180, height: 44).onTap { taps = taps + 1; if \(allow) { on = !on } }"

@@ -103,4 +103,31 @@ final class LazyHitTests: XCTestCase {
             compare(view, width: 400, height: 300)
         }
     }
+
+    func testRightToLeftHorizontalListDrawsAndHitsTheColumnsInView() throws {
+        let view = try makeView("""
+        state n = 60
+        ScrollView(.horizontal) {
+            List(.horizontal, spacing: 4) {
+                for i in range(n) {
+                    VStack { Rect().frame(width: 60, height: 30).fill(.orange); Text("\\(i)") }.onTap { n = n }
+                }
+            }.padding(h: 9)
+        }
+        """)
+        view.userInterfaceLayoutDirection = .rightToLeft
+        view.updateNow()
+        let strip = try XCTUnwrap(view.horizontalScroll(at: CGPoint(x: 100, y: 15)))
+        let rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        for _ in 0..<40 {
+            view.scroll(strip, byX: -100)
+            for row in rows.children {
+                guard let column = row.layoutChildren.first else { continue }
+                if column.frame.maxX > strip.scrollOffset.x, column.frame.minX < strip.scrollOffset.x + 400 {
+                    XCTAssertTrue(column.rendered)
+                }
+            }
+        }
+        compare(view, width: 400, height: 300)
+    }
 }

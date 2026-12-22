@@ -123,6 +123,7 @@ public struct BenchCommand {
             print(BenchReport.line(scenario.name, result))
             fflush(stdout)
         }
+        if backend == "gpui", !report.scenarios.isEmpty { print("\n" + report.mirrorStages) }
         if let path = value("--json") { try report.write(to: URL(fileURLWithPath: path)) }
         if let path = value("--compare") { print("\n" + report.comparison(with: try BenchReport.load(URL(fileURLWithPath: path)))) }
         if let path = value("--check") {

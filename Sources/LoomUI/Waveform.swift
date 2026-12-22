@@ -167,8 +167,8 @@ final class WaveformLayer: LoomLayer {
     }
 
     override func draw(in ctx: CGContext) {
-        guard !drawing.peaks.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
         draws += 1
+        guard !drawing.peaks.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
         orientWaveform(ctx)
         let paths = currentPaths()
         WaveformLayer.fill(ctx, paths.outside, drawing.outside)
@@ -177,6 +177,7 @@ final class WaveformLayer: LoomLayer {
 }
 
 final class WaveformPlayedLayer: CALayer {
+    private(set) var draws = 0
     var drawing = WaveformLayer.Drawing()
     var inside: CGPath?
 
@@ -198,6 +199,7 @@ final class WaveformPlayedLayer: CALayer {
     }
 
     override func draw(in ctx: CGContext) {
+        draws += 1
         guard let inside, bounds.width > 0, bounds.height > 0 else { return }
         orientWaveform(ctx)
         WaveformLayer.fill(ctx, inside, drawing.played)

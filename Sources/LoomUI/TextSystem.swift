@@ -507,6 +507,7 @@ final class TextBox {
         let recolored = inkColors != nil
         if let piece {
             drawPiece(piece, recolored: recolored, color: color, in: ctx)
+            if underlined { drawUnderlines(height: height, color: color, in: ctx) }
             if restore { ctx.restoreGState() }
             return
         }
@@ -526,11 +527,7 @@ final class TextBox {
             }
         }
         if !legacyStrikes.isEmpty { drawLegacyStrikes(color: color, in: ctx) }
-        if underlined {
-            ctx.translateBy(x: 0, y: height)
-            ctx.scaleBy(x: 1, y: -1)
-            for (line, o) in zip(lines, origins) { drawUnderlines(line, at: o, height: height, color: color, in: ctx) }
-        }
+        if underlined { drawUnderlines(height: height, color: color, in: ctx) }
         if restore { ctx.restoreGState() }
         if !images.isEmpty { drawImages(in: ctx, spoiler: spoiler) }
     }
@@ -725,17 +722,43 @@ final class TextBox {
         return !key.spans.isNull && LoomSpans.hasUnderline(key.spans)
     }
 
-    private func drawUnderlines(_ line: CTLine, at o: CGPoint, height: CGFloat, color: CGColor, in ctx: CGContext) {
-        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
-        for run in runs {
+    private func underlines(_ line: CTLine) -> [(minX: CGFloat, maxX: CGFloat, attributes: NSDictionary, slabs: [(minX: CGFloat, maxX: CGFloat)]?)] {
+        (CTLineGetGlyphRuns(line) as! [CTRun]).compactMap { run in
             let attributes = CTRunGetAttributes(run) as NSDictionary
-            guard attributes[LoomCoreTextBackend.underlineKey.rawValue as NSString] != nil else { continue }
+            guard attributes[LoomCoreTextBackend.underlineKey.rawValue as NSString] != nil else { return nil }
             let range = CTRunGetStringRange(run)
             let lower = floor(CTLineGetOffsetForStringIndex(line, range.location, nil))
             let upper = ceil(CTLineGetOffsetForStringIndex(line, range.location + range.length, nil))
-            let fill = runInk(attributes) ?? color
-            ctx.setFillColor(fill)
-            ctx.fill(CGRect(x: o.x + min(lower, upper), y: height - o.y - 2, width: abs(upper - lower), height: 1))
+            let slabs = piece.map { piece in
+                if attributes[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] != nil {
+                    return piece.from <= -1 && -1 < piece.to ? [(minX: -TextBox.pieceEdge, maxX: TextBox.pieceEdge)] : []
+                }
+                return pieceSlabs(run, piece, anyDirection: true) ?? []
+            }
+            return (min(lower, upper), max(lower, upper), attributes, slabs)
+        }
+    }
+
+    private func drawUnderlines(height: CGFloat, color: CGColor, in ctx: CGContext) {
+        ctx.translateBy(x: 0, y: height)
+        ctx.scaleBy(x: 1, y: -1)
+        for (line, o) in zip(lines, origins) {
+            for underline in underlines(line) {
+                ctx.setFillColor(runInk(underline.attributes) ?? color)
+                let rect = CGRect(x: o.x + underline.minX, y: height - o.y - 2, width: underline.maxX - underline.minX, height: 1)
+                guard let slabs = underline.slabs else {
+                    ctx.fill(rect)
+                    continue
+                }
+                for slab in slabs {
+                    let minX = pieceDevice(o.x + slab.minX, x: slab.minX, in: ctx), maxX = pieceDevice(o.x + slab.maxX, x: slab.maxX, in: ctx)
+                    guard maxX > minX else { continue }
+                    ctx.saveGState()
+                    ctx.clip(to: CGRect(x: minX, y: rect.minY, width: maxX - minX, height: rect.height))
+                    ctx.fill(rect)
+                    ctx.restoreGState()
+                }
+            }
         }
         ctx.setFillColor(color)
     }
@@ -993,15 +1016,17 @@ final class TextBox {
             let lo = max(range.location, r.location), hi = min(NSMaxRange(range), r.location + r.length)
             guard lo < hi else { continue }
             let o = origins[i]
-            let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-            let start = CTLineGetOffsetForStringIndex(line, lo, nil), end = CTLineGetOffsetForStringIndex(line, hi, nil)
-            let x0 = o.x + max(0, min(start, end))
-            let x1 = o.x + min(width, max(start, end))
+            let (x0, x1) = horizontalSpan(of: line, at: o, from: lo, to: hi)
             let w = ceil(max(0, x1 - x0)) + pad * 2
             let top = o.y - (glyphHeight - spacing * 2) - 2
             rects.append(CGRect(x: (x0 + x1) / 2 - w / 2, y: top, width: w, height: glyphHeight + 5))
         }
         return rects
+    }
+
+    private func horizontalSpan(of line: CTLine, at origin: CGPoint, from lo: Int, to hi: Int) -> (CGFloat, CGFloat) {
+        let start = CTLineGetOffsetForStringIndex(line, lo, nil), end = CTLineGetOffsetForStringIndex(line, hi, nil)
+        return (origin.x + max(0, min(start, end)), origin.x + min(LoomTypesetter.lineWidth(line), max(start, end)))
     }
 
     private func blockRects(_ range: NSRange, ascent: CGFloat, descent: CGFloat, ends: [Int]?) -> [CGRect] {
@@ -1014,9 +1039,7 @@ final class TextBox {
             let lo = max(range.location, r.location), hi = min(NSMaxRange(range), r.location + r.length)
             guard lo < hi else { continue }
             let o = origins[i]
-            let width = LoomTypesetter.lineWidth(line)
-            let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-            let x1 = min(o.x + CTLineGetOffsetForStringIndex(line, hi, nil), o.x + width)
+            let (x0, x1) = horizontalSpan(of: line, at: o, from: lo, to: hi)
             rects.append(CGRect(x: x0, y: o.y - top, width: max(0, x1 - x0), height: height))
         }
         return TextBox.blockShape(rects)
@@ -1707,7 +1730,8 @@ public final class TextSystem: TextMeasurer {
     }
 
     func prepare(_ jobs: [(key: TextKey, widths: [CGFloat])], attach owners: [Element]? = nil) {
-        var requests: [(TextKey, CGFloat)] = []
+        var requests: [TextKey] = []
+        var constrained: [Int] = []
         var first: [TextKey: Int] = [:]
         first.reserveCapacity(jobs.count)
         var ideal = [TextBox?](repeating: nil, count: owners == nil ? 0 : jobs.count)
@@ -1728,16 +1752,25 @@ public final class TextSystem: TextMeasurer {
                 if owners != nil { ideal[j] = b }
             } else {
                 if owners != nil { idealRequest[j] = requests.count }
-                requests.append((job.key, .greatestFiniteMagnitude))
+                requests.append(job.key)
             }
-            for w in job.widths where cached(job.key, width: w) == nil { requests.append((job.key, w)) }
+            if !probed { constrained.append(j) }
         }
         if !requests.isEmpty {
-            let boxes = LoomParallel.map(requests.count) { i in layout(requests[i].0, width: requests[i].1, generation: nil) }
+            let boxes = LoomParallel.map(requests.count) { i in layout(requests[i], width: .greatestFiniteMagnitude, generation: nil) }
             for case let b? in boxes { insert(b, generation: nil) }
             if owners != nil {
                 for j in 0..<idealRequest.count where idealRequest[j] >= 0 { ideal[j] = boxes[idealRequest[j]] }
             }
+        }
+        var widths: [(TextKey, CGFloat)] = []
+        for j in constrained {
+            let job = jobs[j]
+            for w in job.widths where cached(job.key, width: w) == nil { widths.append((job.key, w)) }
+        }
+        if !widths.isEmpty {
+            let boxes = LoomParallel.map(widths.count) { i in layout(widths[i].0, width: widths[i].1, generation: nil) }
+            for case let b? in boxes { insert(b, generation: nil) }
         }
         guard let owners else { return }
         for d in duplicates { ideal[d.job] = ideal[d.of] }
@@ -2170,7 +2203,7 @@ public final class TextSystem: TextMeasurer {
         var measuredLine: CTLine?
         if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains(where: \.isNewline) {
             let line: CTLine
-            if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent {
+            if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent || (cacheable && width == .greatestFiniteMagnitude && !k.spans.isNull) {
                 line = LoomTypesetter.Breaker(sharedTypesetter(), length: string.length).rest(at: 0)
                 if limit == 1 { measuredLine = line }
             } else {
@@ -2722,8 +2755,14 @@ extension TextBox {
 
     static let pieceEdge: CGFloat = 100_000
 
-    func pieceSlabs(_ run: CTRun, _ range: (from: Int, to: Int)) -> [(minX: CGFloat, maxX: CGFloat)]? {
-        guard CTRunGetStatus(run).contains(.rightToLeft) else { return nil }
+    private func pieceDevice(_ position: CGFloat, x: CGFloat, in ctx: CGContext) -> CGFloat {
+        guard abs(x) < TextBox.pieceEdge else { return position }
+        let d = ctx.convertToDeviceSpace(CGPoint(x: position, y: 0))
+        return ctx.convertToUserSpace(CGPoint(x: d.x.rounded(), y: d.y)).x
+    }
+
+    func pieceSlabs(_ run: CTRun, _ range: (from: Int, to: Int), anyDirection: Bool = false) -> [(minX: CGFloat, maxX: CGFloat)]? {
+        guard anyDirection || CTRunGetStatus(run).contains(.rightToLeft) else { return nil }
         let n = CTRunGetGlyphCount(run)
         guard n > 0 else { return [] }
         var indices = [CFIndex](repeating: 0, count: n)
@@ -2820,6 +2859,17 @@ extension TextBox {
                     }
                 } else {
                     out = out.union(CGRect(x: o.x + ink.minX, y: o.y - ink.maxY, width: ink.width, height: ink.height))
+                }
+            }
+        }
+        if underlined {
+            for (line, o) in zip(lines, origins) {
+                for underline in underlines(line) {
+                    for slab in underline.slabs ?? [] {
+                        let minX = max(underline.minX, slab.minX), maxX = min(underline.maxX, slab.maxX)
+                        guard maxX > minX else { continue }
+                        out = out.union(CGRect(x: o.x + minX, y: o.y + 1, width: maxX - minX, height: 1))
+                    }
                 }
             }
         }

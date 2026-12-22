@@ -1,4 +1,5 @@
 import AppKit
+import Metal
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -54,6 +55,35 @@ final class MetalGlassTests: XCTestCase {
         var found: Element?
         view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
         return found?.renderObject as? LoomLayer
+    }
+
+    func testPyramidBlurKeepsDriverScratchSmall() throws {
+        try requireGPU()
+        guard #available(macOS 11.0, *) else { throw XCTSkip("Apple GPU families required") }
+        let pipelines = try XCTUnwrap(LoomMetalGlassPipelines.shared)
+        guard pipelines.device.supportsFamily(.apple7) else { throw XCTSkip("measured on Apple silicon") }
+        let blur = try XCTUnwrap(pipelines.compute("lg_copy_blur"))
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 64, height: 64, mipmapped: false)
+        descriptor.usage = [.shaderRead, .shaderWrite]
+        descriptor.storageMode = .private
+        let source = try XCTUnwrap(pipelines.device.makeTexture(descriptor: descriptor))
+        let target = try XCTUnwrap(pipelines.device.makeTexture(descriptor: descriptor))
+        let before = try XCTUnwrap(footprintBytes())
+        let parameters: [Int32] = [0, 0, 63, 63, 32, 32, 1, 0, 64]
+        for _ in 0..<8 {
+            let commands = try XCTUnwrap(pipelines.queue.makeCommandBuffer())
+            let encoder = try XCTUnwrap(commands.makeComputeCommandEncoder())
+            encoder.setComputePipelineState(blur)
+            encoder.setTexture(source, index: 0)
+            encoder.setTexture(target, index: 1)
+            encoder.setBytes(parameters, length: parameters.count * 4, index: 0)
+            encoder.dispatchThreadgroups(MTLSize(width: 2, height: 2, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+            encoder.endEncoding()
+            commands.commit()
+            commands.waitUntilCompleted()
+        }
+        let after = try XCTUnwrap(footprintBytes())
+        XCTAssertLessThan(after - before, 50 << 20)
     }
 
     func testSourceStringMatchesTheMetalFiles() throws {

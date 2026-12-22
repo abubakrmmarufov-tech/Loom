@@ -76,8 +76,12 @@ final class Field {
         guard let element else { return false }
         edit.limit = Self.limit(element)
         edit.multiline = Self.multiline(element)
-        let text = texts.text(element)
-        guard element.style.binding != nil || FieldTexts.key(element) != nil, text != synced else { return false }
+        guard element.style.binding != nil || FieldTexts.key(element) != nil else { return false }
+        return sync(text: texts.text(element))
+    }
+
+    func sync(text: String) -> Bool {
+        guard text != synced else { return false }
         synced = text
         return editor.reset(text: synced).anyChange
     }

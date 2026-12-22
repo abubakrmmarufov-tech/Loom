@@ -14,4 +14,15 @@ final class ClockTests: XCTestCase {
         clock.advance(to: 3.5)
         XCTAssertTrue(fired)
     }
+
+    func testTheClockMovesInSmallSteps() throws {
+        let clock = Clock()
+        let steps = (0..<10).map { _ -> Double in
+            let start = clock.uptime()
+            var next = start
+            while next == start { next = clock.uptime() }
+            return next - start
+        }
+        XCTAssertLessThan(try XCTUnwrap(steps.min()), 0.002)
+    }
 }

@@ -3634,7 +3634,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard e.children.count > 8, offsets.count == e.rowCount, !offsets.isEmpty else { return nil }
         let horizontal = e.layoutParentKind == .hlist
         let pad = (horizontal ? e.layoutParent?.style.logicalPadding.leading : e.layoutParent?.style.padding.top) ?? 0
-        let y = (horizontal ? p.x : p.y) - pad
+        let x = e.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width - p.x : nil } ?? p.x
+        let y = (horizontal ? x : p.y) - pad
         var a = 0, b = offsets.count
         while a < b {
             let m = (a + b) / 2
@@ -4548,16 +4549,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let activatesOnRelease = usesTableRowPointerActivation ? !e.style.tapOnPress : !firedOnPress
         firedOnPress = false
         guard activatesOnRelease else { return }
-        let disabledButton = e.kind == .button && e.style.disabled
+        let disabled = e.style.disabled
         if let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
-            if !disabledButton, l.isOn != (t.style.value != 0) {
+            if !disabled, l.isOn != (t.style.value != 0) {
                 activate(e, directInput: true)
                 updateNow()
             }
-            if disabledButton || t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
+            if disabled || t.style.disabled || t.style.controlled, l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
             return
         }
-        guard !disabledButton, windowPress?.hasDragged != true else { return }
+        guard !disabled, windowPress?.hasDragged != true else { return }
         let point: CGPoint?
         if let windowPress, windowPress.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
@@ -4582,7 +4583,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func activate(_ e: Element, flipping t: Element, directInput: Bool = false, at local: CGPoint? = nil) {
         if runtime.hasBusy, e.isInBusySubtree || t.isInBusySubtree { return }
-        guard let l = t.renderObject as? ToggleLayer, !t.style.controlled, !t.style.disabled else {
+        guard let l = t.renderObject as? ToggleLayer, !t.style.controlled, !t.style.disabled, !e.style.disabled else {
             activate(e, directInput: directInput, at: local)
             return
         }
@@ -4619,9 +4620,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil) {
-        if runtime.hasBusy, e.isInBusySubtree { return }
+        if e.style.disabled || runtime.hasBusy && e.isInBusySubtree { return }
         activeElement = e
-        if e.kind == .toggle, !e.style.disabled {
+        if e.kind == .toggle {
             let newValue = Value.bool(e.style.value == 0)
             if e.style.binding != nil {
                 runtime.writeBinding(e, newValue)
@@ -5842,6 +5843,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let row: Int
         let offset: CGFloat
         let horizontal: Bool
+        let trailing: CGFloat?
     }
 
     private func lazyAnchors() -> [LazyAnchor] {
@@ -5849,7 +5851,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         for fe in runtime.lazyForEaches {
             guard let list = fe.layoutParent, fe.rowCount > 0, fe.offsetsValid, fe.rowOffsets.count == fe.rowCount else { continue }
             let horizontal = list.kind == .hlist
-            guard horizontal, !list.rightToLeft else { continue }
+            guard horizontal else { continue }
             var offsetY = horizontal ? list.style.logicalPadding.leading : list.style.padding.top
             var node = list
             var scroller: Element?
@@ -5861,14 +5863,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             guard let scroll = scroller else { continue }
             let offsets = fe.rowOffsets
-            let top = (horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y) - offsetY
+            var top = (horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y) - offsetY
+            if list.rightToLeft { top = list.frame.width - 2 * list.style.logicalPadding.leading - top - scroll.frame.width }
             var a = 0, b = offsets.count
             while a < b {
                 let m = (a + b) / 2
                 if offsets[m] <= top { a = m + 1 } else { b = m }
             }
             let row = max(0, a - 1)
-            anchors.append(LazyAnchor(rows: fe, scroll: scroll, row: row, offset: offsets[row], horizontal: horizontal))
+            let trailing: CGFloat? = list.rightToLeft ? scroll.contentSize.width - scroll.scrollOffset.x : nil
+            anchors.append(LazyAnchor(rows: fe, scroll: scroll, row: row, offset: offsets[row], horizontal: horizontal, trailing: trailing))
         }
         return anchors
     }
@@ -5883,7 +5887,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let s = a.scroll
             if a.horizontal {
                 let maxX = max(0, s.contentSize.width - s.frame.width)
-                let x = min(max(0, s.scrollOffset.x + offsets[a.row] - a.offset), maxX)
+                let shift = offsets[a.row] - a.offset
+                let x = min(max(0, a.trailing.map { s.contentSize.width - $0 - shift } ?? s.scrollOffset.x + shift), maxX)
                 guard x != s.scrollOffset.x else { continue }
                 s.scrollOffset.x = x
                 shifted = true
