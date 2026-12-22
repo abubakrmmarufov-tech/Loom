@@ -1,4 +1,4 @@
-name: Challenge the independent Opus tests with known regressions
+name: Run seven Opus lifecycle challenges and measure three predicted failure modes
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -17,15 +17,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5e239c31b44bc93035417c7e3df8d7f7ec6f2df9
           fetch-depth: 10
           persist-credentials: false
       - name: Check candidate and safety
         run: |
           git rev-parse HEAD
-          git diff --stat "$BASE" HEAD
+          cp Devkit/desktop/Tests/LoomDesktopTests/LifecycleChallengeTests.swift "$RUNNER_TEMP/lifecycle.swift"
+          git restore --source=5e239c31b44bc93035417c7e3df8d7f7ec6f2df9 --staged --worktree -- .
+          git restore --source=db83b8f9d457bf9de921621184e30837450e9862 --staged --worktree -- Devkit/desktop Sources Tests
+          git diff --exit-code db83b8f9d457bf9de921621184e30837450e9862 -- Devkit/desktop Sources Tests
+          cp "$RUNNER_TEMP/lifecycle.swift" Devkit/desktop/Tests/LoomDesktopTests/LifecycleChallengeTests.swift
+          git diff --stat "$BASE"
           git log --oneline -1 HEAD
-          git diff --check "$BASE" HEAD
+          git diff --check "$BASE"
           scripts/unsafe-diff.sh "$BASE" HEAD
       - name: Install Linux desktop build dependencies
         timeout-minutes: 5
@@ -63,56 +67,41 @@ jobs:
           swift --version
           rustc --version
           ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Require each deliberate fault to produce an assertion failure
+      - name: Run the independent tests against the appearance PR and three injected regressions
         working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          sha256sum Tests/LoomDesktopTests/Independent*Tests.swift
+          sha256sum Tests/LoomDesktopTests/LifecycleChallengeTests.swift
           python3 -u - <<'PY'
-          import subprocess, re, sys
+          import subprocess, re
           from pathlib import Path
-          screen = Path("Sources/LoomDesktop/Screen.swift")
-          tracker = Path("../../Sources/LoomCore/AppearanceTracker.swift")
-          tests = "IndependentHostTests|IndependentDragTests"
-          def run():
-              return subprocess.run(["swift", "test", "--filter", tests], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-          def clean(label):
-              r = run()
-              if r.returncode or "Executed 11 tests, with 0 failures" not in r.stdout:
-                  print(r.stdout[-2400:])
-                  raise SystemExit(1)
-              print(label, "11 passed")
-          clean("before")
-          cases = [
-              ("duplicate field change", screen, "if let slot = e.style.binding { runtime.set(slot: Int(slot), .string(text)) }", "if e.style.binding != nil { runtime.writeBinding(e, .string(text)) }"),
-              ("skip root field", screen, "        visit(runtime.root)", ""),
-              ("stale linked control", screen, "return runtime.slots[Int(slot)].asDouble ?? 0", "return style.value"),
-              ("stale rewritten text", screen, "_ = field.sync(text: runtime.slots[Int(slot)].text)", "_ = slot"),
-              ("long press too late", screen, "longPressDelay ?? 0.35", "longPressDelay ?? 0.5"),
-              ("excess motion tolerance", screen, "abs(p.x - pressStart.x) > 2 || abs(p.y - pressStart.y) > 2", "hypot(p.x - pressStart.x, p.y - pressStart.y) > 4"),
-              ("reuse previous timer", screen, "cancelLongPress()\n        release(at: pressedPoint)", "release(at: pressedPoint)"),
-              ("release at new point", screen, "release(at: pressedPoint)", "release(at: p)"),
-              ("skip root appearance", tracker, "visit(runtime.root)", "for child in runtime.root.children { visit(child) }"),
-              ("suppress disappearance", tracker, "for (e, action) in disappeared { runtime.perform(action: action, on: e) }", "")
-          ]
-          survivors = []
-          for name, path, old, new in cases:
-              source = path.read_text()
-              assert old in source, name
+          p = Path("../../Sources/LoomCore/AppearanceTracker.swift")
+          s = p.read_text()
+          def check(label, contents):
               try:
-                  path.write_text(source.replace(old, new, 1))
-                  r = run()
-                  failures = sorted(set(re.findall(r"Independent(?:Host|Drag)Tests\.(test\w+) : XCTAssert\w+ failed", r.stdout)))
-                  if r.returncode and failures:
-                      print("CAUGHT", name, failures)
-                  else:
-                      print("UNVERIFIED", name, r.returncode, r.stdout[-920:])
-                      survivors.append(name)
+                  p.write_text(contents)
+                  r = subprocess.run(["swift","test","--filter","LifecycleChallengeTests"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+                  print(label)
+                  print("\n".join(l for l in r.stdout.splitlines() if "error:" in l or "Test Case '" in l or "Executed " in l)[-6000:])
+                  if "Executed 7 tests" not in r.stdout:
+                      print(r.stdout[-2000:])
+                      raise SystemExit(2)
+                  return set(re.findall(r"Test Case 'LifecycleChallengeTests\.(\w+)' failed", r.stdout))
               finally:
-                  path.write_text(source)
-          clean("after")
-          print("Detected", len(cases)-len(survivors), "of", len(cases), "deliberate faults")
-          if survivors:
-              raise SystemExit(str(survivors))
+                  p.write_text(s)
+          original = check("AS_SUBMITTED",s)
+          print("ORIGINAL FAILURES", sorted(original))
+          line1 = "        for (e, action) in disappeared { runtime.perform(action: action, on: e) }"
+          line2 = line1.replace("disappeared","appeared")
+          for name, old, new in [
+              ("hidden alternatives", " where e.hostsChosenAlternative(child)", ""),
+              ("reverse callback order", line1+"\n"+line2, line2+"\n"+line1),
+              ("retain removed keys", "lists[id] = nil", "")
+          ]:
+              assert old in s
+              detected = check(name,s.replace(old,new,1))-original
+              print("NEW FAILURES", name, sorted(detected))
+              assert detected
+          if original:
+              raise SystemExit("Review original failures")
           PY
-          git diff --exit-code HEAD
