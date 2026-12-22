@@ -1,10 +1,11 @@
+use super::direction::{self, Stretch, joined, right_to_left};
 use gpui::{
     Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, LineLayout, SharedString, TextRun,
     UnderlineStyle, StrikethroughStyle, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::{OnceCell, RefCell}, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -33,12 +34,19 @@ struct Segment {
     len: usize,
     layout: Option<Arc<LineLayout>>,
     styles: Vec<(usize, Style)>,
+    bidi: Option<Bidi>,
+}
+
+struct Bidi {
+    text: SharedString,
+    cells: OnceCell<Vec<Stretch>>,
 }
 
 struct Line {
     range: Range<usize>,
     width: f32,
     segments: Vec<Segment>,
+    runs: OnceCell<Vec<Stretch>>,
 }
 
 struct Source {
@@ -94,10 +102,6 @@ pub fn finite(v: f32) -> f32 {
     if v.is_finite() { v.clamp(-1e6, 1e6) } else { 0. }
 }
 
-fn right_to_left(text: &str) -> bool {
-    text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfefc))
-}
-
 struct Shaper<'a> {
     system: &'a WindowTextSystem,
     text: &'a str,
@@ -135,7 +139,7 @@ impl Shaper<'_> {
             let start = self.spans[i].range.start.max(range.start);
             let mut end = self.spans[i].range.end.min(range.end);
             if let Some(width) = first.attachment {
-                segments.push(Segment { x, width, start, len: end - start, layout: None, styles: vec![] });
+                segments.push(Segment { x, width, start, len: end - start, layout: None, styles: vec![], bidi: None });
                 x += width;
                 i += 1;
                 continue;
@@ -156,11 +160,12 @@ impl Shaper<'_> {
             x += segment.width;
             segments.push(segment);
         }
-        Line { range, width: x, segments }
+        Line { range, width: x, segments, runs: OnceCell::new() }
     }
 
     fn segment(&self, x: f32, text: &str, start: usize, styles: Vec<(usize, Style)>) -> Segment {
-        let clean = text.replace(['\n', '\r'], " ");
+        let clean = SharedString::from(text.replace(['\n', '\r'], " "));
+        let bidi = right_to_left(text).then(|| Bidi { text: clean.clone(), cells: OnceCell::new() });
         let mut at = 0;
         let runs: Vec<_> = styles
             .iter()
@@ -177,10 +182,10 @@ impl Shaper<'_> {
                 }
             })
             .collect();
-        let layout = self.system.layout_line(SharedString::from(clean), px(styles[0].1.size), &runs, None);
+        let layout = self.system.layout_line(clean, px(styles[0].1.size), &runs, None);
         let glyphs: usize = layout.runs.iter().map(|r| r.glyphs.len()).sum();
         let width = f32::from(layout.width) + styles[0].1.kern * glyphs as f32;
-        Segment { x, width, start, len: text.len(), layout: Some(layout), styles }
+        Segment { x, width, start, len: text.len(), layout: Some(layout), styles, bidi }
     }
 
     fn style_at(&self, index: usize) -> Style {
@@ -378,12 +383,12 @@ impl Line {
             if index >= s.start + s.len {
                 continue;
             }
-            if index <= s.start {
+            if index <= s.start && s.bidi.is_none() {
                 return s.x;
             }
-            return s.x + s.offset(index - s.start);
+            return s.x + s.offset(index.saturating_sub(s.start));
         }
-        self.segments.last().map_or(0., |s| s.x + s.width)
+        self.segments.last().map_or(0., |s| s.x + s.cells().map_or(s.width, |cells| direction::offset(cells, s.len)))
     }
 
     fn index(&self, x: f32) -> usize {
@@ -393,17 +398,46 @@ impl Line {
                 let Some(layout) = &s.layout else {
                     return if local * 2. < s.width { s.start } else { s.start + s.len };
                 };
+                if let Some(cells) = s.cells() {
+                    return s.start + direction::nearest(cells, local);
+                }
                 let scale = f32::from(layout.width) / s.width.max(0.001);
                 return s.start + layout.closest_index_for_x(px(local * scale)).min(s.len);
             }
         }
-        self.range.end
+        let last = self.segments.last().and_then(|s| Some((s, s.cells()?)));
+        last.map_or(self.range.end, |(s, cells)| s.start + direction::nearest(cells, x - s.x))
+    }
+
+    fn runs(&self) -> &[Stretch] {
+        self.runs.get_or_init(|| {
+            if self.segments.iter().all(|s| s.bidi.is_none()) {
+                let (left, right) = (self.x(self.range.start), self.x(self.range.end));
+                return vec![Stretch { range: self.range.clone(), left, right, rtl: false }];
+            }
+            let mut stretches = vec![];
+            let mut start = self.range.start;
+            for (i, s) in self.segments.iter().enumerate() {
+                let end = if s.len > 0 { s.start + s.len } else { self.segments.get(i + 1).map_or(self.range.end, |next| next.start) };
+                match s.cells() {
+                    Some(cells) => stretches.extend(joined(cells).map(|run| run.shifted(s.start, s.x))),
+                    None => stretches.push(Stretch { range: start..end, left: s.x, right: s.x + s.width, rtl: false }),
+                }
+                start = end;
+            }
+            let mut runs: Vec<Stretch> = joined(&stretches).collect();
+            runs.sort_by(|a, b| a.left.total_cmp(&b.left).then(a.right.total_cmp(&b.right)));
+            runs
+        })
     }
 }
 
 impl Segment {
     fn offset(&self, index: usize) -> f32 {
         let Some(layout) = &self.layout else { return 0. };
+        if let Some(cells) = self.cells() {
+            return direction::offset(cells, index);
+        }
         let kern = self.styles[0].1.kern;
         let before = if kern == 0. {
             0
@@ -411,6 +445,21 @@ impl Segment {
             layout.runs.iter().flat_map(|r| r.glyphs.iter()).filter(|g| g.index < index).count()
         };
         f32::from(layout.x_for_index(index)) + kern * before as f32
+    }
+
+    fn cells(&self) -> Option<&[Stretch]> {
+        let (bidi, layout) = (self.bidi.as_ref()?, self.layout.as_ref()?);
+        let measured = || direction::cells(bidi.text.as_ref(), layout, self.styles[0].1.kern, self.width);
+        Some(bidi.cells.get_or_init(measured))
+    }
+
+    fn spans(&self, range: Range<usize>) -> Vec<(f32, f32)> {
+        if let Some(cells) = self.cells() {
+            return direction::spans(cells, range);
+        }
+        let end = if range.end >= self.len.max(1) { self.width } else { self.offset(range.end) };
+        let start = self.offset(range.start);
+        vec![(start.min(end), start.max(end))]
     }
 
     fn style(&self, index: usize) -> &Style {
@@ -426,24 +475,27 @@ impl Block {
             let Some(layout) = &s.layout else { continue };
             let mut from = 0;
             for (end, style) in &s.styles {
-                let (a, b) = (s.offset(from), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
+                let decorated = style.background.a > 0. || style.underline || style.strike;
+                let spans = if decorated { s.spans(from..*end) } else { vec![] };
                 from = *end;
-                let left = px(x + (s.x + a.min(b)) * scale);
-                let width = px((b - a).abs() * scale);
-                let color = ink.unwrap_or(style.color).opacity(opacity);
-                if style.background.a > 0. {
-                    let top = baseline - self.ascent * scale;
-                    let bounds = Bounds::new(point(left, px(top)), size(width, px((self.ascent + self.descent) * scale)));
-                    window.paint_quad(fill(bounds, style.background.opacity(opacity)).corner_radii(px(4. * scale)));
-                }
-                let thickness = px((style.size * scale / 14.).max(1.));
-                if style.underline {
-                    let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
-                    window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
-                }
-                if style.strike {
-                    let line = StrikethroughStyle { thickness, color: Some(color) };
-                    window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
+                for (a, b) in spans {
+                    let left = px(x + (s.x + a) * scale);
+                    let width = px((b - a) * scale);
+                    let color = ink.unwrap_or(style.color).opacity(opacity);
+                    if style.background.a > 0. {
+                        let top = baseline - self.ascent * scale;
+                        let bounds = Bounds::new(point(left, px(top)), size(width, px((self.ascent + self.descent) * scale)));
+                        window.paint_quad(fill(bounds, style.background.opacity(opacity)).corner_radii(px(4. * scale)));
+                    }
+                    let thickness = px((style.size * scale / 14.).max(1.));
+                    if style.underline {
+                        let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
+                        window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
+                    }
+                    if style.strike {
+                        let line = StrikethroughStyle { thickness, color: Some(color) };
+                        window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
+                    }
                 }
             }
             let kern = s.styles[0].1.kern;
@@ -700,6 +752,35 @@ pub fn loom_text_x(id: u32, line: u32, byte: u32) -> f32 {
 #[ffi_export]
 pub fn loom_text_byte(id: u32, line: u32, x: f32) -> u32 {
     read_line(id, line, |l| l.index(finite(x)) as u32)
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoomTextRun {
+    start: u32,
+    end: u32,
+    left: f32,
+    right: f32,
+    rtl: bool,
+}
+
+#[ffi_export]
+pub fn loom_text_runs(id: u32, line: u32) -> u32 {
+    read_line(id, line, |l| l.runs().len() as u32)
+}
+
+#[ffi_export]
+pub fn loom_text_run(id: u32, line: u32, index: u32) -> LoomTextRun {
+    read_line(id, line, |l| {
+        l.runs().get(index as usize).map_or_else(LoomTextRun::default, |run| LoomTextRun {
+            start: run.range.start as u32,
+            end: run.range.end as u32,
+            left: run.left,
+            right: run.right,
+            rtl: run.rtl,
+        })
+    })
 }
 
 #[cfg(test)]
