@@ -440,6 +440,136 @@ final class GameCoreTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "events"), .list([.string("run-start"), .string("step")]))
     }
 
+    func spriteEventView(_ sprite: String, onEvent: String = "", paused: Bool = false) throws -> (LoomView, LoomPhysicsPlugin) {
+        try view(GameCoreTests.art + """
+
+        spritesheet entrances(image: "heroArt", frame: 8, clips: [
+            "spin": ["frames": [0, 1], "fps": 60, "events": ["0": "spin"]],
+            "still": ["frames": [0], "fps": 0, "events": ["0": "still"]],
+            "flash": ["frames": [1], "fps": 60, "loop": false, "events": ["0": "flash"]],
+            "opening": ["frames": [0], "fps": 60, "loop": false, "next": "still"]
+        ])
+        import p2d
+        state events = []
+        state wanted = "idle"
+        state held = \(paused)
+        on spriteEvent(name, id, clip) {
+            events.append(name)
+            \(onEvent)
+        }
+        Physics(paused: held, bounds: false) {
+            Sprite(\(sprite)).id("s")
+        }.frame(width: 100, height: 100)
+        """)
+    }
+
+    func play(_ p: LoomPhysicsPlugin, _ clip: String, restart: Bool = false) {
+        p.perform("p2d.play", [.string("s"), .string(clip), .bool(restart)])
+    }
+
+    func spriteEvents(_ v: LoomView) -> [String]? {
+        v.runtime.value(of: "events")?.asList?.compactMap { $0.asString }
+    }
+
+    func testPlayingTheCurrentClipAtFrameZeroDoesNotRepeatItsEvent() throws {
+        let (view, physics) = try spriteEventView(#""hero", clip: "idle", speed: 0"#)
+        XCTAssertNil(physics.stopFrames)
+        play(physics, "run")
+        play(physics, "run")
+        XCTAssertNotNil(physics.stopFrames)
+        run(physics, frames: 1, hz: 60)
+        XCTAssertEqual(spriteEvents(view), ["run-start"])
+        XCTAssertNil(physics.stopFrames)
+
+        play(physics, "run")
+        XCTAssertNil(physics.stopFrames)
+        run(physics, frames: 1, hz: 60)
+        XCTAssertEqual(spriteEvents(view), ["run-start"])
+
+        play(physics, "run", restart: true)
+        XCTAssertNotNil(physics.stopFrames)
+        run(physics, frames: 1, hz: 60)
+        XCTAssertNil(physics.stopFrames)
+        XCTAssertEqual(spriteEvents(view), ["run-start", "run-start"])
+    }
+
+    func testPlayingTheDefaultClipAnnouncesItOnce() throws {
+        let (view, physics) = try spriteEventView(#""entrances", speed: 0"#)
+        XCTAssertNil(physics.stopFrames)
+        play(physics, "spin")
+        play(physics, "spin")
+        XCTAssertNotNil(physics.stopFrames)
+        run(physics, frames: 1, hz: 60)
+        XCTAssertNil(physics.stopFrames)
+        XCTAssertEqual(spriteEvents(view), ["spin"])
+    }
+
+    func testInitialClipEventRequestsAFrameAndReplayingInItsHandlerDoesNotLoop() throws {
+        for (sprite, event, stops) in [
+            (#""entrances", clip: "spin""#, "spin", false),
+            (#""entrances", clip: "spin", speed: 0"#, "spin", true),
+            (#""entrances", clip: "spin", playing: false"#, "spin", true),
+            (#""entrances", clip: "still""#, "still", true),
+        ] {
+            let (view, physics) = try spriteEventView(sprite, onEvent: "p2d.play(id, clip)")
+            XCTAssertNotNil(physics.stopFrames, sprite)
+            for _ in 0..<3 { physics.tick(0) }
+            XCTAssertEqual(physics.stopFrames == nil, stops, sprite)
+            XCTAssertEqual(spriteEvents(view), [event], sprite)
+        }
+    }
+
+    func testReplayingAClipThatAdvancedBackToFrameZeroDoesNotRepeatItsEvent() throws {
+        for (sprite, frames, clip, event) in [
+            (#""entrances""#, 2, "spin", "spin"),
+            (#""entrances", clip: "flash""#, 1, "flash", "flash"),
+            (#""entrances", clip: "opening""#, 1, "still", "still"),
+        ] {
+            let (view, physics) = try spriteEventView(sprite)
+            run(physics, frames: frames, hz: 60)
+            XCTAssertEqual(physics.game.sprites[0].animator.index, 0, sprite)
+            XCTAssertEqual(physics.game.sprites[0].animator.time, 0, sprite)
+            XCTAssertEqual(spriteEvents(view), [event], sprite)
+            XCTAssertEqual(physics.stopFrames == nil, clip != "spin", sprite)
+            play(physics, clip)
+            physics.tick(0)
+            XCTAssertEqual(spriteEvents(view), [event], sprite)
+        }
+    }
+
+    func testDeclaringTheClipAlreadyPlayingDoesNotRepeatItsEvent() throws {
+        let (view, physics) = try spriteEventView(#""hero", clip: wanted, speed: 0"#)
+        play(physics, "run")
+        view.runtime.set("wanted", .string("run"))
+        view.updateNow()
+        run(physics, frames: 1, hz: 60)
+        XCTAssertEqual(spriteEvents(view), ["run-start"])
+
+        for clip in ["idle", "run"] {
+            view.runtime.set("wanted", .string(clip))
+            view.updateNow()
+        }
+        XCTAssertNotNil(physics.stopFrames)
+        run(physics, frames: 1, hz: 60)
+        XCTAssertNil(physics.stopFrames)
+        XCTAssertEqual(spriteEvents(view), ["run-start", "run-start"])
+    }
+
+    func testPausedWorldKeepsAFirstFrameEventUntilItResumes() throws {
+        let (view, physics) = try spriteEventView(#""entrances", clip: "still""#, paused: true)
+        play(physics, "still")
+        XCTAssertNil(physics.stopFrames)
+        run(physics, frames: 2, hz: 60)
+        XCTAssertEqual(spriteEvents(view), [])
+
+        view.runtime.set("held", .bool(false))
+        view.updateNow()
+        XCTAssertNotNil(physics.stopFrames)
+        run(physics, frames: 1, hz: 60)
+        XCTAssertNil(physics.stopFrames)
+        XCTAssertEqual(spriteEvents(view), ["still"])
+    }
+
     func testPlatformerActionsKeepTheirTargetsAfterRemovingAndAddingControllers() throws {
         let (view, physics) = try view("""
         import p2d
