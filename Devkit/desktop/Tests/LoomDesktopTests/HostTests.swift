@@ -15,6 +15,30 @@ final class HostTests: XCTestCase {
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
     }
 
+    func testControlClickUsesThePlatformContextMenuGesture() throws {
+        let screen = try open("""
+        Rect().fillWidth().fillHeight()
+            .onTap { emit("tap", contains(modifiers, "ctrl")) }
+            .onMenu { emit("menu") }
+        """)
+        var events: [String] = []
+        screen.emitted = { name, args in
+            events.append(name + (args.first.map { " " + $0.text } ?? ""))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        screen.down(point, button: 0, clicks: 1, modifiers: 2)
+        screen.up(point, button: 0, clicks: 1, modifiers: 2)
+        screen.down(point, button: 1, clicks: 1, modifiers: 2)
+        screen.up(point, button: 1, clicks: 1, modifiers: 2)
+        #if os(macOS)
+        XCTAssertEqual(events, ["tap false", "menu", "menu"])
+        #else
+        XCTAssertEqual(events, ["tap false", "tap true", "menu"])
+        #endif
+    }
+
     func testThemeSwitchReusesPlainTextLayoutAndPreservesSpanColors() throws {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("""
         VStack {

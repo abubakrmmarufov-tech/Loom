@@ -34,7 +34,8 @@ public enum LoomSyntax {
             raw = lexer.produced
             let offset = max(raw.last?.end ?? 0, lexer.comments.last?.1 ?? 0)
             let start = String.Index(utf16Offset: offset, in: source)
-            raw += lexerPartial(source[start...], offset: offset) { recoveredComments += $0 }
+            let line = 1 + source[..<start].utf8.filter { $0 == UInt8(ascii: "\n") }.count
+            raw += lexerPartial(source[start...], offset: offset, line: line) { recoveredComments += $0 }
         }
         return (raw, lexer.comments + recoveredComments)
     }
@@ -72,21 +73,23 @@ public enum LoomSyntax {
         return out.sorted { $0.range.location < $1.range.location }
     }
 
-    static func lexerPartial(_ source: some StringProtocol, offset: Int = 0, comments: (([(Int, Int)]) -> Void)? = nil) -> [Token] {
+    static func lexerPartial(_ source: some StringProtocol, offset: Int = 0, line: Int = 1, comments: (([(Int, Int)]) -> Void)? = nil) -> [Token] {
         var result: [Token] = []
         var lineStart = source.startIndex
         var consumed = offset
+        var line = line
         while lineStart < source.endIndex {
             let ending = source[lineStart...].firstIndex { $0 == "\n" || $0 == "\r\n" }
             let lineEnd = ending ?? source.endIndex
             let nextStart = ending.map { source.index(after: $0) } ?? source.endIndex
-            var lexer = Lexer(source[lineStart..<lineEnd], offsetBase: consumed)
+            var lexer = Lexer(source[lineStart..<lineEnd], offsetBase: consumed, line: line)
             let tokens = (try? lexer.tokens()) ?? lexer.produced
             let count = tokens.last?.kind == .eof ? tokens.count - 1 : tokens.count
             result.append(contentsOf: tokens.prefix(count))
             comments?(lexer.comments)
             consumed += source[lineStart..<nextStart].utf16.count
             lineStart = nextStart
+            line += 1
         }
         return result
     }

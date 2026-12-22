@@ -89,6 +89,20 @@ final class DocumentEventsTests: XCTestCase {
         XCTAssertEqual(phases.last?[1].asDouble ?? -1, 0, accuracy: 0.5)
     }
 
+    func testLiveScrollOffsetStartsAtZeroUnderATopContentInset() throws {
+        let (view, _) = try make(source.replacingOccurrences(of: "}.id(", with: "}.contentInsets(top: 100).id("))
+        let p = CGPoint(x: 100, y: 200)
+        view.scrollWheel(with: try gesture(0, phase: 1), at: p)
+        view.scrollWheel(with: try gesture(-30), at: p)
+        view.layerScrollMotion.flush()
+        let phases = list(view, "phases")
+        XCTAssertEqual(phases.first?[1].asDouble ?? -1, 0, accuracy: 0.5)
+        XCTAssertEqual(phases.last?.first?.asString, "changed")
+        XCTAssertEqual(phases.last?[1].asDouble ?? 0, 30, accuracy: 0.5)
+        view.scrollWheel(with: try gesture(0, phase: 4), at: p)
+        view.layerScrollMotion.flush()
+    }
+
     func testProgrammaticScrollsDoNotRunLiveScroll() throws {
         let (view, _) = try make(source)
         view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 120, animated: false)

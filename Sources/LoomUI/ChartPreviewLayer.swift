@@ -317,6 +317,16 @@ final class ChartPreviewLayer: LoomLayer {
         rightHandleLayer.frame = CGRect(origin: CGPoint(x: selW - 4 - handleWidth, y: handleY), size: size).insetBy(dx: -padding, dy: -padding)
     }
 
+    private func hitsLowerHandle(_ x: CGFloat, _ selMinX: CGFloat, _ selMaxX: CGFloat) -> Bool {
+        let hitR = ChartPreviewLayer.handleHitRadius
+        return x - selMinX > -hitR * 1.5 && x - selMinX < min(hitR / 2, (selMaxX - selMinX) / 4)
+    }
+
+    private func hitsUpperHandle(_ x: CGFloat, _ selMinX: CGFloat, _ selMaxX: CGFloat) -> Bool {
+        let hitR = ChartPreviewLayer.handleHitRadius
+        return selMaxX - x > -hitR * 1.5 && selMaxX - x < min(hitR / 2, (selMaxX - selMinX) / 4)
+    }
+
     func beginDrag(at point: CGPoint, clickCount: Int) -> ClosedRange<Double>? {
         let pr = previewRect()
         guard pr.width > 1 else { return nil }
@@ -328,13 +338,12 @@ final class ChartPreviewLayer: LoomLayer {
         let frac = Double((point.x - pr.minX) / pr.width)
         let selMinX = pr.minX + CGFloat(range.lowerBound) * pr.width
         let selMaxX = pr.minX + CGFloat(range.upperBound) * pr.width
-        let hitR = ChartPreviewLayer.handleHitRadius
 
-        if !isPaged && abs(selMaxX - point.x + hitR / 2) < hitR {
+        if !isPaged && hitsUpperHandle(point.x, selMinX, selMaxX) {
             dragMode = .upperHandle(offset: frac - range.upperBound)
             return nil
         }
-        if !isPaged && abs(selMinX - point.x - hitR / 2) < hitR {
+        if !isPaged && hitsLowerHandle(point.x, selMinX, selMaxX) {
             dragMode = .lowerHandle(offset: frac - range.lowerBound)
             return nil
         }
@@ -390,8 +399,7 @@ final class ChartPreviewLayer: LoomLayer {
         guard pr.contains(point) else { return nil }
         let selMinX = pr.minX + CGFloat(range.lowerBound) * pr.width
         let selMaxX = pr.minX + CGFloat(range.upperBound) * pr.width
-        let hitR = ChartPreviewLayer.handleHitRadius
-        if !isPaged && (abs(selMinX - point.x - hitR / 2) < hitR || abs(selMaxX - point.x + hitR / 2) < hitR) {
+        if !isPaged && (hitsLowerHandle(point.x, selMinX, selMaxX) || hitsUpperHandle(point.x, selMinX, selMaxX)) {
             return .resizeLeftRight
         }
         if point.x >= selMinX && point.x <= selMaxX {

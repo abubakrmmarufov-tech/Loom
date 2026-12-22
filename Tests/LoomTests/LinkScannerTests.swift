@@ -37,6 +37,9 @@ final class LinkScannerTests: XCTestCase {
             ("example.com:soon", ["example.com"]),
             ("my_files.example.com", ["my_files.example.com"]),
             ("пример.рф/страница", ["пример.рф/страница"]),
+            ("例え.jp/ページ", ["例え.jp/ページ"]),
+            ("日本語.jp", ["日本語.jp"]),
+            ("詳見example.com", ["example.com"]),
             ("www.example.unknownzone/a", ["www.example.unknownzone/a"]),
             ("my_example.com", ["my_example.com"]),
             ("Example.Com", ["Example.Com"]),
@@ -72,6 +75,7 @@ final class LinkScannerTests: XCTestCase {
         let cases: [(String, [String])] = [
             ("write to first.last+tag@mail.example.com.", ["first.last+tag@mail.example.com"]),
             ("mailto:john@example.com", ["mailto:john@example.com"]),
+            ("詳見john@example.com", ["john@example.com"]),
             ("John@Example.Com", ["John@Example.Com"]),
             ("john@example", []),
             ("вася@example.unknownzone", ["вася@example.unknownzone"]),

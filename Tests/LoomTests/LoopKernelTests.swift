@@ -151,4 +151,18 @@ final class LoopKernelTests: XCTestCase {
         XCTAssertEqual(rt.loopKernels.count, 2)
         XCTAssertEqual(rt.value(of: "ents")?.asList?[3], .record(["x": .int(8), "v": .int(1)]))
     }
+
+    func testLoopKernelFallbackKeepsConditionallyAssignedLocals() throws {
+        let (fast, slow) = try runtimes("""
+        state items = map(range(40), i => ["id": i, "pinned": i == 30, "title": "t"])
+        state out = []
+        on run(target) { var hit = -1; var name = nil; for m, i in items { if m.id == target { hit = i }; if m.pinned { name = m.title } }; out = [hit, name] }
+        VStack { Text("loops") }
+        """)
+        fast.handle("run", [.int(20)])
+        slow.handle("run", [.int(20)])
+        assertSame(fast, slow, "run")
+        XCTAssertFalse(fast.loopKernels.isEmpty)
+        XCTAssertEqual(fast.value(of: "out")?.asList?.first, .int(20))
+    }
 }

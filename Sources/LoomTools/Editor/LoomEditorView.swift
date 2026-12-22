@@ -196,6 +196,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }()
     var onCompilation: ((LoomEditorView) -> Void)?
     var onSourceChange: ((String) -> Void)?
+    var onSave: ((String) -> Void)?
     private var focusedAppearance: Bool?
     private var highlightedSource = ""
     private var multilineHighlightRanges: [NSRange]?
@@ -2594,7 +2595,10 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         guard let save = config.save else { return }
         guard config.compilesSource else {
             guard config.plainStatus?(source) == nil else { return }
-            do { try save(source) } catch { showSaveFailure("\(error)") }
+            do {
+                try save(source)
+                onSave?(source)
+            } catch { showSaveFailure("\(error)") }
             return
         }
         let problem: String?
@@ -2619,6 +2623,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             showSaveFailure("\(error)")
             return
         }
+        onSave?(codeView.string)
         dirty = false
         statusLineText = "✓ applied to the running screen"
         builtInToolbarState.install = .passed

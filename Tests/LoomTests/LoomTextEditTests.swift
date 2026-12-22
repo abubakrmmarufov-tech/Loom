@@ -37,6 +37,23 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(words.word(from: 3, forward: true), 7)
     }
 
+    func testWordAtOffsetHoldsTheCharacterAfterIt() {
+        let words = LoomTextEdit("one two, три")
+        XCTAssertEqual([0, 2, 3, 4, 6, 7, 9, 11].map(words.word(at:)), [0..<3, 0..<3, 3..<4, 4..<7, 4..<7, 7..<8, 9..<12, 9..<12])
+        XCTAssertEqual([12, 99].map(words.word(at:)), [9..<12, 9..<12])
+        XCTAssertEqual(LoomTextEdit("a   b").word(at: 2), 1..<4)
+        XCTAssertEqual(LoomTextEdit("a ... b").word(at: 3), 2..<5)
+        XCTAssertEqual(LoomTextEdit("").word(at: 0), 0..<0)
+    }
+
+    func testWordAtOffsetStaysOnItsLineAndKeepsCharactersWhole() {
+        let lines = LoomTextEdit("one\ntwo\n\n")
+        XCTAssertEqual([3, 4, 7, 8, 9].map(lines.word(at:)), [0..<3, 4..<7, 4..<7, 8..<8, 9..<9])
+        XCTAssertEqual(LoomTextEdit("\none").word(at: 0), 0..<0)
+        XCTAssertEqual(LoomTextEdit("go \(family) e\u{301}t").word(at: 12), 12..<15)
+        XCTAssertEqual(LoomTextEdit("go \(family)").word(at: 3), 3..<11)
+    }
+
     func testCombiningMarkCommittedAfterItsBase() {
         var edit = LoomTextEdit("e")
         edit.replace(with: "\u{301}")

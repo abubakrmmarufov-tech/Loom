@@ -111,6 +111,24 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(mirror.statistics.skipped, 1)
     }
 
+    func testFlatSceneClipsItsPaintButNotItsSublayers() {
+        let enabled = GPUIFlatScene.enabled
+        GPUIFlatScene.enabled = true
+        defer { GPUIFlatScene.enabled = enabled }
+        let row = FlatLayer()
+        row.frame = rect(10, 20, 50, 60)
+        root.addSublayer(row)
+        XCTAssertTrue(row.show([.fill(rect(0, -10, 50, 80), color(red), 0, ellipse: false)], size: row.bounds.size, scale: 1))
+        box(0, 62, 10, 10, green, in: row)
+        record()
+        XCTAssertEqual(sink.items, [
+            .pushClip(row.frame, .zero),
+            .quad(.init(rect: rect(10, 10, 50, 80), fill: red)),
+            .popClip,
+            .quad(.init(rect: rect(10, 82, 10, 10), fill: green)),
+        ])
+    }
+
     func testClipThatCoversTheVisibleAreaIsElided() {
         let outer = box(-10, -10, 400, 400)
         outer.masksToBounds = true

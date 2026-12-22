@@ -12,6 +12,15 @@ final class CompilerDiagnosticsTests: XCTestCase {
         }
     }
 
+    func testDuplicateAssetAndShaderDeclarationsAreReportedAtTheDeclaration() {
+        for declaration in ["voxels a(1)", "pixels a(1)", "shader a \"\"\"\nx\n\"\"\""] {
+            let second = declaration.components(separatedBy: "\n").count + 1
+            let error = compileError(declaration + "\n" + declaration + "\nText(\"x\")")
+            XCTAssertEqual(error?.line, second, "\(declaration): \(error?.message ?? "")")
+            XCTAssertEqual(error?.column, 8, declaration)
+        }
+    }
+
     func testSyntaxErrorInActionFuncBodyIsReportedWhereItIs() {
         let error = compileError("""
         state n = 0

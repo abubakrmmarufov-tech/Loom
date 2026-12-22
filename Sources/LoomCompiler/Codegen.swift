@@ -1633,7 +1633,7 @@ struct Codegen {
             }
         }
         if case .binding = e {
-            props.append(Prop(.binding, try bindingSlot(e, loc)))
+            props.append(Prop(.binding, try bindingSlot(e, loc, scope)))
             return
         }
         switch kind {
@@ -1734,7 +1734,10 @@ struct Codegen {
         }
         let rule = advice ?? Codegen.bindingAdvice(nil, "binding")
         guard case let .binding(name, l) = e else { throw error("expected a $binding: " + rule, Codegen.location(of: e) ?? loc) }
-        guard let s = slots[name] else { throw error("unknown state \(name): " + rule, l) }
+        if let (ast, s) = scope?.lookupParam(name) {
+            return try bindingSlot(ast, l, s, advice: advice)
+        }
+        guard scope?.declaresOwn(name) != true, let s = slots[name] else { throw error("unknown state \(name): " + rule, l) }
         return .binding(s)
     }
 
@@ -2763,7 +2766,7 @@ struct Codegen {
     }
 
     private mutating func emitBinding(_ name: String, _ l: Location, _ scope: Scope, _ code: inout [Instr]) throws {
-        guard scope.module == 0, let slot = slots[name] else { throw Self.compileError("unknown state \(name)", l) }
+        guard scope.module == 0 || scope.declaresOwn(name), case let .binding(slot) = try bindingSlot(.binding(name, l), l, scope) else { throw Self.compileError("unknown state \(name)", l) }
         code.append(.slot(slot))
     }
 

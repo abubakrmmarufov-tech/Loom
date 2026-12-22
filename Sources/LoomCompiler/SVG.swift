@@ -411,8 +411,7 @@ struct SVGBuilder {
         for decl in style.split(separator: ";") {
             guard let colon = decl.firstIndex(of: ":") else { continue }
             let key = decl[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            var value = decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
-            if value.hasSuffix("!important") { value = String(value.dropLast(10)).trimmingCharacters(in: .whitespaces) }
+            let value = SVGStyleSheet.stripImportant(decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)).value
             guard !key.isEmpty else { continue }
             out[key] = value
         }

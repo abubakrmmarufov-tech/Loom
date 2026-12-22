@@ -13,6 +13,7 @@ package final class LoomAppearanceTracker {
     private var views: [ObjectIdentifier: Element] = [:]
     private var nodesWithHandlers: [Int32: Bool] = [:]
     private var generation = -1
+    private var alternativeSwitches = -1
 
     package init() {}
 
@@ -30,18 +31,18 @@ package final class LoomAppearanceTracker {
         return found
     }
 
-    private func handlers(in row: Element) -> [Element] {
+    private func handlers(in element: Element) -> [Element] {
         var found: [Element] = []
-        if row.style.onAppear != nil || row.style.onDisappear != nil { found.append(row) }
-        row.forEachDescendant { e in
-            if e.style.onAppear != nil || e.style.onDisappear != nil { found.append(e) }
-        }
+        if element.style.onAppear != nil || element.style.onDisappear != nil { found.append(element) }
+        for child in element.children where element.hostsChosenAlternative(child) { found += handlers(in: child) }
         return found
     }
 
-    package func update(_ runtime: LoomRuntime) -> Bool {
-        guard runtime.hierarchyGeneration != generation else { return false }
+    package func update(_ runtime: LoomRuntime, engine: LayoutEngine) -> Bool {
+        let switches = engine.alternativeSwitchCount
+        guard runtime.hierarchyGeneration != generation || switches != alternativeSwitches else { return false }
         generation = runtime.hierarchyGeneration
+        alternativeSwitches = switches
         let nodes = runtime.document.nodes
         var appeared: [(Element, Int32)] = []
         var disappeared: [(Element, Int32)] = []
@@ -57,7 +58,7 @@ package final class LoomAppearanceTracker {
                 seen[id] = e
                 if views.removeValue(forKey: id) == nil, let action = e.style.onAppear { appeared.append((e, action)) }
             }
-            for child in e.children { visit(child) }
+            for child in e.children where e.hostsChosenAlternative(child) { visit(child) }
         }
         func track(list: Element) {
             let id = ObjectIdentifier(list)
@@ -65,7 +66,7 @@ package final class LoomAppearanceTracker {
             var previous = lists[id]?.rows ?? [:]
             var current: [Value: Row] = [:]
             for row in list.children {
-                guard let key = runtime.rowKey(of: row) else { continue }
+                guard let key = runtime.rowKey(of: row), current[key] == nil else { continue }
                 let instance = ObjectIdentifier(row)
                 let found = handlers(in: row)
                 let kept = previous.removeValue(forKey: key)

@@ -128,10 +128,18 @@ struct SVGStyleSheet {
         }
     }
 
+    static func stripImportant(_ value: String) -> (value: String, isImportant: Bool) {
+        guard let mark = value.lastIndex(of: "!"),
+              value[value.index(after: mark)...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "important" else {
+            return (value, false)
+        }
+        return (value[..<mark].trimmingCharacters(in: .whitespacesAndNewlines), true)
+    }
+
     private static func write(_ winners: [String: Declaration], to element: XMLElement) {
         let inline = element.attrs["style"] ?? ""
         let fixed = Set(inline.split(separator: ";").compactMap { part -> String? in
-            guard let colon = part.firstIndex(of: ":"), part.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("!important") else { return nil }
+            guard let colon = part.firstIndex(of: ":"), Self.stripImportant(String(part[part.index(after: colon)...])).isImportant else { return nil }
             return part[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         })
         var important = ""
@@ -226,12 +234,7 @@ struct SVGStyleSheet {
             start = end + 1
             guard let colon = text.firstIndex(of: ":"), !text.contains("{"), !text.contains(";") else { continue }
             let name = text[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            var value = text[text.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
-            var isImportant = false
-            if let mark = value.lastIndex(of: "!"), value[value.index(after: mark)...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "important" {
-                isImportant = true
-                value = value[..<mark].trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+            let (value, isImportant) = Self.stripImportant(text[text.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines))
             if name == "transform" { warnings.append("transform in style sheets is ignored; use the transform attribute") }
             guard Self.properties.contains(name), !value.isEmpty else { continue }
             guard !Self.paints.contains(name) || Self.isPaint(value) else {
@@ -299,7 +302,20 @@ struct SVGStyleSheet {
     }
 
     private static func attribute(_ source: ArraySlice<UInt8>, _ i: inout Int) -> (name: String, value: String?)? {
-        guard let close = source[i...].firstIndex(of: UInt8(ascii: "]")) else { return nil }
+        var close = i + 1
+        while close < source.endIndex, source[close] != UInt8(ascii: "]") {
+            if isQuote(source[close]) {
+                let quote = source[close]
+                close += 1
+                while close < source.endIndex, source[close] != quote {
+                    close += source[close] == UInt8(ascii: "\\") ? 2 : 1
+                }
+                close = min(close + 1, source.endIndex)
+            } else {
+                close += 1
+            }
+        }
+        guard close < source.endIndex else { return nil }
         let text = string(source, i + 1..<close)
         i = close + 1
         guard let equals = text.firstIndex(of: "=") else { return isName(text) ? (text, nil) : nil }

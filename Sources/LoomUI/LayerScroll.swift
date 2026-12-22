@@ -479,7 +479,19 @@ extension LoomView {
             guard bouncing else { return nil }
             return hit(runtime.root, p, { $0.kind == .scroll && $0.style.elastic != .none })?.0
         }
-        guard let e = firstScroll(), e.rendered, !e.style.hidden else { return nil }
+        var shown = firstScroll()
+        if runtime.hasPagers {
+            func visit(_ element: Element) -> Element? {
+                if element.kind == .scroll { return element }
+                let children = element.isPager ? element.layoutChildren.enumerated().filter { $0.offset == element.selectedPage }.map(\.element) : element.children
+                for child in children {
+                    if let scroll = visit(child) { return scroll }
+                }
+                return nil
+            }
+            shown = visit(runtime.root)
+        }
+        guard let e = shown, e.rendered, !e.style.hidden else { return nil }
         return e
     }
 

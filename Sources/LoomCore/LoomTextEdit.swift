@@ -96,6 +96,22 @@ public struct LoomTextEdit: Equatable, Sendable {
         return self.offset(character: at)
     }
 
+    public func word(at offset: Int) -> Range<Int> {
+        let characters = Array(text), empty = snapped(offset)..<snapped(offset)
+        func kind(_ at: Int) -> Int {
+            let c = characters[at]
+            return c.isNewline ? 0 : c.isLetter || c.isNumber ? 1 : c.isWhitespace ? 2 : 3
+        }
+        var start = self.characters(before: offset)
+        if start == characters.count || kind(start) == 0 { start -= 1 }
+        guard start >= 0, kind(start) != 0 else { return empty }
+        let found = kind(start)
+        var end = start + 1
+        while start > 0, kind(start - 1) == found { start -= 1 }
+        while end < characters.count, kind(end) == found { end += 1 }
+        return self.offset(character: start)..<self.offset(character: end)
+    }
+
     public mutating func place(_ offset: Int, extending: Bool = false) {
         caret = snapped(offset)
         if !extending { anchor = caret }

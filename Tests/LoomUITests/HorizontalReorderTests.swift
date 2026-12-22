@@ -66,6 +66,19 @@ final class HorizontalReorderTests: XCTestCase {
         }
     }
 
+    func testAChipFixedInsideAnIfDoesNotLift() throws {
+        let view = try makeView(HorizontalReorderTests.source.replacingOccurrences(of: """
+        Text(chip.id).frame(width: 60, height: 30).background(.accent).cornerRadius(15).id(chip.id).moveDisabled(chip.fixed)
+        """, with: """
+        if chip.fixed { Text(chip.id).frame(width: 60, height: 30).id(chip.id).moveDisabled(true) } else { Text(chip.id).frame(width: 60, height: 30).id(chip.id) }
+        """))
+        let start = try center(view, "all")
+        view.mouseDown(with: event(.leftMouseDown, start, in: view))
+        view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: start.x + 35, y: start.y), in: view))
+        XCTAssertNil(lift(view))
+        view.mouseUp(with: event(.leftMouseUp, NSPoint(x: start.x + 35, y: start.y), in: view))
+    }
+
     func testAChipDragsAlongXWithAClearPlateAndNoGap() throws {
         let view = try makeView()
         let a = try chip(view, "a")

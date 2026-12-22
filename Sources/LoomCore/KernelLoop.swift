@@ -518,7 +518,7 @@ extension KCompiler {
             try relocate(entry, by: code.count)
             let head = code.count
             try emit(KI(op: .lhead, a: 0, c: Int32(Swift.min(iterationCost, Int(Int32.max))), e: Int32(Swift.min(steps, Int(Int32.max)))))
-            for n in homes.indices where liveIn.contains(homes[n].local) {
+            for n in homes.indices where liveIn.contains(homes[n].local) || !assigned.contains(homes[n].local) {
                 homes[n].live = true
                 let h = homes[n]
                 try emit(KI(op: h.scalar ? .smov : .vmov, d: h.shadow, a: h.reg))

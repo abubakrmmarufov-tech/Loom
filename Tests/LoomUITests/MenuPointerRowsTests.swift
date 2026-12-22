@@ -46,6 +46,29 @@ final class MenuPointerRowsTests: XCTestCase {
         XCTAssertEqual(actions, ["Copy", "Copy"])
     }
 
+    func testSpaceStaysInTheOpenMenuAndContinuesTypeSelect() throws {
+        let doc = try LoomCompiler.compile("state items = []\nstate selected = -1\nText(\"Row\")")
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let menu = LoomMenuPresenter(entries: [LoomMenuEntry(title: "New Window"), LoomMenuEntry(title: "New Folder")], style: .init(backdrop: .veil, dark: false, fill: CGColor(gray: 1, alpha: 1))) { items in
+            LoomView(document: doc, initialState: ["items": items], frame: NSRect(x: 0, y: 0, width: 180, height: 50))
+        }
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        menu.show(event: click, from: try XCTUnwrap(window.contentView))
+        defer { menu.close() }
+        func press(_ characters: String, _ code: UInt16) throws -> Bool {
+            menu.handleKeyDown(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+        }
+        XCTAssertTrue(try press(" ", 49))
+        for (characters, code): (String, UInt16) in [("n", 45), ("e", 14), ("w", 13), (" ", 49), ("f", 3)] {
+            XCTAssertTrue(try press(characters, code))
+        }
+        XCTAssertEqual(menu.levels.first?.selected, 1)
+    }
+
     func testPointerRowsKeepEntryOrderAndFirstDuplicate() throws {
         let document = try LoomCompiler.compile("""
         ZStack(alignment: .topLeading) {

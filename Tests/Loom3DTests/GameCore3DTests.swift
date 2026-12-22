@@ -266,6 +266,22 @@ final class GameCoreGalleryTests: XCTestCase {
         }
     }
 
+    func testCanyonGlideRestartClearsTheSteering() throws {
+        Loom3D.install()
+        Loom3D.headless = true
+        defer { Loom3D.headless = false }
+        let page = try XCTUnwrap(LoomGallery.page("game-glide"))
+        let v = LoomView(document: try LoomCompiler.compile(page.source), frame: NSRect(x: 0, y: 0, width: 640, height: 500), trust: .app)
+        v.updateNow()
+        v.handle("tap3d", [.string("glider"), .double(3), .double(2), .double(0)])
+        v.handle("key", [.string("up"), .bool(true)])
+        XCTAssertEqual(v.runtime.value(of: "sx"), .int(1))
+        XCTAssertEqual(v.runtime.value(of: "sy"), .int(1))
+        v.handle("key", [.string("r"), .bool(true)])
+        XCTAssertEqual(v.runtime.value(of: "sx"), .int(0))
+        XCTAssertEqual(v.runtime.value(of: "sy"), .int(0))
+    }
+
     func testPlatformerPageHeroRunsAndCollectsCoins() throws {
         let page = try XCTUnwrap(LoomGallery.page("gamecore-platformer"))
         let v = LoomView(document: try LoomCompiler.compile(page.source), frame: NSRect(x: 0, y: 0, width: 720, height: 600), trust: .user)

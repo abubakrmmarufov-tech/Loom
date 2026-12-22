@@ -36,7 +36,7 @@ extension LoomView {
         tracker.flushing = true
         defer { tracker.flushing = false }
         for _ in 0..<4 {
-            guard tracker.appearances.update(runtime) else { break }
+            guard tracker.appearances.update(runtime, engine: layoutEngine) else { break }
             update(force: false)
         }
     }

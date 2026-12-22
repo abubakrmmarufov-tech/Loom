@@ -160,6 +160,16 @@ struct FieldLayout {
         return FieldSpot(offset: secure ? edit.offset(character: byte / 3) : edit.character(at: edit.offset(byte: byte)), line: line)
     }
 
+    func character(under p: CGPoint) -> Int {
+        let found = spot(p), offset = found.offset, line = found.line
+        guard offset > 0 else { return 0 }
+        let before = edit.before(offset), start = byte(before), end = byte(offset)
+        guard start >= block.start(line) else { return offset }
+        if line + 1 < block.lines, end >= block.start(line + 1) { return before }
+        let from = block.x(line, start), to = block.x(line, end), x = Double(p.x) - lead(line)
+        return x >= min(from, to) && x < max(from, to) ? before : offset
+    }
+
     func edge(_ offset: Int, end: Bool) -> FieldSpot {
         guard block.lines > 1 else { return FieldSpot(offset: end ? edit.length : 0, line: 0) }
         let line = line(offset, byte(offset))

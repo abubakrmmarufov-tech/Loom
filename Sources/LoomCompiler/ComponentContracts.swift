@@ -9,7 +9,7 @@ public enum LoomComponentContracts {
         var proposed = Lexer(source)
         let baseTokens = try original.tokens()
         let proposedTokens = try proposed.tokens()
-        guard let end = baseTokens.firstIndex(where: { $0.kind == .symbol("{") }), end < proposedTokens.count,
+        guard let end = Self.bodyBraceIndices(in: baseTokens)?.open, end < proposedTokens.count,
               zip(baseTokens[...end], proposedTokens[...end]).allSatisfy({ $0.kind == $1.kind }) else {
             throw failure("Keep the contract's parameters and defaults exactly")
         }
@@ -76,28 +76,40 @@ public enum LoomComponentContracts {
     }
 
     static func body(of definition: String) -> String? {
-        guard let open = signatureEnd(definition), let close = definition.lastIndex(of: "}"), open < close else { return nil }
-        return String(definition[definition.index(after: open)..<close])
+        var lexer = Lexer(definition)
+        guard let tokens = try? lexer.tokens(), let braces = bodyBraceIndices(in: tokens) else { return nil }
+        let start = String.Index(utf16Offset: tokens[braces.open].end, in: definition)
+        let end = String.Index(utf16Offset: tokens[braces.close].loc.offset, in: definition)
+        guard start <= end else { return nil }
+        return String(definition[start..<end])
     }
 
-    static func signatureEnd(_ text: String) -> String.Index? {
+    static func bodyBraceIndices(in tokens: [Token]) -> (open: Int, close: Int)? {
         var depth = 0
-        var index = text.startIndex
-        var quoted = false
-        while index < text.endIndex {
-            let character = text[index]
-            if quoted {
-                if character == "\\" { index = text.index(after: index) } else if character == "\"" { quoted = false }
-            } else if character == "\"" {
-                quoted = true
-            } else if character == "(" || character == "[" {
-                depth += 1
-            } else if character == ")" || character == "]" {
+        var open: Int?
+        for (index, token) in tokens.enumerated() {
+            switch token.kind {
+            case .symbol("("), .symbol("["):
+                if open == nil { depth += 1 }
+            case .symbol(")"), .symbol("]"):
+                if open == nil {
+                    guard depth > 0 else { return nil }
+                    depth -= 1
+                }
+            case .symbol("{"):
+                if open == nil, depth == 0 {
+                    open = index
+                    depth = 1
+                } else {
+                    depth += 1
+                }
+            case .symbol("}"):
+                guard depth > 0 else { return nil }
                 depth -= 1
-            } else if character == "{" && depth == 0 {
-                return index
+                if let open, depth == 0 { return (open, index) }
+            default:
+                break
             }
-            if index < text.endIndex { index = text.index(after: index) }
         }
         return nil
     }

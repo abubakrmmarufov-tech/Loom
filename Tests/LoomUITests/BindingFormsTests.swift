@@ -42,6 +42,28 @@ final class BindingFormsTests: XCTestCase {
         XCTAssertNil(compileError("state on = false\ncomponent Row(bound) { Toggle(isOn: bound) }\nRow(bound: $on)"))
     }
 
+    func testADollarBindingOfAParameterWritesTheSlotItWasGiven() throws {
+        let screen = """
+        state draft = false
+        state flag = false
+        component Row(flag) { Toggle(isOn: $flag).id("row") }
+        component Outer(flag) { Row(flag: $flag) }
+        Outer(flag: $draft)
+        """
+        let tests = """
+        test "bound" {
+            tap("row")
+            expect(state("draft") == true && state("flag") == false)
+        }
+        """
+        let report = try run(screen, tests: tests)
+        XCTAssertEqual(report.failed, 0, "\(report.tests.compactMap(\.error))")
+        XCTAssertEqual(report.passed, 1)
+        XCTAssertNil(compileError("state value = false\ncomponent Row(bound) { Toggle(isOn: $bound) }\nRow(bound: $value)"))
+        let loop = compileError("state flag = false\nVStack {\n    for flag in [true] { Toggle(isOn: $flag) }\n}")
+        XCTAssertEqual(loop?.message.hasPrefix("unknown state flag: isOn: takes $slot"), true, loop?.message ?? "")
+    }
+
     func testPlainValueToggleRunsOnChangeWithTheNewValueAtEveryTrust() throws {
         let screen = """
         state packs = [["id": 1, "archived": false], ["id": 2, "archived": true]]
@@ -120,5 +142,42 @@ final class BindingFormsTests: XCTestCase {
         made["inner"]?.changed?(.bool(true))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "parent"), .int(1))
+    }
+
+    func testSegmentsWithOnTapDoNotTapTheirParent() throws {
+        for isNative in [false, true] {
+            var made: Switch?
+            let document = try Document(data: LoomCompiler.compile("""
+            state own = 0
+            state parent = 0
+            VStack {
+                VStack { Segments(titles: ["A", "B"], selected: 0).onTap { own += 1 }.id("s") }.onTap { parent += 1 }
+            }
+            """).encoded())
+            var context = LoomUIContext(theme: .light, localize: { $0 })
+            if isNative {
+                context.nativeControls = [.segments]
+                context.makeNativeControl = { _, changed in
+                    let control = Switch()
+                    control.changed = changed
+                    made = control
+                    return control
+                }
+            }
+            let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            addTeardownBlock { window.close() }
+            view.updateNow()
+            if isNative {
+                try XCTUnwrap(made?.changed)(.int(1))
+            } else {
+                view.pickSegment(try XCTUnwrap(view.element(id: "s")), 1, changed: true)
+            }
+            view.updateNow()
+            XCTAssertEqual(view.runtime.value(of: "own"), .int(1), "native: \(isNative)")
+            XCTAssertEqual(view.runtime.value(of: "parent"), .int(0), "native: \(isNative)")
+        }
     }
 }

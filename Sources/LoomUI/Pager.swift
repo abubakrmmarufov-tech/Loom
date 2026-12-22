@@ -77,7 +77,7 @@ extension LoomView {
         if let row = revealSession?.element, case let .record(options) = row.style.reveal, options["edge"] != nil { return false }
         guard !runtime.hasBlocksPaging || !topmostHit(at: p, hasGuard: { $0.style.blocksPaging }) else { return false }
         let blocker = hit(runtime.root, p) { x in
-            (x.kind == .hscroll && !x.style.pager && x.contentSize.width > x.frame.width) || (x.style.reveal != .null && revealEdgeBlocksPaging(x, at: p)) || x.style.onSwipe != nil
+            (x.kind == .hscroll && !x.style.pager && x.contentSize.width > x.frame.width) || (x.style.reveal != .null && !x.style.disabled && revealEdgeBlocksPaging(x, at: p)) || x.style.onSwipe != nil
         }?.0
         var x = blocker
         while let y = x {

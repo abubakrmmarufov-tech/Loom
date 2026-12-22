@@ -178,6 +178,7 @@ enum LoomShimmer {
             a.beginTime = 1
             made = a
         }
+        made.isRemovedOnCompletion = false
         if motions.count >= 64 { motions.removeAll() }
         motions[m] = made
         return made

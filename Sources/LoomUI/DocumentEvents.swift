@@ -7,7 +7,7 @@ extension LoomView {
 
     func reportLiveScroll(_ e: Element, started: Bool) {
         guard e.kind == .scroll, runtime.hasHandler(Self.liveScrollHandler) else { return }
-        let offset = documentScrollOffset(e)
+        let offset = e.scrollOffset.y
         if started {
             documentLiveScroll = e
             documentLiveScrollOffset = offset
@@ -19,7 +19,7 @@ extension LoomView {
     }
 
     func reportLiveScrollStep(_ e: Element, now: Bool = true) {
-        let offset = documentScrollOffset(e)
+        let offset = e.scrollOffset.y
         guard offset != documentLiveScrollOffset else { return }
         documentLiveScrollOffset = offset
         reportDocumentEvent(Self.liveScrollHandler, [.string("changed"), .double(Double(offset)), scrollIdentifier(e), .double(CACurrentMediaTime())], now: now)
@@ -32,10 +32,6 @@ extension LoomView {
 
     private func scrollIdentifier(_ e: Element) -> Value {
         e.style.id.isEmpty ? .null : .string(e.style.id)
-    }
-
-    private func documentScrollOffset(_ e: Element) -> CGFloat {
-        e.scrollOffset.y - e.contentInsetTop
     }
 
     func removeWindowInputMonitor() {

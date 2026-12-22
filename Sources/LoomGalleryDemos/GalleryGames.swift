@@ -71,7 +71,7 @@ on collide(a, b, impact) {
 }
 
 on sensor(s, o) {
-    if s == "pit" && o == "ball" && !ready {
+    if s == "pit" && o == "ball" && !ready && !over {
         lives -= 1
         ready = true
         if lives <= 0 { over = true; best = max(best, score) }
@@ -506,7 +506,7 @@ on key(code, down) {
     if code == "right" || code == "d" { sx = down ? 1 : (sx > 0 ? 0 : sx) }
     if code == "up" || code == "w" { sy = down ? 1 : (sy > 0 ? 0 : sy) }
     if code == "down" || code == "s" { sy = down ? -1 : (sy < 0 ? 0 : sy) }
-    if down && (code == "r" || (code == "space" && over)) { gates = map(range(7), i => gate(i)); px = 0.0; py = 2.0; pz = 0.0; vx = 0.0; vy = 0.0; speed = 9.0; score = 0; over = false }
+    if down && (code == "r" || (code == "space" && over)) { gates = map(range(7), i => gate(i)); px = 0.0; py = 2.0; pz = 0.0; vx = 0.0; vy = 0.0; sx = 0; sy = 0; speed = 9.0; score = 0; over = false }
 }
 
 on tap3d(id, x, y, z) {
@@ -541,7 +541,7 @@ VStack(spacing: 10, alignment: .leading) {
             Text("\(score)").font(size: 22, weight: "bold").monospaced("digits").id("glide.score")
             Text(over ? "crashed · Space or R · best \(best)" : "\(round(speed)) u/s · best \(best)").font(.caption).color(.secondary)
         }
-        Button("Restart") { gates = map(range(7), i => gate(i)); px = 0.0; py = 2.0; pz = 0.0; vx = 0.0; vy = 0.0; speed = 9.0; score = 0; over = false }.id("glide.restart")
+        Button("Restart") { gates = map(range(7), i => gate(i)); px = 0.0; py = 2.0; pz = 0.0; vx = 0.0; vy = 0.0; sx = 0; sy = 0; speed = 9.0; score = 0; over = false }.id("glide.restart")
     }
     Scene3D(camera: .follow("glider", offset: [0, 1.6, 5.5], smoothing: 0.12, fov: 60), background: "#f2b880", fog: [20, 70], fogColor: "#f2b880") {
         Light(.ambient, color: "#ffe2c4", intensity: 0.55)

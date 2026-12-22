@@ -32,6 +32,53 @@ final class MetalGlassPathSDFTests: XCTestCase {
         XCTAssertEqual(MetalGlassPathSDF.groupImageRect(box: [210, 96, 120, 108], m: 114, spacing: 40), [170, 56, 200, 188])
     }
 
+    func testOutlinesFlattenToClosedSegmentsOnTheCurve() throws {
+        let k = 0.5522847498
+        let circle: [MetalGlassPathSDF.Step] = [
+            .move([10, 0]), .cubic([10, 10 * k], [10 * k, 10], [0, 10]), .cubic([-10 * k, 10], [-10, 10 * k], [-10, 0]),
+            .cubic([-10, -10 * k], [-10 * k, -10], [0, -10]), .cubic([10 * k, -10], [10, -10 * k], [10, 0]), .close,
+        ]
+        let s = try XCTUnwrap(MetalGlassPathSDF.segments(circle))
+        XCTAssertEqual(s.count % 4, 0)
+        for i in stride(from: 0, to: s.count, by: 4) {
+            let next = (i + 4) % s.count
+            XCTAssertEqual(s[i + 2], s[next], accuracy: 1e-5)
+            XCTAssertEqual(s[i + 3], s[next + 1], accuracy: 1e-5)
+            let middle = hypot(Double(s[i] + s[i + 2]) / 2, Double(s[i + 1] + s[i + 3]) / 2)
+            XCTAssertEqual(middle, 10, accuracy: 0.021)
+        }
+        XCTAssertEqual(MetalGlassPathSDF.segments([.move([0, 0]), .line([4, 0]), .line([4, 3])]), [0, 0, 4, 0, 4, 0, 4, 3, 4, 3, 0, 0])
+        XCTAssertNil(MetalGlassPathSDF.segments([]))
+        XCTAssertNil(MetalGlassPathSDF.segments([.move([0, 0])] + (1...3000).map { .line([Double($0), Double($0 % 2)]) }))
+    }
+
+    func testUnusableOutlinesAreRejectedInsteadOfTrapping() {
+        for bad in [Double.nan, .infinity, -.infinity, 1e40, 1e300, 1e7] {
+            XCTAssertNil(MetalGlassPathSDF.segments([.move([0, 0]), .quad([bad, 0], [10, 10]), .close]), "\(bad)")
+            XCTAssertNil(MetalGlassPathSDF.segments([.move([0, 0]), .cubic([0, bad], [5, 5], [10, 10]), .close]), "\(bad)")
+            XCTAssertNil(MetalGlassPathSDF.segments([.move([0, 0]), .line([bad, 3]), .close]), "\(bad)")
+            XCTAssertNil(MetalGlassPathSDF.segments([.move([bad, 0]), .line([1, 3]), .close]), "\(bad)")
+        }
+        XCTAssertNil(MetalGlassPathSDF.segments([.move([0, 0]), .quad([1e6, 1e6], [1, 0]), .close]))
+        let curves = (0..<5000).map { MetalGlassPathSDF.Step.quad([Double($0), 40], [Double($0) + 1, 0]) }
+        XCTAssertNil(MetalGlassPathSDF.segments([.move([0, 0])] + curves))
+        XCTAssertNil(MetalGlassPathSDF.segments([]))
+        XCTAssertNil(MetalGlassPathSDF.segments([.close]))
+        XCTAssertNil(MetalGlassPathSDF.segments([.line([5, 5]), .line([9, 5]), .close]))
+        XCTAssertEqual(MetalGlassPathSDF.segments([.line([5, 5]), .move([0, 0]), .line([4, 0]), .close]), [0, 0, 4, 0, 4, 0, 0, 0])
+    }
+
+    func testFieldSizesAndWorkAreBounded() {
+        for bad in [Double.nan, .infinity, -.infinity, 1e40, -5, 0, 4097] {
+            XCTAssertNil(MetalGlassPathSDF.pixelSize(width: bad, height: 100, scale: 1), "\(bad)")
+            XCTAssertNil(MetalGlassPathSDF.pixelSize(width: 100, height: bad, scale: 1), "\(bad)")
+        }
+        XCTAssertNil(MetalGlassPathSDF.pixelSize(width: 100, height: 100, scale: .nan))
+        XCTAssertEqual(MetalGlassPathSDF.pixelSize(width: 276, height: 266, scale: 2)?.width, 552)
+        XCTAssertTrue(MetalGlassPathSDF.affordable(width: 552, height: 532, segments: 12))
+        XCTAssertFalse(MetalGlassPathSDF.affordable(width: 4096, height: 4096, segments: MetalGlassPathSDF.segmentLimit))
+    }
+
     func testJumpFloodStepsHalveDownToOne() {
         XCTAssertEqual(MetalGlassPathSDF.jumps(width: 552, height: 532), [512, 256, 128, 64, 32, 16, 8, 4, 2, 1])
         XCTAssertEqual(MetalGlassPathSDF.jumps(width: 3, height: 2), [2, 1])

@@ -287,6 +287,29 @@ final class SpoilerTests: XCTestCase {
         _ = window
     }
 
+    func testShimmersStayOnTheirLayersOutOfAWindow() throws {
+        let (view, window) = try render("""
+        VStack {
+            Text("Thinking").mask("shimmer").id("shimmer")
+            Text("Sending").mask("pending").id("pending")
+            Rect().frame(width: 80, height: 12).gradient(type: "shimmer", colors: ["#00000020", "#FFFFFF80"], band: 40, duration: 1.2).id("skeleton")
+        }
+        """)
+        func layer(_ id: String) throws -> CALayer { try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer) }
+        func band(in layer: CALayer) -> CALayer? {
+            layer is LoomShimmerBandLayer ? layer : layer.sublayers?.lazy.compactMap { band(in: $0) }.first
+        }
+        let animations = [
+            try layer("shimmer").mask?.animation(forKey: LoomShimmerMask.animationKey),
+            try layer("pending").mask?.animation(forKey: LoomPendingMask.animationKey),
+            try band(in: layer("skeleton"))?.animation(forKey: LoomShimmer.animationKey),
+        ]
+        for animation in animations {
+            XCTAssertFalse(try XCTUnwrap(animation).isRemovedOnCompletion)
+        }
+        _ = window
+    }
+
     func testSpoilerViewIsFreed() throws {
         weak var weakView: LoomView?
         weak var weakLayer: CALayer?

@@ -409,8 +409,7 @@ final class LoomLinearBar {
     }
 
     private func runAttached(at t: Double) -> Bool {
-        guard let a = applied, widthAnimated, !hasScrubber || positionAnimated else { return false }
-        if a.speed > 0 { return t < a.end }
+        guard let a = applied, widthAnimated, !hasScrubber || positionAnimated, a.speed <= 0 || t < a.end else { return false }
         return progressLayer.animation(forKey: LoomLinearBar.widthKey) != nil && (!hasScrubber || scrubber.animation(forKey: LoomLinearBar.positionKey) != nil)
     }
 
@@ -418,8 +417,13 @@ final class LoomLinearBar {
         let t = now()
         let attached = runAttached(at: t)
         if appliedSource == p, attached { return }
+        var run = p
+        if p.begin == nil, appliedSource == p, let a = applied {
+            run.begin = a.begin
+            run.offset = a.offset
+        }
         appliedSource = p
-        let next = Applied(seek: p.seek, duration: p.duration, begin: p.begin ?? t, offset: p.offset, speed: p.speed, width: c.width, scrubber: scrubber.appliedFrame)
+        let next = Applied(seek: p.seek, duration: p.duration, begin: run.begin ?? t, offset: run.offset, speed: p.speed, width: c.width, scrubber: scrubber.appliedFrame)
         if let a = applied, attached, a.seek == next.seek, a.speed == next.speed, a.duration == next.duration, a.width == next.width, a.scrubber == next.scrubber {
             if abs(a.drift(from: next)) < 0.2 { return }
         }
@@ -435,14 +439,19 @@ final class LoomLinearBar {
             applied = nil
             return
         }
-        progressLayer.add(LoomLinearBar.playback("bounds.size.width", from: NSNumber(value: 0), to: NSNumber(value: Double(c.width)), p), forKey: LoomLinearBar.widthKey)
+        progressLayer.add(LoomLinearBar.playback("bounds.size.width", from: NSNumber(value: 0), to: NSNumber(value: Double(c.width)), run), forKey: LoomLinearBar.widthKey)
         widthAnimated = true
         if hasScrubber {
             let y = scrubber.frame.minY
             positionAnimated = true
-            scrubber.add(LoomLinearBar.playback("position", from: NSValue(point: CGPoint(x: c.minX - scrubber.bounds.width / 2, y: y)), to: NSValue(point: CGPoint(x: c.maxX - scrubber.bounds.width / 2, y: y)), p), forKey: LoomLinearBar.positionKey)
+            scrubber.add(LoomLinearBar.playback("position", from: NSValue(point: CGPoint(x: c.minX - scrubber.bounds.width / 2, y: y)), to: NSValue(point: CGPoint(x: c.maxX - scrubber.bounds.width / 2, y: y)), run), forKey: LoomLinearBar.positionKey)
         }
         applied = next
+    }
+
+    func revive() {
+        guard applied != nil, let appliedSource else { return }
+        applyPlayback(appliedSource, container: laidContainer)
     }
 
     static func playback(_ keyPath: String, from: Any, to: Any, _ p: LoomLinearOptions.Playback) -> CABasicAnimation {

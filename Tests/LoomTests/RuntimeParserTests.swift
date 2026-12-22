@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import LoomCompiler
 @testable import LoomCore
 
 final class RuntimeParserTests: XCTestCase {
@@ -86,5 +87,14 @@ final class RuntimeParserTests: XCTestCase {
         XCTAssertFalse(LoomTextFilter.allows("[^\\n\\r]", "two\nlines"))
         XCTAssertTrue(LoomTextFilter.allows("[0-9.,]", "1,5.0"))
         XCTAssertFalse(LoomTextFilter.allows("[0-9.]", "1,5"))
+    }
+
+    func testLongConditionalChainsAreRefused() {
+        let chain = (0..<100_000).map { "x == \($0) ? \($0) : " }.joined()
+        XCTAssertThrowsError(try LoomCompiler.compile("state x = 1\nText(str(" + chain + "0))")) { error in
+            XCTAssertEqual((error as? CompileError)?.message, "more than 1024 chained conditionals in one expression")
+        }
+        let short = (0..<200).map { "x == \($0) ? \($0) : " }.joined()
+        XCTAssertNoThrow(try LoomCompiler.compile("state x = 1\nText(str(" + short + "0))"))
     }
 }

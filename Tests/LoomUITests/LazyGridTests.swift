@@ -477,6 +477,32 @@ final class LazyGridTests: XCTestCase {
         XCTAssertEqual(moves, ["move:0,4"])
     }
 
+    func testDraggingACellInAnEagerGridTakesTheColumnAndRowUnderThePointer() throws {
+        let view = try make("""
+        state items = []
+        Grid(3, spacing: 10) {
+            for item in items key item.id {
+                Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\\(item.id)")
+            }.onMove { emit("move", from, to) }
+        }
+        """, keys: Array(0..<6))
+        var moves: [String] = []
+        view.onEmit = { name, args in moves.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
+        let start = try center(view, 0)
+        let sameRow = try center(view, 2)
+        let nextRow = try center(view, 4)
+        view.mouseDown(with: mouse(.leftMouseDown, start, in: view))
+        view.mouseDragged(with: mouse(.leftMouseDragged, NSPoint(x: start.x + 6, y: start.y), in: view))
+        view.mouseDragged(with: mouse(.leftMouseDragged, sameRow, in: view))
+        XCTAssertEqual(view.reorder?.hole, 2)
+        view.mouseDragged(with: mouse(.leftMouseDragged, nextRow, in: view))
+        XCTAssertEqual(view.reorder?.hole, 4)
+        view.mouseUp(with: mouse(.leftMouseUp, nextRow, in: view))
+        let end = Date().addingTimeInterval(5)
+        while Date() < end, moves.isEmpty { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
+        XCTAssertEqual(moves, ["move:0,4"])
+    }
+
     func testDraggingACellInARightToLeftGridTakesTheColumnUnderThePointer() throws {
         let view = try make("""
         state items = []

@@ -579,9 +579,10 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         let rescale = c.scale != config.scale
         if c.displayHz != config.displayHz { stop() }
         let oldWorld = game.worldSize
+        let oldBounds = config.bounds
         config = c
         if case let .record(r) = v { applyGameConfig(r) } else { applyGameConfig(nil) }
-        if oldWorld != game.worldSize && containerSize != .zero { rebuildBounds() }
+        if (oldWorld != game.worldSize || oldBounds != c.bounds) && containerSize != .zero { rebuildBounds() }
         rng = c.seed
         world.gravity = c.gravity / c.scale
         if rescale { rebuildAll() }

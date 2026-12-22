@@ -30,6 +30,18 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(parsed.links.map(\.target), [#"file:\server\share)x"#])
     }
 
+    func testEvenBackslashesDoNotEscapeBracketsOrTargetEnds() {
+        let linked = LoomMarkdown.parse(#"[a\\](x)"#)
+        XCTAssertEqual(linked.string, #"a\"#)
+        XCTAssertEqual(linked.links.map(\.range), [NSRange(location: 0, length: 2)])
+        XCTAssertEqual(linked.links.map(\.target), ["x"])
+        XCTAssertEqual(LoomMarkdown.parse(#"[a\\\](x)"#).string, #"[a\\\](x)"#)
+
+        let target = LoomMarkdown.parse(#"[x](a\\))"#)
+        XCTAssertEqual(target.string, "x)")
+        XCTAssertEqual(target.links.map(\.target), [#"a\"#])
+    }
+
     func testInnerLinkWinsWithoutCapturingSurroundingText() {
         let source = "[broken [outer [ok](a[b]) tail](b) [end](c)"
         for keep in [true, false] {

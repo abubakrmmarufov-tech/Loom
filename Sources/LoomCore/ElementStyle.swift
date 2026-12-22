@@ -219,7 +219,12 @@ public struct ElementStyle {
     public var widthPercent: CGFloat? { element.storedStyle.widthPercent }
     public var heightPercent: CGFloat? { element.storedStyle.heightPercent }
     public var corners: Value { element.storedStyle.corners }
-    public var borderSides: Value { element.storedStyle.borderSides }
+    public var borderSides: Value {
+        let sides = element.storedStyle.borderSides
+        guard element.storedDirection & Element.directionRTL != 0, !flipsForRightToLeft, case var .record(r) = sides else { return sides }
+        (r["leading"], r["trailing"]) = (r["trailing"], r["leading"])
+        return .record(r)
+    }
     public var contentInsets: Value { element.storedStyle.contentInsets }
     public var scrollerInsets: Value { element.storedStyle.scrollerInsets }
     public var alignSelf: Value { element.storedStyle.alignSelf }

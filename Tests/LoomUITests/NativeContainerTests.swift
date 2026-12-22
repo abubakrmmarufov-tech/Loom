@@ -130,6 +130,23 @@ final class NativeContainerTests: XCTestCase {
         }
     }
 
+    func testMovingWithoutACurveCancelsTheRunningMove() throws {
+        let library = LibraryControl()
+        let (_, container) = try stage(library)
+        let layer = try XCTUnwrap(container.view.layer)
+        let inner = try XCTUnwrap(library.view.layer)
+        container.move(to: CGRect(x: 40, y: 30, width: 100, height: 60), curve: LoomCurve(kind: .timing("easeInOut"), duration: 1, delay: 0))
+        XCTAssertNotNil(layer.animation(forKey: "bounds"))
+        XCTAssertNotNil(inner.animation(forKey: "bounds"))
+        let target = CGRect(x: 5, y: 5, width: 80, height: 40)
+        container.move(to: target, curve: nil)
+        XCTAssertEqual(container.view.frame, target)
+        for key in ["position", "bounds"] {
+            XCTAssertNil(layer.animation(forKey: key), key)
+            XCTAssertNil(inner.animation(forKey: key), key)
+        }
+    }
+
     func testNoHitAreaUnlessTheControlWantsOne() throws {
         for (policy, hits) in [(LoomNativeHitPolicy.none, false), (.view, true)] {
             let library = LibraryControl(policy)

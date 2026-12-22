@@ -90,4 +90,16 @@ final class MenuReturnKeyTests: XCTestCase {
         XCTAssertEqual(LoomMenuNavigation.keyEquivalent(for: event(8, .command)), "⌘C")
         XCTAssertEqual(LoomMenuNavigation.search(entries, query: "sa"), 1)
     }
+
+    func testLetterEquivalentsFollowTheKeyboardLayout() {
+        func command(_ key: UInt16, _ character: String) -> String? {
+            LoomMenuNavigation.keyEquivalent(for: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: key)!)
+        }
+        XCTAssertEqual(command(1, "r"), "⌘R")
+        XCTAssertEqual(command(2, "s"), "⌘S")
+        XCTAssertEqual(command(34, "c"), "⌘C")
+        XCTAssertNil(command(8, "j"))
+        XCTAssertNil(command(14, "."))
+        XCTAssertEqual(command(8, "с"), "⌘C")
+    }
 }

@@ -4189,10 +4189,8 @@ public final class LoomRuntime {
             pending.needsLayout = true
             if d.contains(.children), !sameRowOrder, e.isLazy { e.lazyState.invalidateCreatedRange() }
             if d.contains(.children) || parentChange == .visibility {
-                if d.contains(.children) {
-                    hierarchyGeneration &+= 1
-                    if scrollTargetBranches.contains(e.node) { scrollTargetGeneration &+= 1 }
-                }
+                if d.contains(.children) || e.layoutParentKind == .fits { hierarchyGeneration &+= 1 }
+                if d.contains(.children), scrollTargetBranches.contains(e.node) { scrollTargetGeneration &+= 1 }
                 e.cachedLayoutChildren = nil
                 var q = e.parent
                 while let x = q {

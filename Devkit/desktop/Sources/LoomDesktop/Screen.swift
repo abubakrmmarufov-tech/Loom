@@ -387,7 +387,7 @@ final class Screen: LoomRuntimeDelegate {
                 release(at: p)
             }
         }
-        if held, abs(p.x - pressStart.x) > 2 || abs(p.y - pressStart.y) > 2 { cancelLongPress() }
+        if held, hypot(p.x - pressStart.x, p.y - pressStart.y) > 4 { cancelLongPress() }
         hover(p)
     }
 
@@ -430,9 +430,11 @@ final class Screen: LoomRuntimeDelegate {
         }
         let last = pointer ?? p
         hover(p)
-        if button == 1 || (button == 0 && modifiers & 2 != 0) { return menu(p) }
+        if button == 1 { return menu(p) }
         guard button == 0 else { return }
-        cancelLongPress()
+        #if os(macOS)
+        if modifiers & 2 != 0 { return menu(p) }
+        #endif
         release(at: last)
         pressStart = p
         if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
@@ -447,8 +449,8 @@ final class Screen: LoomRuntimeDelegate {
                 settle(field)
                 let spot = spot(e, field, p), at = spot.offset
                 if clicks == 2 {
-                    let start = field.edit.word(from: at, forward: false)
-                    field.edit.select(start..<max(start, field.edit.word(from: start, forward: true)))
+                    let under = window(e).inverse.map { FieldLayout(e, type, field: field, texts: painter.texts).character(under: $0.apply(p)) } ?? 0
+                    field.edit.select(field.edit.word(at: under))
                 } else if clicks > 2 {
                     field.edit.select(0..<field.edit.length)
                 } else {
@@ -472,7 +474,7 @@ final class Screen: LoomRuntimeDelegate {
             press(e, true, at: p)
         }
         if let action = e.style.onLongPress {
-            longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
+            longPress = clock.schedule(e.style.longPressDelay ?? 0.5) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e else { return }
                 self.painter.pressed = nil
                 self.runtime.perform(action: action, on: e, directInput: true)
@@ -1184,7 +1186,7 @@ final class Screen: LoomRuntimeDelegate {
 
     func accessNodes() -> [Access.Node] {
         Access(screen: self, type: type, field: painter.field, texts: painter.texts, place: { self.window($0).then(self.placement) },
-               embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
+               embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }, busy: isBusy).nodes(runtime.root)
     }
 
     func release(except screen: Screen) {

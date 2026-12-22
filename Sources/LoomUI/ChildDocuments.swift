@@ -49,7 +49,7 @@ public final class LoomChildDocument {
 
 struct LoomPendingChildView {
     weak var element: Element?
-    let view: LoomView
+    let control: LoomChildDocumentControl
 }
 
 final class LoomChildDocumentControl: LoomNativeControl {
@@ -85,7 +85,10 @@ final class LoomChildDocumentControl: LoomNativeControl {
             if themeIdentity != nil { child.theme = theme }
             themeIdentity = theme.identity
         }
-        let next = element.style.embedState
+        write(element.style.embedState)
+    }
+
+    func write(_ next: Value) {
         guard next != state else { return }
         let previous = state
         state = next
@@ -129,8 +132,8 @@ extension LoomView {
 
     func makeChildDocumentControl(_ e: Element) -> LoomNativeControl? {
         guard let spec = childDocuments[e.style.image] else { return nil }
-        let child = pendingChildViews.removeValue(forKey: ObjectIdentifier(e)).flatMap { $0.element === e ? $0.view : nil } ?? spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState)
-        return LoomChildDocumentControl(child: child, state: e.style.embedState, spec: spec)
+        if let pending = pendingChildViews.removeValue(forKey: ObjectIdentifier(e)), pending.element === e { return pending.control }
+        return LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState), state: e.style.embedState, spec: spec)
     }
 
     func overflowingChildHit(_ point: NSPoint) -> NSView? {
@@ -153,16 +156,18 @@ extension LoomView {
     func measureChildDocument(_ e: Element, maxWidth: CGFloat) -> CGSize? {
         guard let spec = childDocuments[e.style.image] else { return nil }
         let id = ObjectIdentifier(e)
-        let child: LoomView
-        if let hosted = (natives[id] as? LoomChildDocumentControl)?.child {
-            child = hosted
+        let control: LoomChildDocumentControl
+        if let hosted = natives[id] as? LoomChildDocumentControl {
+            control = hosted
         } else if let pending = pendingChildViews[id], pending.element === e {
-            child = pending.view
+            control = pending.control
         } else {
             pendingChildViews = pendingChildViews.filter { $0.value.element != nil }
-            child = spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState)
-            pendingChildViews[id] = LoomPendingChildView(element: e, view: child)
+            control = LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState), state: e.style.embedState, spec: spec)
+            pendingChildViews[id] = LoomPendingChildView(element: e, control: control)
         }
+        control.write(e.style.embedState)
+        let child = control.child
         let width = maxWidth.isFinite ? maxWidth : 10_000
         return child.layoutEngine.size(child.runtime.root, CGSize(width: width, height: .infinity))
     }

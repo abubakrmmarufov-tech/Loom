@@ -19,7 +19,7 @@ kernel void lg_capture(texture2d<half, access::sample> src [[texture(0)]],
         float2 hi = float2(P[6], P[7]) - 0.5;
         v = src.sample(sPix, -float2(P[9], P[10]) + clamp(pos, lo, hi));
     } else {
-        float o = 0.25 * cpx;
+        float o = cpx == 3.0 ? 0.81649658 : 0.25 * cpx;
         float oy = P[8] > 0.5 ? -o : o;
         half4 acc = fma(src.sample(sPix, -float2(P[9], P[10]) + pos + float2(-o, oy)), half4(0.25h), half4(0.0h));
         acc = fma(src.sample(sPix, -float2(P[9], P[10]) + pos + float2(o, oy)), half4(0.25h), acc);

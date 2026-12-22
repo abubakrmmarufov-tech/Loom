@@ -763,6 +763,12 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
             self.documentLRU.removeAll { $0 == index }
             self.syncTabsBar()
         }
+        view.onSave = { [weak self] source in
+            guard let self else { return }
+            self.originalSources[index] = source
+            self.drafts[index] = nil
+            self.syncTabsBar()
+        }
         let cacheDocument = config.demoTools != nil || config.moduleResolver == nil
         view.onCompilation = { [weak self] view in
             guard let self, self.warm[index] === view else { return }

@@ -138,7 +138,26 @@ enum LoomLinkScanner {
 
     private static func atomEnd(_ units: [UInt16], from start: Int, before limit: Int) -> Int {
         var end = start
-        while end < limit, isHostUnit(units[end]) || units[end] == 45 || units[end] == 46 || units[end] == 95 { end += 1 }
+        var labelUsesHighScripts: Bool?
+        while end < limit {
+            let unit = units[end]
+            if unit == 46 {
+                labelUsesHighScripts = nil
+                end += 1
+                continue
+            }
+            if unit == 45 || unit == 95 {
+                end += 1
+                continue
+            }
+            guard isHostUnit(unit) else { break }
+            if !isDigit(unit) {
+                let usesHighScripts = unit >= 0x2E80
+                if let current = labelUsesHighScripts, current != usesHighScripts { break }
+                labelUsesHighScripts = usesHighScripts
+            }
+            end += 1
+        }
         return end
     }
 
@@ -158,13 +177,13 @@ enum LoomLinkScanner {
 
     private static func isHostUnit(_ unit: UInt16) -> Bool {
         if unit < 0x80 { return isASCIIAlphanumeric(unit) }
-        return unit < 0x2E80 && UnicodeScalar(unit)?.properties.isAlphabetic == true
+        return UnicodeScalar(unit)?.properties.isAlphabetic == true
     }
 
     private static func isMailUnit(_ unit: UInt16) -> Bool {
         switch unit {
         case 37, 38, 39, 43, 45, 46, 95: return true
-        default: return isHostUnit(unit)
+        default: return unit < 0x2E80 && isHostUnit(unit)
         }
     }
 

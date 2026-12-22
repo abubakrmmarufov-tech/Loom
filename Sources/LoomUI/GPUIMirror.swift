@@ -714,7 +714,14 @@ final class GPUIMirror {
         if let text = drawing as? GPUIText {
             emit(text, in: target, node.space.clip)
         } else if let scene = drawing as? GPUIFlatScene {
-            for part in scene.parts { emit(part, of: node, at: target.origin) }
+            let clip = node.space.clip.intersection(target)
+            guard !clip.isEmpty else { return }
+            var inner = node
+            inner.space.clip = clip
+            let draw = { for part in scene.parts { self.emit(part, of: inner, at: target.origin) } }
+            let scale = node.space.scale
+            let fits = !scene.needsClip && target.width >= scene.size.width * scale && target.height >= scene.size.height * scale
+            if fits || clip == node.space.clip { draw() } else { scoped(.pushClip(target, .zero), .popClip, draw) }
         }
     }
 
