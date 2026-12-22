@@ -556,7 +556,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
     func applyConfigVolumes(_ value: Value) {
         configValue = value
         let r: LoomRecord? = { if case let .record(r) = value { return r }; return nil }()
-        func num(_ k: String) -> Float { Float(r?[k]?.asDouble ?? 1) }
+        func num(_ k: String) -> Float { r?[k]?.asFiniteFloat ?? 1 }
         var s = session.settings
         s.master = clamp(num("volume"), 0, 1) * (overrides["master"] ?? 1)
         s.music = clamp(num("musicVolume"), 0, 1) * (overrides["music"] ?? 1)

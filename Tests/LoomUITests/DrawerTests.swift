@@ -92,6 +92,19 @@ import XCTest
         XCTAssertTrue(drawer.isClosing)
     }
 
+    func testAReopenedDrawerCanBeDismissedAgain() throws {
+        LoomDrawer.reducesMotion = { true }
+        let parent = makeParent()
+        let drawer = LoomDrawer(content: try page())
+        drawer.present(in: parent)
+        drawer.dismiss()
+        XCTAssertNil(drawer.view.superview)
+        drawer.present(in: parent)
+        XCTAssertFalse(drawer.isClosing)
+        drawer.dismiss()
+        XCTAssertNil(drawer.view.superview)
+    }
+
     func testDrawerLeavesTheScrimVisibleOutsideThePanel() throws {
         LoomDrawer.reducesMotion = { true }
         let parent = makeParent()

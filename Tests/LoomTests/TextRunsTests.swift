@@ -106,6 +106,14 @@ final class TextRunsTests: XCTestCase {
                              .record(["text": .string("X"), "underline": .bool(true)])])
     }
 
+    func testHostInsertionAtTheStartOfAReplacementIsKept() throws {
+        let edit = try XCTUnwrap(LoomTextEdits("abcd", marks: [
+            (NSRange(location: 1, length: 2), "X"), (NSRange(location: 1, length: 0), "+")
+        ]))
+        XCTAssertEqual(edit.text, "a+Xd")
+        XCTAssertEqual(edit.ranges, [NSRange(location: 2, length: 1), NSRange(location: 1, length: 1)])
+    }
+
     func testHostEditsMapByInputIndexAndRespectUTF8Limit() throws {
         let edit = try XCTUnwrap(LoomTextEdits("😀bc", marks: [
             (NSRange(location: 3, length: 1), nil), (NSRange(location: 1, length: 2), "x"),

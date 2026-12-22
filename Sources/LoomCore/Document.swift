@@ -286,8 +286,6 @@ public enum PropKey: UInt16, CaseIterable {
             return false
         case .flightSource, .flightTarget, .onFlight:
             return false
-        case .embedState:
-            return false
         case .symbol:
             return false
         case .changeOf, .onChangeOf:

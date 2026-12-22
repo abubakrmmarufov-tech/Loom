@@ -2061,7 +2061,7 @@ public final class TextSystem: TextMeasurer {
         var attrs = base.1
         attrs.apply(k, font: base.0)
         if usesNativeFont, k.lineLimit == 1, k.align == .start, !k.text.isEmpty,
-           k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline {
+           k.font.lineHeightBits == 0, k.spans.isNull, k.markdown.isEmpty, k.firstLineIndent == 0, !k.strike, !k.underline, !k.text.contains(where: \.isNewline) {
             let original: CTLine
             let source = natural ?? (width < .greatestFiniteMagnitude && !k.secret ? localNaturalBox(k, palette: theme.identity) : nil)
             if let source, let line = source.lines.first, source.key.text.utf8.elementsEqual(k.text.utf8) {
@@ -2168,7 +2168,7 @@ public final class TextSystem: TextMeasurer {
             }
         }
         var measuredLine: CTLine?
-        if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains("\n") {
+        if !exceedsWidth, quoteRanges.isEmpty, CGFloat(string.length) * base.0.pointSize * 0.12 <= width - firstLineIndent, !string.string.contains(where: \.isNewline) {
             let line: CTLine
             if CGFloat(string.length) * base.0.pointSize * 0.5 > width - firstLineIndent {
                 line = LoomTypesetter.Breaker(sharedTypesetter(), length: string.length).rest(at: 0)
@@ -2235,7 +2235,7 @@ public final class TextSystem: TextMeasurer {
         let breakWidth = k.truncation == TextKey.balance && limit == Int.max ? TextSystem.balancedWidth(breaker, width: width) : width
         var quoteBoxes: [TextQuote] = []
         if !quoteRanges.isEmpty {
-            let q = TextSystem.quotedLines(breaker, width: width, limit: limit, quotes: quoteRanges, lineHeight: lineHeight, spacing: spacing, truncation: Int(k.truncation), attrs: attrs, font: k.font, theme: theme)
+            let q = TextSystem.quotedLines(breaker, text: string.bridged, width: width, limit: limit, quotes: quoteRanges, lineHeight: lineHeight, spacing: spacing, truncation: Int(k.truncation), attrs: attrs, font: k.font, theme: theme)
             lines = q.lines
             origins = q.origins
             maxW = q.width
@@ -2263,7 +2263,8 @@ public final class TextSystem: TextMeasurer {
                         rest = breaker.rest(at: start)
                     }
                     truncationSource = rest
-                    line = LoomTypesetter.truncate(rest, maxWidth: lineWidth, truncation: k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end), token: {
+                    let mode: CTLineTruncationType = k.truncation == 1 ? .middle : (k.truncation == 2 ? .start : .end)
+                    func token() -> CTLine {
                         var tokenAttributes = attrs
                         if usesNativeFont && (!inks.isEmpty || nativeTruncationInk != nil) {
                             let ink: Int
@@ -2276,7 +2277,9 @@ public final class TextSystem: TextMeasurer {
                             tokenAttributes.setInk(ink, color: theme.color(inks[ink].ref, default: inks[ink].fallback))
                         }
                         return truncationToken(font: base.0, attributes: tokenAttributes)
-                    }, unfitted: { _ in breaker.line(at: start, count: count) }).line
+                    }
+                    line = LoomTypesetter.paragraphEndLine(string.bridged, from: start, maxWidth: lineWidth, truncation: mode, token: token)
+                        ?? LoomTypesetter.truncate(rest, maxWidth: lineWidth, truncation: mode, token: token, unfitted: { _ in breaker.line(at: start, count: count) }).line
                     truncated = true
                 } else {
                     line = breaker.line(at: start, count: count)

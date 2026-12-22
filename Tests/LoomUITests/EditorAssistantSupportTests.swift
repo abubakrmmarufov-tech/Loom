@@ -238,4 +238,24 @@ final class EditorAssistantSupportTests: XCTestCase {
         let saved = try reopen()
         XCTAssertTrue(saved.statusLineText.hasSuffix("· applied"), saved.statusLineText)
     }
+
+    func testBrowserReopensASavedDocumentWithItsStoredSource() throws {
+        var stored = source
+        let items = [
+            LoomEditorBrowserItem(title: "Alpha", subtitle: "alpha.loom", section: "First") {
+                LoomEditorConfiguration(title: "Alpha", source: stored, context: LoomUIContext(theme: .light, localize: { $0 }), save: { stored = $0 })
+            },
+        ]
+        let browser = LoomEditorBrowserView(items: items)
+        defer { browser.releaseAllEditors() }
+        let first = try XCTUnwrap(browser.editor)
+        first.replaceSource(in: NSRange(location: 0, length: 0), with: "// saved\n")
+        first.save()
+        XCTAssertTrue(stored.hasPrefix("// saved"))
+
+        stored = "// changed elsewhere\n" + source
+        browser.closeTab(at: 0)
+        browser.select(0)
+        XCTAssertEqual(browser.editor?.source, stored)
+    }
 }

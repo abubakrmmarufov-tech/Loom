@@ -63,6 +63,7 @@ extension LoomView {
         switch name {
         case "space", "return", "escape": return true
         case "left", "right": return e.kind == .slider || e.kind == .stepSlider
+        case "up", "down": return e.kind == .slider && e.style.vertical
         default: return false
         }
     }

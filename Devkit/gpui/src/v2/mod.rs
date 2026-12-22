@@ -1,11 +1,14 @@
 mod damage;
 mod frame;
+mod list;
 mod paint;
 
 use anyhow::{Context, Result, bail, ensure};
+use damage::Damage;
 use frame::{Resources, Texture};
 use gpui::{DevicePixels, Scene, Size, size};
 use gpui_renderer_metal::MetalRenderer;
+use list::List;
 use objc2_metal::MTLCommandBuffer;
 use objc2_quartz_core::CAMetalLayer;
 use safer_ffi::{layout::Opaque, prelude::*};
@@ -35,10 +38,11 @@ struct Surface {
     resources: Resources,
     cache: paint::Cache,
     scene: Scene,
-    last: Option<Vec<u8>>,
-    last_damage: damage::Damage,
-    needs_draw: bool,
-    headless_frame: Option<Vec<u8>>,
+    list: List,
+    spare: List,
+    painted: bool,
+    pending: Damage,
+    marks_damage: bool,
     meter: Arc<Meter>,
 }
 
@@ -79,10 +83,11 @@ impl Surface {
             resources: Default::default(),
             cache: Default::default(),
             scene: Scene::default(),
-            last: None,
-            last_damage: damage::Damage::Full,
-            needs_draw: true,
-            headless_frame: None,
+            list: List::default(),
+            spare: List::default(),
+            painted: false,
+            pending: Damage::Full,
+            marks_damage: std::env::var_os("LOOM_GPUI_DAMAGE").is_some_and(|v| v == "1"),
             meter: Default::default(),
         };
         surface.resize(w, h, scale)?;
@@ -97,96 +102,73 @@ impl Surface {
         self.viewport = dimensions(w, h)?;
         self.scale = scale;
         self.renderer.update_drawable_size(self.viewport);
-        self.last = None;
-        self.last_damage = damage::Damage::Full;
-        self.needs_draw = true;
-        self.headless_frame = None;
+        self.list.link(self.viewport, scale)?;
+        self.painted = false;
+        self.pending = Damage::Full;
         Ok(())
     }
 
     fn stage(&mut self, bytes: &[u8]) -> Result<()> {
-        let mut pending = None;
-        frame::parse(
-            frame::body(bytes)?,
+        let mut resources = None;
+        let start = std::time::Instant::now();
+        let runs = frame::read(
+            bytes,
+            &self.list,
+            &mut self.spare,
             &self.renderer,
             &self.resources,
-            &mut pending,
+            &mut resources,
         )?;
+        if self.spare.bytes() == self.list.bytes() {
+            self.list.sequence = self.spare.sequence;
+        } else {
+            self.spare.link(self.viewport, self.scale)?;
+            let damage = damage::between(&self.list, &self.spare, &runs, self.viewport);
+            std::mem::swap(&mut self.list, &mut self.spare);
+            self.pending = self.pending.join(damage, self.viewport);
+            self.painted = false;
+        }
+        self.meter.since(Track::Parse, start);
+        self.spare.clear();
         // Cache keys name resources by handle and generation, so new or
         // released resources never alias cached work and need no reset.
-        if let Some(resources) = pending {
+        if let Some(resources) = resources {
             self.resources = resources;
-            self.last = None;
-            self.last_damage = damage::Damage::Full;
-            self.needs_draw = true;
-            self.headless_frame = None;
         }
         Ok(())
     }
 
     fn prepare(&mut self, bytes: &[u8]) -> Result<()> {
-        let body = frame::body(bytes)?;
-        if self.last.as_deref() == Some(body) {
-            self.last_damage = damage::Damage::None;
+        self.stage(bytes)?;
+        if self.painted || self.pending == Damage::None {
             return Ok(());
         }
         #[cfg(has_effects)]
         self.cache.clear_gradient_damage();
-        let computed_damage = match self.last.as_deref() {
-            Some(prev) => damage::diff(
-                prev,
-                body,
-                self.viewport.width.0,
-                self.viewport.height.0,
-                self.scale,
-            ),
-            None => damage::Damage::Full,
-        };
-        let mut pending = None;
-        let start = std::time::Instant::now();
-        let items = frame::parse(body, &self.renderer, &self.resources, &mut pending)?;
-        self.meter.since(Track::Parse, start);
         let start = std::time::Instant::now();
         self.scene.clear();
         self.cache.begin(false);
-        let mut last = self.last.take().unwrap_or_default();
         paint::paint(
             &mut self.renderer,
             &mut self.scene,
             &mut self.cache,
             self.viewport,
             self.scale,
-            &items,
+            &self.list.records(),
         )?;
         self.scene.finish();
         self.meter.since(Track::Paint, start);
-        if let Some(resources) = pending {
-            self.resources = resources;
-            self.last_damage = damage::Damage::Full;
-            self.needs_draw = true;
-        } else {
-            self.last_damage = computed_damage;
-            #[cfg(has_effects)]
-            {
-                self.last_damage = damage::include_logical_rects(
-                    self.last_damage,
-                    self.cache.gradient_damage(),
-                    self.viewport.width.0,
-                    self.viewport.height.0,
-                );
-            }
-            if self.last_damage != damage::Damage::None {
-                self.needs_draw = true;
-            }
-            last.clear();
-            last.extend_from_slice(body);
-            self.last = Some(last);
+        self.painted = true;
+        #[cfg(has_effects)]
+        {
+            let placements = self.cache.gradient_damage();
+            self.pending = damage::include(self.pending, placements, self.viewport);
         }
         Ok(())
     }
 
     fn draw_if_needed(&mut self) {
-        if !self.needs_draw && self.last_damage == damage::Damage::None {
+        if self.pending == Damage::None {
             self.renderer.observer = None;
             return;
         }
@@ -212,55 +194,61 @@ impl Surface {
                 observer(event);
             }
         }));
+        if self.marks_damage {
+            self.mark_damage();
+        }
         self.renderer
-            .draw_damaged(&self.scene, self.present_damage());
-        self.needs_draw = !encoded.load(Ordering::Acquire);
+            .draw_damaged(&self.scene, self.pending_bounds());
+        self.pending = if encoded.load(Ordering::Acquire) {
+            Damage::None
+        } else {
+            Damage::Full
+        };
     }
 
-    fn present_damage(&self) -> Option<gpui::Bounds<DevicePixels>> {
-        match self.last_damage {
-            damage::Damage::Rect(rect) => Some(rect),
-            damage::Damage::None | damage::Damage::Full => None,
+    fn mark_damage(&mut self) {
+        let (area, color) = match self.pending {
+            Damage::Rect(rect) => (rect, 0x00c853ff),
+            Damage::None | Damage::Full => (
+                gpui::Bounds::new(Default::default(), self.viewport),
+                0xff1744ff,
+            ),
+        };
+        let bounds = area.map(|v| gpui::ScaledPixels(v.0 as f32));
+        let color = gpui::rgba(color);
+        self.scene.insert_primitive(gpui::Quad {
+            order: 0,
+            bounds,
+            content_mask: gpui::ContentMask { bounds },
+            background: color.opacity(0.12).into(),
+            border_color: color.into(),
+            border_widths: gpui::Edges::all(gpui::ScaledPixels(2. * self.scale)),
+            border_style: Default::default(),
+            corner_radii: Default::default(),
+        });
+        self.scene.finish();
+        self.painted = false;
+        self.pending = Damage::Full;
+    }
+
+    fn pending_bounds(&self) -> Option<gpui::Bounds<DevicePixels>> {
+        match self.pending {
+            Damage::Rect(rect) => Some(rect),
+            Damage::None | Damage::Full => None,
         }
     }
 
     fn read(&mut self, bytes: &[u8]) -> Result<Vec<u8>> {
         self.prepare(bytes)?;
-        let body = frame::body(bytes)?;
-        let mut kind = match self.headless_frame.as_deref() {
-            Some(prev) if prev == body => damage::Damage::None,
-            Some(prev) => damage::diff(
-                prev,
-                body,
-                self.viewport.width.0,
-                self.viewport.height.0,
-                self.scale,
-            ),
-            None => damage::Damage::Full,
-        };
-        #[cfg(has_effects)]
-        {
-            kind = damage::include_logical_rects(
-                kind,
-                self.cache.gradient_damage(),
-                self.viewport.width.0,
-                self.viewport.height.0,
-            );
+        if self.pending != Damage::None {
+            let damage = self.pending_bounds();
+            let command_buffer =
+                self.renderer
+                    .render_scene_damaged(&self.scene, self.viewport, damage)?;
+            command_buffer.waitUntilCompleted();
+            self.pending = Damage::None;
         }
-        if kind == damage::Damage::None {
-            return Ok(self.renderer.read_headless_image()?.into_bytes());
-        }
-        let damage = match kind {
-            damage::Damage::Rect(rect) => Some(rect),
-            damage::Damage::None | damage::Damage::Full => None,
-        };
-        let command_buffer =
-            self.renderer
-                .render_scene_damaged(&self.scene, self.viewport, damage)?;
-        command_buffer.waitUntilCompleted();
-        let pixels = self.renderer.read_headless_image()?.into_bytes();
-        self.headless_frame = Some(body.to_vec());
-        Ok(pixels)
+        Ok(self.renderer.read_headless_image()?.into_bytes())
     }
 }
 
@@ -447,9 +435,7 @@ mod live {
                 EVENTS.lock().unwrap().extend(record);
             }));
             surface.prepare(&frame)?;
-            surface
-                .renderer
-                .draw_damaged(&surface.scene, surface.present_damage());
+            surface.draw_if_needed();
             Ok(())
         });
         if ok {

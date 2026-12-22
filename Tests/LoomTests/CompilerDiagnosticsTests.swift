@@ -12,6 +12,15 @@ final class CompilerDiagnosticsTests: XCTestCase {
         }
     }
 
+    func testDuplicateAssetAndShaderDeclarationsAreReportedAtTheDeclaration() {
+        for declaration in ["voxels a(1)", "pixels a(1)", "shader a \"\"\"\nx\n\"\"\""] {
+            let second = declaration.components(separatedBy: "\n").count + 1
+            let error = compileError(declaration + "\n" + declaration + "\nText(\"x\")")
+            XCTAssertEqual(error?.line, second, "\(declaration): \(error?.message ?? "")")
+            XCTAssertEqual(error?.column, 8, declaration)
+        }
+    }
+
     func testSyntaxErrorInActionFuncBodyIsReportedWhereItIs() {
         let error = compileError("""
         state n = 0
@@ -603,5 +612,14 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(location("func call(f: fn, x: number) =\n  f(x) + missingName", "Text(str(call(y => y, 1)))"), "/modules/n.loom:2")
         XCTAssertEqual(location("component Head(item) { Text(item.name) }", "Head(item: [\"name\": missingName])"), "screen:2")
         XCTAssertEqual(location("component Head(items) { Text(items[0]) }", "Head(items: [missingName])"), "screen:2")
+    }
+
+    func testLongChainsOfPureReturnsAreRefused() {
+        let chain = (0..<20_000).map { "  if x == \($0) { return \($0) }\n" }.joined()
+        XCTAssertThrowsError(try LoomCompiler.compile("func f(x) {\n" + chain + "  return 0\n}\nText(str(f(1)))")) { error in
+            XCTAssertEqual((error as? CompileError)?.message, "more than 1024 chained returns in one function")
+        }
+        let short = (0..<200).map { "  if x == \($0) { return \($0) }\n" }.joined()
+        XCTAssertNoThrow(try LoomCompiler.compile("func f(x) {\n" + short + "  return 0\n}\nText(str(f(1)))"))
     }
 }

@@ -25,6 +25,19 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         return folder
     }
 
+    func testNonNumericOptionValuesAreRejected() throws {
+        let folder = try workspace()
+        try write("a.loom", "Text(\"Ready\")", to: folder)
+        let cli = LoomDeveloperCommand(currentDirectory: folder)
+        for args in [["validate", "a.loom", "--width", "wide"], ["validate", "a.loom", "--inset", "8pt"],
+                     ["query", "a.loom", "kind=text", "--tokens", "many"], ["tree", "a.loom", "--tokens", "1.5"],
+                     ["record", "a.loom", "--step", "last"]] {
+            let result = cli.run(args)
+            XCTAssertFalse(result.ok, args.joined(separator: " "))
+            XCTAssertTrue(result.message.contains("takes"), result.message)
+        }
+    }
+
     func testCheckRejectsRepositoryWithoutScreens() throws {
         let folder = try workspace()
         let cli = LoomDeveloperCommand(currentDirectory: folder)

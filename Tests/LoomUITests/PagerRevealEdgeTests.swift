@@ -103,6 +103,13 @@ final class PagerRevealEdgeTests: XCTestCase {
         XCTAssertEqual(edge.runtime.value(of: "page")?.asInt, 0)
     }
 
+    func testADisabledRevealRowLeavesTheSwipeToThePager() throws {
+        let view = try make(source(edge: "").replacingOccurrences(of: "emit(\"reveal\", i, action) }", with: "emit(\"reveal\", i, action) }.disabled(true)"))
+        swipe(view, at: middle)
+        XCTAssertFalse(view.isRevealActive)
+        XCTAssertEqual(view.runtime.value(of: "page")?.asInt, 1)
+    }
+
     func testTheEdgeFollowsState() throws {
         let view = try make("state w = 60\n" + source(edge: ", edge: w"))
         swipe(view, at: middle)

@@ -186,6 +186,26 @@ final class ModalPresentationTests: XCTestCase {
         XCTAssertEqual(progressEscapes, 1)
     }
 
+    func testEscapeGoesToTheInputMethodWhileComposing() {
+        let w = window()
+        defer { w.close() }
+        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let modal = LoomModalView.present(field, size: field.frame.size, in: w.contentView!, style: style, animated: false)
+        defer { modal.close(.noneDelayed(0)) }
+        var escapes = 0
+        modal.onEscape = {
+            escapes += 1
+            return true
+        }
+        XCTAssertTrue(w.makeFirstResponder(field))
+        field.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertFalse(modal.routeKey(53))
+        XCTAssertEqual(escapes, 0)
+        field.unmarkText()
+        XCTAssertTrue(modal.routeKey(53))
+        XCTAssertEqual(escapes, 1)
+    }
+
     func testRedirectMouseAfterClosingDismissesWithoutConsumingTheKey() {
         let w = window()
         w.orderFront(nil)

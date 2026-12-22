@@ -146,6 +146,25 @@ final class LayoutDirectionTests: XCTestCase {
         XCTAssertEqual(divider.style.logicalPadding, Insets(trailing: 10))
     }
 
+    func testPerSideBordersKeepTheirLeadingAndTrailingSides() throws {
+        let source = """
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().frame(width: 30, height: 10).border(.red, leading: 2).id("q")
+            Rect().frame(width: 30, height: 10).border(.red, leading: 2).flipsForRightToLeft().id("f")
+        }
+        """
+        func bar(_ view: LoomView, _ id: String) throws -> CGRect {
+            let layer = try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer)
+            let border = try XCTUnwrap(layer.sublayers?.compactMap { $0 as? LoomBorderLayer }.first)
+            return try XCTUnwrap(border.path).boundingBoxOfPath
+        }
+        let ltr = try view(source, rtl: false)
+        XCTAssertEqual(try bar(ltr, "q"), CGRect(x: 0, y: 0, width: 2, height: 10))
+        let rtl = try view(source, rtl: true)
+        XCTAssertEqual(try bar(rtl, "q"), CGRect(x: 28, y: 0, width: 2, height: 10))
+        XCTAssertEqual(try bar(rtl, "f"), CGRect(x: 0, y: 0, width: 2, height: 10))
+    }
+
     func testTogglesMirrorTheirKnobInRightToLeft() throws {
         let source = """
         VStack(alignment: .leading, spacing: 0) {

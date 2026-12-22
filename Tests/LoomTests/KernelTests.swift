@@ -62,6 +62,16 @@ final class KernelTests: XCTestCase {
         }
     }
 
+    func testMinAndMaxSkipNilInEitherPosition() throws {
+        let doc = try LoomCompiler.compile("""
+        state out = [min(nil, 2), min(2, nil), max(nil, 2), min([nil, 3, 2]), max([nil, 2, 3])]
+        VStack { Text("x") }
+        """)
+        let rt = LoomRuntime(document: doc, trust: .app)
+        _ = rt.flush()
+        XCTAssertEqual(rt.value(of: "out"), .list([.int(2), .int(2), .int(2), .int(2), .int(3)]))
+    }
+
     func compare(speculate: Bool) throws {
         let doc = try LoomCompiler.compile(KernelTests.source)
         let rt = LoomRuntime(document: doc, trust: .app)

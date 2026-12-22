@@ -204,7 +204,7 @@ A visual shift that does not affect layout. Taps, hover, menus, drags, tooltips 
 
 In a right-to-left interface (the host sets the view's `userInterfaceLayoutDirection`, or a scenario's `"direction": "rtl"`) the horizontal axis mirrors. Write documents in leading and trailing terms; the engine flips them. Glyphs never mirror. A left-to-right interface lays out exactly as before, at the same speed.
 
-- An `HStack`, `Grid`, `Wrap` and a horizontal `List` run from the right; `leading`/`trailing` alignment, padding, margins, `alignSelf` and `offset(x:)` flip; `x` keyframes and the `slideLeading` appearance come from the right.
+- An `HStack`, `Grid`, `Wrap` and a horizontal `List` run from the right; `leading`/`trailing` alignment, padding, margins, per-side borders, `alignSelf` and `offset(x:)` flip; `x` keyframes and the `slideLeading` appearance come from the right.
 - `Text` aligned `.leading` (the default) aligns right and `.trailing` aligns left; `.natural` keeps following each line's own script.
 - A horizontal `ScrollView` starts at its trailing (right) edge. A `Pager` puts its first page on the right: the next page comes from the left, a swipe to the right shows it, and `onPage` positions stay logical.
 - A horizontal `Slider` and a `StepSlider` fill from the right, and clicks, drags and the arrow keys follow what is on screen (Left raises a mirrored slider); a step slider's titles still read normally. Keep a media timeline or scrubber left to right with `layoutDirection(.leftToRight)`. A vertical `Slider` does not change.

@@ -151,6 +151,7 @@ final class LoomShimmerMask: CAGradientLayer {
         a.toValue = [1.0, 1.3, 1.6]
         a.duration = 1.6
         a.repeatCount = .infinity
+        a.isRemovedOnCompletion = false
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         add(a, forKey: LoomShimmerMask.animationKey)
     }
@@ -418,6 +419,7 @@ final class LoomPendingMask: CAGradientLayer {
         a.isAdditive = true
         a.duration = max(0.05, min(60, sweep.period))
         a.repeatCount = .infinity
+        a.isRemovedOnCompletion = false
         a.timingFunction = CAMediaTimingFunction(name: sweep.curve)
         add(a, forKey: LoomPendingMask.animationKey)
     }

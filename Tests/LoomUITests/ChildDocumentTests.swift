@@ -127,6 +127,34 @@ final class ChildDocumentTests: XCTestCase {
         XCTAssertTrue(view.pendingChildViews.isEmpty)
     }
 
+    func testAChildWithoutAHeightIsMeasuredAgainWhenItsStateChanges() throws {
+        let doc = try LoomCompiler.compile("""
+        state name = "A"
+        VStack(spacing: 0) { Media("wallet.card", state: ["title": name]).fillWidth().id("card"); Text("below").id("below") }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
+        view.childDocuments["wallet.card"] = LoomChildDocument(document: try LoomCompiler.compile("""
+        state title = ""
+        VStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()
+        """))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        windows.append(window)
+        view.updateNow()
+        let child = try XCTUnwrap(view.childView(id: "card"))
+        let below = try XCTUnwrap(view.element(id: "below"))
+        let height = child.frame.height
+        view.runtime.set("name", .string(String(repeating: "wrapping title ", count: 12)))
+        view.updateNow()
+        XCTAssertGreaterThan(child.frame.height, height)
+        XCTAssertEqual(view.unposedFrameInRoot(below).minY, child.convert(child.bounds, to: view).maxY, accuracy: 0.5)
+        view.runtime.set("name", .string("A"))
+        view.updateNow()
+        XCTAssertEqual(child.frame.height, height, accuracy: 0.5)
+        XCTAssertEqual(view.unposedFrameInRoot(below).minY, child.convert(child.bounds, to: view).maxY, accuracy: 0.5)
+    }
+
     private func makeHost(_ source: String, configure: (LoomChildDocument) -> Void) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
         let spec = LoomChildDocument(document: try LoomCompiler.compile("""

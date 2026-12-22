@@ -426,7 +426,7 @@ impl Cache {
     /// style, transform or clip change.
     #[cfg(has_paths)]
     pub(super) fn path(&mut self, item: &Record, state: State) -> Result<Option<gpui::PaintedPath>> {
-        let commands = item.path.as_ref().unwrap();
+        let commands = item.path.unwrap();
         let m = state.matrix;
         let affine = [m.sx, m.ky, m.kx, m.sy, m.tx, m.ty];
         let mask = state.mask();

@@ -13,7 +13,12 @@ struct Parser {
     static let environmentFields: Set<String> = ["rtl", "reduceMotion", "reduceTransparency"]
     var depth = 0
     static let maxDepth = 128
+    static let maxReturnChain = 1024
+    var returnChain = 0
+    var returnChainTooLong = false
     static let gameAssetKeywords: Set<String> = ["pixels", "tilemap", "spritesheet"]
+    static let maxConditionalChain = 1024
+    var conditionalChain = 0
 
     mutating func enter() throws {
         depth += 1
@@ -113,7 +118,7 @@ struct Parser {
                     if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
                 }
                 next()
-                guard !f.voxels.contains(where: { $0.name == name }) else { throw error("voxels \(name) is declared twice") }
+                guard !f.voxels.contains(where: { $0.name == name }) else { throw CompileError(message: "voxels \(name) is declared twice", line: l.line, column: l.column) }
                 f.voxels.append((name, args, l))
             } else if case let .ident(keyword) = tok.kind, Parser.gameAssetKeywords.contains(keyword), case .ident = tokens[min(p + 1, tokens.count - 1)].kind, isSymbol("(", at: 2) {
                 next()
@@ -128,7 +133,7 @@ struct Parser {
                     if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
                 }
                 next()
-                guard !f.gameAssets.contains(where: { $0.keyword == keyword && $0.name == name }) else { throw error("\(keyword) \(name) is declared twice") }
+                guard !f.gameAssets.contains(where: { $0.keyword == keyword && $0.name == name }) else { throw CompileError(message: "\(keyword) \(name) is declared twice", line: l.line, column: l.column) }
                 f.gameAssets.append((keyword, name, args, l))
             } else if isIdent("import") {
                 next()
@@ -177,11 +182,12 @@ struct Parser {
             } else if isIdent("shader"), case .ident = tokens[min(p + 1, tokens.count - 1)].kind {
                 var l = loc
                 next()
+                let declaration = loc
                 let name = try ident()
                 guard case let .string(source) = tok.kind else { throw error("expected \"\"\" Metal source \"\"\" after shader \(name)") }
                 l.line = tok.contentLine
                 next()
-                guard !f.shaders.contains(where: { $0.name == name }) else { throw error("shader \(name) is declared twice") }
+                guard !f.shaders.contains(where: { $0.name == name }) else { throw CompileError(message: "shader \(name) is declared twice", line: declaration.line, column: declaration.column) }
                 f.shaders.append((name, source, l))
             } else if isIdent("component") {
                 next()
@@ -281,6 +287,7 @@ struct Parser {
                 f.functions.append((name, params, pureBlock.body, l))
                 return
             } catch let failure as CompileError {
+                if returnChainTooLong { throw failure }
                 pureFailure = failure
             }
             p = savedP
@@ -364,6 +371,12 @@ struct Parser {
     }
 
     mutating func pureReturns() throws -> ExprAST {
+        returnChain += 1
+        defer { returnChain -= 1 }
+        if returnChain > Parser.maxReturnChain {
+            returnChainTooLong = true
+            throw error("more than \(Parser.maxReturnChain) chained returns in one function")
+        }
         if isIdent("return") {
             next()
             return try expr()
@@ -775,6 +788,9 @@ struct Parser {
     mutating func expr() throws -> ExprAST {
         let c = try binary(0)
         if consume("?") {
+            conditionalChain += 1
+            defer { conditionalChain -= 1 }
+            guard conditionalChain <= Parser.maxConditionalChain else { throw error("more than \(Parser.maxConditionalChain) chained conditionals in one expression") }
             let a = try expr()
             try expect(":")
             let b = try expr()

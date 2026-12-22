@@ -30,6 +30,7 @@ struct Input {
 struct Pending {
     redraw: bool,
     quit: bool,
+    paste: bool,
     wake: Option<f64>,
     copy: Option<String>,
     url: Option<String>,
@@ -154,7 +155,18 @@ fn button(b: MouseButton) -> u32 {
     }
 }
 
+fn paste(cx: &mut App) {
+    if let Some(paste) = PASTE.get() {
+        paste();
+    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        field::paste(&text);
+    }
+}
+
 pub fn settle(window: &mut Window, cx: &mut App) {
+    if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
+        paste(cx);
+    }
     field::attend(window, cx);
     let pending = PENDING.take();
     if let Some(text) = pending.copy {
@@ -230,11 +242,7 @@ impl Render for Screen {
                     return;
                 }
                 if command && key == "v" {
-                    if let Some(paste) = PASTE.get() {
-                        paste();
-                    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        field::paste(&text);
-                    }
+                    paste(cx);
                 } else if let Some(at) = NAMED.iter().position(|n| *n == key).filter(|at| command || *at < 13) {
                     input(|h| (h.key)(0, at as u32, mask(modifiers)));
                 } else {
@@ -662,6 +670,11 @@ pub fn loom_host_wake(seconds: f64) {
 #[ffi_export]
 pub fn loom_host_on_paste(paste: extern "C" fn()) {
     PASTE.set(Some(paste));
+}
+
+#[ffi_export]
+pub fn loom_host_paste() {
+    PENDING.with_borrow_mut(|p| p.paste = true);
 }
 
 #[ffi_export]

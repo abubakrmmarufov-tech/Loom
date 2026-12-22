@@ -45,7 +45,7 @@ fn path_bounds(item: &Record) -> Rect {
         0.
     };
     let mut bounds = Rect::default();
-    for cmd in item.path.as_ref().unwrap().as_chunks::<28>().0 {
+    for cmd in item.path.unwrap().as_chunks::<28>().0 {
         let n = match word(cmd, 0) {
             0 | 1 => 1,
             2 => 2,

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum MetalGlassPathSDF {
-    public static let normalSigmaPoints = 1.5
+    public static let normalSigmaPixels = 3.2
     public static let threshold: Float = 0.5
 
     public static let marginTable: [(t: Double, margin: Double)] = [
@@ -33,6 +33,75 @@ public enum MetalGlassPathSDF {
         let x0 = (box[0] - g).rounded(.down), y0 = (box[1] - g).rounded(.down)
         let x1 = (box[0] + box[2] + g).rounded(.up), y1 = (box[1] + box[3] + g).rounded(.up)
         return [x0, y0, x1 - x0, y1 - y0]
+    }
+
+    public enum Step: Equatable {
+        case move([Double])
+        case line([Double])
+        case quad([Double], [Double])
+        case cubic([Double], [Double], [Double])
+        case close
+    }
+
+    public static let segmentLimit = 2048
+    public static let coordinateLimit = 1e6
+    public static let workLimit = 200_000_000
+
+    public static func usable(_ values: [Double]) -> Bool { values.allSatisfy { abs($0) <= coordinateLimit } }
+
+    public static func pixelSize(width: Double, height: Double, scale: Double) -> (width: Int, height: Int)? {
+        let w = (width * scale).rounded(), h = (height * scale).rounded()
+        guard w > 2, h > 2, w <= 4096, h <= 4096 else { return nil }
+        return (Int(w), Int(h))
+    }
+
+    public static func affordable(width: Int, height: Int, segments: Int) -> Bool { width * height * segments <= workLimit }
+
+    public static func segments(_ steps: [Step], tolerance: Double = 0.02) -> [Float]? {
+        var out: [Float] = []
+        var start = [0.0, 0.0], at: [Double]?
+        func line(to p: [Double]) -> Bool {
+            guard usable(p), out.count < segmentLimit * 4 else { return false }
+            if let from = at, p != from { out += [Float(from[0]), Float(from[1]), Float(p[0]), Float(p[1])] }
+            at = p
+            return true
+        }
+        func bend(_ a: [Double], _ b: [Double], _ c: [Double]) -> Double { hypot(a[0] - 2 * b[0] + c[0], a[1] - 2 * b[1] + c[1]) }
+        func curve(_ deviation: Double, _ point: (Double) -> [Double]) -> Bool {
+            let count = (deviation / tolerance).squareRoot().rounded(.up)
+            guard count <= Double(segmentLimit) else { return false }
+            let n = max(1, Int(count))
+            return (1...n).allSatisfy { line(to: point(Double($0) / Double(n))) }
+        }
+        for step in steps {
+            var drawn = true
+            switch step {
+            case let .move(p):
+                if at != nil { drawn = line(to: start) }
+                drawn = drawn && usable(p)
+                start = p
+                at = p
+            case let .line(p):
+                if at != nil { drawn = line(to: p) }
+            case let .quad(b, c):
+                guard let a = at else { continue }
+                drawn = usable(b + c) && curve(bend(a, b, c) / 4) { t in
+                    let u = 1 - t
+                    return [0, 1].map { u * u * a[$0] + 2 * u * t * b[$0] + t * t * c[$0] }
+                }
+            case let .cubic(b, c, d):
+                guard let a = at else { continue }
+                drawn = usable(b + c + d) && curve(max(bend(a, b, c), bend(b, c, d)) * 0.75) { t in
+                    let u = 1 - t
+                    return [0, 1].map { u * u * u * a[$0] + 3 * u * u * t * b[$0] + 3 * u * t * t * c[$0] + t * t * t * d[$0] }
+                }
+            case .close:
+                if at != nil { drawn = line(to: start) }
+            }
+            if !drawn { return nil }
+        }
+        if at != nil, !line(to: start) { return nil }
+        return out.isEmpty ? nil : out
     }
 
     public static func jumps(width: Int, height: Int) -> [Int] {

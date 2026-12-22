@@ -15,6 +15,14 @@ private final class NamedSource: LoomImageSource {
     }
 }
 
+private final class ThumbSource: LoomImageSource {
+    func handles(_ name: String) -> Bool { true }
+    func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? { nil }
+    func drawsRowThumbInWindowSpace(_ name: String) -> Bool { true }
+    func contentIdentity(_ name: String) -> String { "same" }
+    func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage? { PickedImagesTests.image() }
+}
+
 final class PickedImagesTests: XCTestCase {
     override class func setUp() {
         super.setUp()
@@ -67,6 +75,17 @@ final class PickedImagesTests: XCTestCase {
         XCTAssertNil(delivered)
         _ = store.loadImage("peer:1", size: CGSize(width: 10, height: 10), scale: 2, options: LoomImageOptions()) { _, _ in }
         XCTAssertEqual(fallback.loads, ["peer:1"])
+    }
+
+    func testThumbnailsAndIdentityComeFromTheFallback() {
+        let store = LoomPickedImages(fallback: ThumbSource())
+        XCTAssertTrue(store.drawsRowThumbInWindowSpace("peer:1"))
+        XCTAssertEqual(store.contentIdentity("peer:1"), "same")
+        XCTAssertNotNil(store.thumbnailImage("peer:1", size: CGSize(width: 10, height: 10), scale: 2))
+        let name = store.add(Self.image())
+        XCTAssertFalse(store.drawsRowThumbInWindowSpace(name))
+        XCTAssertEqual(store.contentIdentity(name), name)
+        XCTAssertNil(store.thumbnailImage(name, size: CGSize(width: 10, height: 10), scale: 2))
     }
 
     func testPickedImagesAreFreedWithTheScreen() throws {

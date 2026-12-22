@@ -23,6 +23,16 @@ extension LoomView {
             renderer.collectsCreated = true
             pauseRepeatingLayers()
         }
+        for layer in inactivePausedLayers.allObjects { LoomView.removeStalledAnimations(in: layer) }
+    }
+
+    private static func removeStalledAnimations(in layer: CALayer) {
+        for key in layer.animationKeys() ?? [] {
+            guard let a = layer.animation(forKey: key), !repeatsForever(a), a.isRemovedOnCompletion || key.hasPrefix("appear") || key.hasPrefix("retire") else { continue }
+            layer.removeAnimation(forKey: key)
+        }
+        for sub in layer.sublayers ?? [] { removeStalledAnimations(in: sub) }
+        if let mask = layer.mask { removeStalledAnimations(in: mask) }
     }
 
     func resetInactivePause() {
@@ -87,11 +97,11 @@ extension LoomView {
     }
 
     static func repeatsForever(_ layer: CALayer, keys: [String]) -> Bool {
-        for key in keys {
-            guard let a = layer.animation(forKey: key) else { continue }
-            if a.repeatCount == .infinity || a.repeatDuration == .infinity || a.repeatCount >= 1_000 { return true }
-        }
-        return false
+        keys.contains { key in layer.animation(forKey: key).map { repeatsForever($0) } ?? false }
+    }
+
+    private static func repeatsForever(_ a: CAAnimation) -> Bool {
+        a.repeatCount == .infinity || a.repeatDuration == .infinity || a.repeatCount >= 1_000
     }
 
     private static let pausedSpeedKey = "loomPausedSpeed"

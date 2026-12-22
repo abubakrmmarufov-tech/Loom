@@ -206,7 +206,7 @@ final class PieChartLayer: LoomLayer {
             for (i, v) in list.enumerated() {
                 guard case let .record(r) = v else { continue }
                 let id = r["id"].map { $0.text } ?? String(i)
-                let count = r["count"]?.asDouble.map { $0.isFinite ? Int(max(-9.2e18, min(9.2e18, $0))) : 0 } ?? 0
+                let count = r["count"]?.asDouble.map { $0.isFinite ? Int(max(0, min(9.2e18, $0))) : 0 } ?? 0
                 let color = theme.color(r["color"].flatMap { ColorRef($0) }, default: "accent")
                 m.items.append(Item(id: id, count: count, color: color, badge: r["badge"].flatMap { PieChartText.badge($0, theme: theme) }, particle: r["particle"]?.asString.flatMap { $0.isEmpty ? nil : theme.images?($0) }))
             }
@@ -271,7 +271,8 @@ final class PieChartLayer: LoomLayer {
             }
         }
         if previous.items.isEmpty, !model.items.isEmpty {
-            let mean = model.items.reduce(0) { $0 + $1.count } / model.items.count
+            let average = model.items.reduce(0) { $0 + CGFloat($1.count) } / CGFloat(model.items.count)
+            let mean = Int(min(9.2e18, average))
             for item in model.items { updated[item.id] = Count(value: mean, time: 0) }
         }
         let valid = Set(model.items.map { $0.id })
@@ -490,7 +491,7 @@ final class PieChartLayer: LoomLayer {
         let distance = hypot(center.x - point.x, center.y - point.y)
         if distance > radius || distance < innerRadius { return nil }
         let angle = atan2(center.y - point.y, center.x - point.x) + .pi
-        let total = CGFloat(model.items.reduce(0) { $0 + $1.count })
+        let total = model.items.reduce(0) { $0 + CGFloat($1.count) }
         var start = PieChartLayer.initialAngle
         for item in model.items {
             let end = start + 2 * .pi * (CGFloat(item.count) / total)
@@ -561,7 +562,7 @@ final class PieChartLayer: LoomLayer {
         let fraction = CGFloat.pi / 4
         let offset = diagramRadius / 2 + diagramRadius / 2 * (1 - fraction) + 15
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let total = CGFloat(model.items.reduce(0) { $0 + $1.count })
+        let total = model.items.reduce(0) { $0 + CGFloat($1.count) }
         var start = PieChartLayer.initialAngle
         for item in model.items {
             let end = start + 2 * .pi * (CGFloat(item.count) / total)
@@ -637,15 +638,14 @@ final class PieChartLayer: LoomLayer {
         let innerRadius = side / 5
         let baseRadius = side / 2 - model.strokeWidth - 8
         var visibleCount = 0
-        var totalCount = 0
+        var total: CGFloat = 0
         for item in model.items {
             let c = shown(item)
             if c > 0 {
                 visibleCount += 1
-                totalCount += c
+                total += CGFloat(c)
             }
         }
-        let total = CGFloat(totalCount)
         var start = PieChartLayer.initialAngle
         let stroke = model.stroke ?? CGColor(gray: 1, alpha: 1)
         let labelColor = model.labelColor ?? CGColor(gray: 1, alpha: 1)

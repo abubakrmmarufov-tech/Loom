@@ -255,7 +255,7 @@ public final class LoomCoreTextBackend: LoomTextBackend {
             let font = key.nativeFont ?? LoomTextMetrics.font(request.font, theme: theme)
             let metrics = LoomTypesetter.lineHeight(font)
             let breaker = LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(attributed.text), length: attributed.text.length)
-            let result = TextSystem.quotedLines(breaker, width: request.maxWidth, limit: request.lineLimit > 0 ? request.lineLimit : Int.max,
+            let result = TextSystem.quotedLines(breaker, text: attributed.text, width: request.maxWidth, limit: request.lineLimit > 0 ? request.lineLimit : Int.max,
                                                 quotes: quotes, lineHeight: metrics.height, spacing: metrics.spacing, truncation: Int(request.truncation.rawValue),
                                                 attrs: Style(font: font), font: request.font, theme: theme)
             boxes = result.boxes

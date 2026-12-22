@@ -467,10 +467,101 @@ extension MetalGlassTests {
         return b & 0x8000 != 0 ? -v : v
     }
 
-    func testJumpFloodFieldOfACircleIsItsSignedDistanceAndRadialNormal() throws {
+    func testPathFieldOfACircleIsItsExactDistanceClampedAtTheImageMargin() throws {
+        try checkCircleField(CGPath(ellipseIn: CGRect(x: 30, y: 30, width: 100, height: 100), transform: nil), accuracy: 0.05)
+    }
+
+    func testOutlinesPastTheSegmentLimitFallBackToTheJumpFlood() throws {
+        let points = (0..<3000).map { i -> CGPoint in
+            let a = Double(i) / 3000 * 2 * Double.pi
+            return CGPoint(x: 80 + 50 * cos(a), y: 80 + 50 * sin(a))
+        }
+        let path = CGMutablePath()
+        path.addLines(between: points)
+        path.closeSubpath()
+        XCTAssertNil(MetalGlassPathSDF.segments(LoomMetalGlassPipelines.steps(path, rect: CGRect(x: 0, y: 0, width: 160, height: 160))))
+        try checkCircleField(path, accuracy: 0.35)
+    }
+
+    private func fieldDistances(_ path: CGPath, side: Int) throws -> [Double]? {
+        let pipelines = try XCTUnwrap(LoomMetalGlassPipelines.shared)
+        let cb = try XCTUnwrap(pipelines.queue.makeCommandBuffer())
+        guard let field = pipelines.field(path, rect: CGRect(x: 0, y: 0, width: side, height: side), scale: 1, distances: (40, -40), commandBuffer: cb) else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: side, height: side, mipmapped: false)
+        d.storageMode = .shared
+        let copy = try XCTUnwrap(pipelines.device.makeTexture(descriptor: d))
+        XCTAssertTrue(pipelines.copy(cb, from: field, to: copy))
+        cb.commit()
+        cb.waitUntilCompleted()
+        XCTAssertNil(cb.error)
+        var raw = [UInt16](repeating: 0, count: side * side * 4)
+        copy.getBytes(&raw, bytesPerRow: side * 8, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
+        return (0..<(side * side)).map { Self.half(raw[$0 * 4]) }
+    }
+
+    func testOpenSubpathsFillAsCoreGraphicsFillsThem() throws {
+        try requireGPU()
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 10, y: 10))
+        path.addLine(to: CGPoint(x: 90, y: 14))
+        path.addLine(to: CGPoint(x: 50, y: 80))
+        path.move(to: CGPoint(x: 30, y: 90))
+        path.addQuadCurve(to: CGPoint(x: 110, y: 90), control: CGPoint(x: 70, y: 10))
+        path.addLine(to: CGPoint(x: 100, y: 120))
+        path.move(to: CGPoint(x: 5, y: 60))
+        path.addLine(to: CGPoint(x: 60, y: 100))
+        XCTAssertNotNil(MetalGlassPathSDF.segments(LoomMetalGlassPipelines.steps(path, rect: CGRect(x: 0, y: 0, width: 128, height: 128))))
+        let distances = try XCTUnwrap(fieldDistances(path, side: 128))
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 128, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.addPath(path)
+        ctx.fillPath()
+        let image = try XCTUnwrap(ctx.makeImage()?.dataProvider?.data as Data?)
+        var compared = 0
+        for i in 0..<(128 * 128) where abs(distances[i]) > 1.5 {
+            compared += 1
+            XCTAssertEqual(distances[i] < 0, image[i] > 127, "row \(i / 128) column \(i % 128)")
+        }
+        XCTAssertGreaterThan(compared, 12000)
+    }
+
+    func testHostileOutlinesNeitherTrapNorExceedTheWorkLimit() throws {
         try requireGPU()
         let pipelines = try XCTUnwrap(LoomMetalGlassPipelines.shared)
-        let path = CGPath(ellipseIn: CGRect(x: 30, y: 30, width: 100, height: 100), transform: nil)
+        let huge = CGMutablePath()
+        huge.move(to: .zero)
+        huge.addQuadCurve(to: CGPoint(x: 100, y: 100), control: CGPoint(x: 1e40, y: 0))
+        let many = CGMutablePath()
+        func rim(_ i: Double) -> CGPoint { CGPoint(x: 50 + 40 * cos(i / 5000 * 2 * Double.pi), y: 50 + 40 * sin(i / 5000 * 2 * Double.pi)) }
+        many.move(to: rim(0))
+        for i in 0..<5000 { many.addQuadCurve(to: rim(Double(i) + 1), control: rim(Double(i) + 0.5)) }
+        for path in [huge, many, CGMutablePath()] { _ = try fieldDistances(path, side: 100) }
+        for bad in [CGFloat.nan, .infinity, 1e40] {
+            let cb = try XCTUnwrap(pipelines.queue.makeCommandBuffer())
+            XCTAssertNil(pipelines.field(many, rect: CGRect(x: 0, y: 0, width: bad, height: 100), scale: 2, commandBuffer: cb))
+            XCTAssertNil(LoomMetalGlassGroup.pathShape(huge, bounds: CGRect(x: 0, y: 0, width: 100, height: 100), frame: CGRect(x: 0, y: 0, width: 100, height: 100)))
+            XCTAssertNil(pipelines.groupField([], rect: CGRect(x: bad, y: 0, width: 100, height: 100), smoothness: 0, clamp: 10, scale: 1, commandBuffer: cb))
+        }
+        let fan = CGMutablePath()
+        fan.addLines(between: (0..<2000).map { i in
+            let a = Double(i) / 2000 * 2 * Double.pi, r = i % 2 == 0 ? 1900.0 : 1500.0
+            return CGPoint(x: 2000 + r * cos(a), y: 2000 + r * sin(a))
+        })
+        fan.closeSubpath()
+        let rect = CGRect(x: 0, y: 0, width: 4000, height: 4000)
+        let segments = try XCTUnwrap(MetalGlassPathSDF.segments(LoomMetalGlassPipelines.steps(fan, rect: rect)))
+        XCTAssertFalse(MetalGlassPathSDF.affordable(width: 4000, height: 4000, segments: segments.count / 4))
+        let cb = try XCTUnwrap(pipelines.queue.makeCommandBuffer())
+        XCTAssertNotNil(pipelines.field(fan, rect: rect, scale: 1, commandBuffer: cb))
+        cb.commit()
+        cb.waitUntilCompleted()
+        XCTAssertNil(cb.error)
+    }
+
+    private func checkCircleField(_ path: CGPath, accuracy: Double) throws {
+        try requireGPU()
+        let pipelines = try XCTUnwrap(LoomMetalGlassPipelines.shared)
         let rect = CGRect(x: 0, y: 0, width: 160, height: 160)
         let cb = try XCTUnwrap(pipelines.queue.makeCommandBuffer())
         let field = try XCTUnwrap(pipelines.field(path, rect: rect, scale: 2, commandBuffer: cb))
@@ -491,7 +582,7 @@ extension MetalGlassTests {
         for (x, y) in [(80.25, 80.25), (80.25, 40.25), (140.25, 80.25), (80.25, 150.25), (110.25, 110.25)] {
             let s = sample(x, y)
             let dx = x - 80, dy = y - 80, r = (dx * dx + dy * dy).squareRoot()
-            XCTAssertEqual(s.d, r - 50, accuracy: 0.35, "\(x),\(y)")
+            XCTAssertEqual(s.d, min(r - 50, MetalGlassPathSDF.margin(m: 100)), accuracy: accuracy, "\(x),\(y)")
             if r > 5 {
                 XCTAssertEqual(s.nx, dx / r, accuracy: 0.05, "\(x),\(y)")
                 XCTAssertEqual(s.ny, dy / r, accuracy: 0.05, "\(x),\(y)")
@@ -605,6 +696,20 @@ extension MetalGlassTests {
         XCTAssertEqual(group.draws, before + 1)
     }
 
+    func testSegmentsFollowTheValueBackAfterATapOnTheSelectedSegment() {
+        let savedStills = LoomMetalGlass.stills
+        LoomMetalGlass.stills = true
+        defer { LoomMetalGlass.stills = savedStills }
+        let control = LoomGlassSegmentedControl(labels: ["One", "Two"], size: .extraLarge, selected: 0)
+        let point = CGPoint(x: control.layout.pillFrames[0].midX, y: 18)
+        control.press(at: point)
+        XCTAssertEqual(control.release(at: point), 0)
+        for selected in [1, 0] {
+            control.configure(labels: ["One", "Two"], size: .extraLarge, selected: selected, dark: false, key: true)
+            XCTAssertEqual(control.model.selected, selected)
+        }
+    }
+
     func testContentMovedByStateRedrawsTheIdleGlass() throws {
         try requireGPU()
         let savedStills = LoomMetalGlass.stills
@@ -677,6 +782,51 @@ extension MetalGlassTests {
         XCTAssertGreaterThan(draw(at: t + 6.2), 0)
         settle(at: t + 9)
         XCTAssertEqual(draw(at: t + 9.1), 0)
+    }
+
+    func testSharedCaptureDrawsEveryGlassAsItsOwnCaptureDoes() throws {
+        try requireGPU()
+        let savedStills = LoomMetalGlass.stills
+        LoomMetalGlass.stills = false
+        defer {
+            LoomMetalGlass.stills = savedStills
+            LoomMetalGlass.sharesCaptures = true
+        }
+        let source = """
+        state x = 0
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) { for i in range(20) key i { Rect().fill(i % 2 == 0 ? "#1E6FD9" : "#F2B705").frame(width: 20, height: 300) } }.offset(x: x)
+            ZStack { Text("Under") }.frame(width: 120, height: 80).glass(radius: 20).offset(x: 20, y: 20).id("a")
+            ZStack {}.frame(width: 120, height: 80).glass(radius: 20).offset(x: 150, y: 20).id("b")
+            ZStack {}.frame(width: 120, height: 80).glass(radius: 20).offset(x: 180, y: 110).id("c")
+            Rect().fill("#101010").frame(width: 60, height: 30).offset(x: 40, y: 200)
+            ZStack {}.frame(width: 120, height: 80).glass(radius: 20).offset(x: 20, y: 190).id("d")
+            ZStack {}.frame(width: 100, height: 60).glass(radius: 20).offset(x: 60, y: 60).id("e")
+            ZStack(alignment: .topLeading) { ZStack {}.frame(width: 120, height: 80).glass(radius: 20).offset(x: 30, y: 30).id("f") }.frame(width: 90, height: 80).clip().offset(x: 230, y: 180)
+            ZStack {}.frame(width: 90, height: 50).glass(radius: 20).offset(x: 300, y: 230).id("g")
+        }.frame(width: 400, height: 300)
+        """
+        func pictures(shared: Bool) throws -> (pictures: [Data], batched: Int) {
+            LoomMetalGlass.sharesCaptures = shared
+            let (view, window) = try self.view(source)
+            defer { window.close() }
+            let groups = try ["a", "b", "c", "d", "e", "f", "g"].map { try XCTUnwrap(layer(view, id: $0)?.surface?.metalGlass?.group) }
+            for x in [0, 7, 30] {
+                view.runtime.set("x", .int(x))
+                view.updateNow()
+                for _ in 0..<200 {
+                    let drawn = view.renderer.drawMetalGlass(still: false)
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                    if drawn == 0, groups.allSatisfy({ $0.inFlight == 0 }) { break }
+                }
+            }
+            let data = try groups.map { g in try XCTUnwrap(LoomShaders.readBack(try XCTUnwrap(g.latest?.texture))?.dataProvider?.data) as Data }
+            return (data, groups.filter { $0.contentKey != nil }.count)
+        }
+        let own = try pictures(shared: false), shared = try pictures(shared: true)
+        XCTAssertEqual(own.batched, 0)
+        XCTAssertEqual(shared.batched, 5)
+        for (i, name) in ["a", "b", "c", "d", "e", "f", "g"].enumerated() { XCTAssertEqual(own.pictures[i], shared.pictures[i], name) }
     }
 
     func testClipTrueMasksTheMetalOutputToTheShape() throws {

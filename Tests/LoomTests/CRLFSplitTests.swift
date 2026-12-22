@@ -30,6 +30,12 @@ final class CRLFSplitTests: XCTestCase {
         XCTAssertEqual(result?.asList?.compactMap { $0.asString.map { Data($0.utf8) } }, expected)
     }
 
+    func testSingleByteSeparatorCountsEmptyFieldsTowardsTheLimit() throws {
+        let admitted = String(repeating: " ", count: VM.collectionLimit - 1)
+        XCTAssertEqual(try split(admitted, " ")?.asList?.count, VM.collectionLimit)
+        XCTAssertEqual(try split(admitted + " ", " "), .null)
+    }
+
     func testCRLFSplitKeepsStringAndCollectionLimits() throws {
         let admitted = String(repeating: "\r\n", count: VM.collectionLimit - 1)
         XCTAssertEqual(try split(admitted)?.asList?.count, VM.collectionLimit)

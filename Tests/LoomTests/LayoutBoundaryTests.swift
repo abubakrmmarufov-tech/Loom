@@ -79,6 +79,42 @@ final class LayoutBoundaryTests: XCTestCase {
         XCTAssertEqual(aligned["first"]?.minY, -10)
     }
 
+    func testFlexibleChildrenStopAtTheirMaximumLength() throws {
+        let document = try LoomCompiler.compile("""
+        VStack(spacing: 0, alignment: .leading) {
+            HStack(spacing: 8) {
+                Rect().frame(height: 10, maxWidth: 100).grow().id("capped")
+                Rect().frame(height: 10).grow().id("rest")
+            }.frame(width: 400)
+            HStack {
+                Rect().frame(height: 10, maxWidth: 100).grow().id("alone")
+            }.frame(width: 400)
+            HStack(spacing: 0) {
+                Spacer().frame(maxWidth: 30)
+                Rect().frame(height: 10).grow().id("after")
+            }.frame(width: 400)
+            VStack(spacing: 0) {
+                Rect().frame(width: 10, maxHeight: 50).grow().id("top")
+                Rect().frame(width: 10).grow().id("bottom")
+            }.frame(height: 200)
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 400, height: 230))
+        func frame(_ id: String) throws -> CGRect {
+            try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame
+        }
+        XCTAssertEqual(try frame("capped").width, 100)
+        XCTAssertEqual(try frame("rest").minX, 108)
+        XCTAssertEqual(try frame("rest").width, 292)
+        XCTAssertEqual(try frame("alone").minX, 150)
+        XCTAssertEqual(try frame("alone").width, 100)
+        XCTAssertEqual(try frame("after").minX, 30)
+        XCTAssertEqual(try frame("after").width, 370)
+        XCTAssertEqual(try frame("top").height, 50)
+        XCTAssertEqual(try frame("bottom").height, 150)
+    }
+
     func testPixelSharesSplitFreeSpaceAtDevicePixels() throws {
         let document = try LoomCompiler.compile("""
         VStack(spacing: 0) {

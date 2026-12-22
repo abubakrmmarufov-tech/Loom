@@ -1,9 +1,12 @@
 use super::*;
+use list::{List, Run};
 use gpui::{
     AtlasKey, AtlasTile, FontId, GlyphId, Hsla, ImageFrame, Pixels, PlatformAtlas, RenderGlyphParams,
     RenderImage, RenderImageParams, rgba,
 };
 use std::{borrow::Cow, rc::Rc};
+
+pub(super) const KEEP: u32 = 32;
 
 pub(super) fn word(bytes: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap())
@@ -185,9 +188,9 @@ pub(super) struct Record<'a> {
     pub p: &'a [u8],
     pub end: usize,
     pub split: usize,
-    pub image: Option<Rc<Texture>>,
-    pub path: Option<Rc<[u8]>>,
-    pub text: Option<Rc<[Glyph]>>,
+    pub image: Option<&'a Rc<Texture>>,
+    pub path: Option<&'a Rc<[u8]>>,
+    pub text: Option<&'a Rc<[Glyph]>>,
 }
 
 pub(super) fn body(frame: &[u8]) -> Result<&[u8]> {
@@ -238,33 +241,31 @@ fn release<T: ?Sized>(map: &mut HashMap<u64, (u64, Rc<T>)>, p: &[u8]) {
     }
 }
 
-pub(super) fn parse<'a>(
-    mut bytes: &'a [u8],
+pub(super) fn read(
+    frame: &[u8],
+    list: &List,
+    next: &mut List,
     renderer: &MetalRenderer,
     resources: &Resources,
     pending: &mut Option<Resources>,
-) -> Result<Vec<Record<'a>>> {
-    let mut items: Vec<Record> = Vec::with_capacity((bytes.len() / 64).min(16384));
-    let mut stack = Vec::<usize>::new();
+) -> Result<Vec<Run>> {
+    let mut bytes = body(frame)?;
+    let mut runs = Vec::new();
+    next.clear();
+    next.sequence = wide(frame, 16);
     while !bytes.is_empty() {
-        ensure!(
-            bytes.len() >= 8 && items.len() < 500_000,
-            "invalid record count or header"
-        );
+        ensure!(bytes.len() >= 8, "invalid record header");
         let (op, len) = (word(bytes, 0), word(bytes, 4) as usize);
-        let p = bytes.get(8..len).context("truncated record")?;
+        let raw = bytes.get(..len).context("truncated record")?;
+        let p = raw.get(8..).context("truncated record")?;
         bytes = &bytes[len..];
-        let n = items.len();
-        let mut item = Record {
-            op,
-            p,
-            end: n,
-            split: 0,
-            image: None,
-            path: None,
-            text: None,
-        };
+        let (mut image, mut path, mut text) = (None, None, None);
         match (op, p.len()) {
+            (KEEP, 16) => {
+                ensure!(list.sequence == wide(p, 0), "kept records of another frame");
+                runs.push(next.keep(list, word(p, 8) as usize, word(p, 12) as usize)?);
+                continue;
+            }
             (3, 64) => {
                 check_floats(&p[..32])?;
                 check_floats(&p[36..40])?;
@@ -283,41 +284,17 @@ pub(super) fn parse<'a>(
             }
             (5, 68) => {
                 check_floats(&p[16..])?;
-                item.image = Some(lookup(&pending.as_ref().unwrap_or(resources).images, p)?);
+                image = Some(lookup(&pending.as_ref().unwrap_or(resources).images, p)?);
             }
             (6, len) if len >= 60 && len == 60 + 4 * word(p, 56) as usize => {
-                item.path = Some(lookup(&pending.as_ref().unwrap_or(resources).paths, p)?);
+                path = Some(lookup(&pending.as_ref().unwrap_or(resources).paths, p)?);
             }
             (21, 44) => {
                 check_floats(&p[16..])?;
-                item.text = Some(lookup(&pending.as_ref().unwrap_or(resources).texts, p)?);
+                text = Some(lookup(&pending.as_ref().unwrap_or(resources).texts, p)?);
             }
-            (7, 32) | (9, 4) | (11, 24) | (66, 0) => {
-                check_floats(p)?;
-                ensure!(stack.len() < 128, "group nesting");
-                stack.push(n);
-            }
-            (67, 0) => {
-                let start = *stack.last().context("orphan mask content")?;
-                ensure!(
-                    items[start].op == 66 && items[start].split == 0,
-                    "invalid mask"
-                );
-                items[start].split = n;
-            }
-            (8 | 10 | 12 | 68, 0) => {
-                let start = stack.pop().context("orphan pop")?;
-                let parent = &mut items[start];
-                ensure!(
-                    if op == 68 {
-                        parent.op == 66 && parent.split != 0
-                    } else {
-                        parent.op + 1 == op
-                    },
-                    "unbalanced group"
-                );
-                parent.end = n;
-            }
+            (7, 32) | (9, 4) | (11, 24) => check_floats(p)?,
+            (8 | 10 | 12 | 66..=68, 0) => {}
             (13, 28..) => {
                 let resources = pending.get_or_insert_with(|| resources.clone());
                 resources.uploads += 1;
@@ -400,8 +377,7 @@ pub(super) fn parse<'a>(
             }
             _ => bail!("invalid opcode {op} or record size {len}"),
         }
-        items.push(item);
+        next.push(op, raw, image, path, text)?;
     }
-    ensure!(stack.is_empty(), "missing pop");
-    Ok(items)
+    Ok(runs)
 }

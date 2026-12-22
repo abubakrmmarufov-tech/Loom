@@ -411,8 +411,7 @@ struct SVGBuilder {
         for decl in style.split(separator: ";") {
             guard let colon = decl.firstIndex(of: ":") else { continue }
             let key = decl[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            var value = decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
-            if value.hasSuffix("!important") { value = String(value.dropLast(10)).trimmingCharacters(in: .whitespaces) }
+            let value = SVGStyleSheet.stripImportant(decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)).value
             guard !key.isEmpty else { continue }
             out[key] = value
         }
@@ -911,7 +910,14 @@ struct SVGBuilder {
         } else {
             g.children = [target]
         }
-        if opacity < 1 { g.attrs["opacity"] = String(opacity) }
+        var shown = g
+        if opacity < 1 {
+            if props(g)["opacity"] != nil {
+                shown = XMLElement(name: "g", attrs: [:])
+                shown.children = [g]
+            }
+            shown.attrs["opacity"] = String(opacity)
+        }
         if clip >= 0 {
             try spend()
             let index = c.nodes.count
@@ -920,10 +926,10 @@ struct SVGBuilder {
             n.transform = addTransform(placement.concatenating(pending))
             n.clip = clip
             c.nodes.append(n)
-            try element(g, style: style, pending: .identity, extra: content)
+            try element(shown, style: style, pending: .identity, extra: content)
             c.nodes[index].end = Int32(c.nodes.count)
         } else {
-            try element(g, style: style, pending: pending, extra: content.concatenating(placement))
+            try element(shown, style: style, pending: pending, extra: content.concatenating(placement))
         }
     }
 
@@ -1039,6 +1045,9 @@ struct SVGBuilder {
         k.transform = addTransform(SVGBuilder.transform(target.attrs["transform"]))
         k.start = Int32(c.clipNodes.count)
         let base = inherit(SVGStyle(), props(target))
+        let outer = viewport
+        defer { viewport = outer }
+        if !userSpace { viewport = CGSize(width: 1, height: 1) }
         try clipShapes(target.children, style: base, pending: .identity, depth: 0)
         k.end = Int32(c.clipNodes.count)
         c.clips.append(k)

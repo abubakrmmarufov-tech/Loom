@@ -786,6 +786,7 @@ public final class LoomDocumentModal: NSObject {
                 bindings.closingPress?()
                 return bindings.pointer?() == .invoked ? nil : event
             }
+            if window.isComposingText { return event }
             let handler = escape ? bindings.escape : event.keyCode == 36 || event.keyCode == 76 ? bindings.enter : bindings.any
             return handler?() == .invoked ? nil : event
         }

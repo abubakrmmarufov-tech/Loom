@@ -53,7 +53,7 @@ The popover flips to the roomier side when needed, fits the window, and keeps it
 Pointer exit is independent of transient dismissal. With the default `closeOnMouseExit: false`, leaving the popover background keeps it open. Set it to true for a hover panel that closes after the pointer leaves its body.
 
 Moving the host repositions the popover. Hiding the host or removing the anchor closes it. A transient popover also closes on outside clicks and when its window loses key status. Pass `transient: false` to keep it open.
-The top popover offers key codes to `onPopoverKey` first. Return true for consumed keys. Escape falls through to `onEscape` and dismissal, and unhandled keys pass through to the responder chain.
+The top popover offers key codes to `onPopoverKey` first. Return true for consumed keys. Escape falls through to `onEscape` and dismissal, and unhandled keys pass through to the responder chain. While an input method is composing text, all keys go to it.
 
 ### Noninteractive previews
 

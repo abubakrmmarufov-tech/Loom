@@ -34,6 +34,14 @@ final class VectorTableTests: XCTestCase {
         XCTAssertThrowsError(try LoomVectorTable(bytes: damaged))
     }
 
+    func testScalingIgnoresSvgTextInTheProlog() {
+        let prefixed = #"<?xml version="1.0"?> <!-- <svg data-loom-scaling="raster"> --> <svg data-loom-scaling="vector"></svg>"#
+        XCTAssertEqual(LoomVectorTable.scaling(ofSVG: prefixed), .vector)
+        let raster = #"<?xml version="1.0"?> <!-- <svg data-loom-scaling="vector"> --> <svg data-loom-scaling="raster"></svg>"#
+        XCTAssertEqual(LoomVectorTable.scaling(ofSVG: raster), .raster)
+        XCTAssertEqual(LoomVectorTable.scaling(ofSVG: #"<!DOCTYPE svg><!-- <svg data-loom-scaling="raster"> --><svg></svg>"#), .vector)
+    }
+
     func testScalingComesFromTheRootElement() {
         XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg width=\"4\" height=\"4\"></svg>"), .vector)
         XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg data-loom-scaling=\"raster\" width=\"4\"></svg>"), .raster)

@@ -508,6 +508,7 @@ public final class LoomParsedSpans: Hashable {
                 if let t = q.tertiary { qr["tertiary"] = .string(t.string) }
                 if let icon = q.icon { qr["icon"] = .string(icon) }
                 if q.code { qr["code"] = .bool(true) }
+                if q.collapsible { qr["collapsible"] = .bool(true) }
                 if let header = q.header { qr["header"] = .string(header) }
                 if let link = q.link { qr["link"] = .string(link) }
                 d["quote"] = .record(qr)

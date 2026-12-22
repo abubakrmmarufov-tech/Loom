@@ -441,7 +441,7 @@ extension Codegen {
                 }
 
             case let .toggle(name, loc):
-                ops.append(.toggle(slot: try slot(name, loc, scope: scope)))
+                ops.append(.toggle(slot: try changedSlot(name, loc, scope: scope)))
 
             case let .append(name, e, loc):
                 if containsAwait(e) {
@@ -449,7 +449,7 @@ extension Codegen {
                     ops += try compileLowered(pre + [.append(name, pe, loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
-                ops.append(.append(slot: try slot(name, loc, scope: scope), expr: try exprRef(e, scope)))
+                ops.append(.append(slot: try changedSlot(name, loc, scope: scope), expr: try exprRef(e, scope)))
 
             case let .remove(name, e, loc):
                 if containsAwait(e) {
@@ -457,7 +457,7 @@ extension Codegen {
                     ops += try compileLowered(pre + [.remove(name, pe, loc)], scope, tail, ctx)
                     return ops
                 }
-                ops.append(.remove(slot: try slot(name, loc, scope: scope), index: try exprRef(e, scope)))
+                ops.append(.remove(slot: try changedSlot(name, loc, scope: scope), index: try exprRef(e, scope)))
 
             case let .setIndex(name, i, e, loc):
                 if containsAwait(i) || containsAwait(e) {
@@ -465,7 +465,7 @@ extension Codegen {
                     ops += try compileLowered(pre + [.setIndex(name, values[0], values[1], loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
-                ops.append(.setIndex(slot: try slot(name, loc, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
+                ops.append(.setIndex(slot: try changedSlot(name, loc, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
 
             case let .setField(name, i, f, e, loc):
                 if containsAwait(i) || containsAwait(e) {
@@ -473,7 +473,7 @@ extension Codegen {
                     ops += try compileLowered(pre + [.setField(name, values[0], f, values[1], loc)], scope, tail, ctx, mutationChecked: true)
                     return ops
                 }
-                ops.append(.setField(slot: try slot(name, loc, scope: scope), index: try exprRef(i, scope), field: f, expr: try exprRef(e, scope)))
+                ops.append(.setField(slot: try changedSlot(name, loc, scope: scope), index: try exprRef(i, scope), field: f, expr: try exprRef(e, scope)))
 
             case let .emit(name, args):
                 if args.contains(where: containsAwait) {

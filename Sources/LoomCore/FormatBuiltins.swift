@@ -366,7 +366,7 @@ extension VM {
             var minFraction = 0
             if let option = argument(3), !option.isNull {
                 guard let count = option.asInt else { return .null }
-                minFraction = max(0, min(count, 30))
+                minFraction = max(0, min(count, maxFraction))
             }
             let defaults = LoomLocaleFormatters.numberSeparators(locale: environmentLocale)
             var decimalSeparator = defaults.decimal

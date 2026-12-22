@@ -28,7 +28,7 @@ extension TextSystem {
     static let quoteHeaderBar: CGFloat = 22
     static let quoteHeaderInset: CGFloat = 8
 
-    static func quotedLines(_ breaker: LoomTypesetter.Breaker, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: LoomCoreTextBackend.Style, font: FontSpec, theme: LoomTheme) -> (lines: [CTLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: CTLine?) {
+    static func quotedLines(_ breaker: LoomTypesetter.Breaker, text: NSAttributedString, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: LoomCoreTextBackend.Style, font: FontSpec, theme: LoomTheme) -> (lines: [CTLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: CTLine?) {
         let headers = quoteHeaderLines(quotes, font: font, theme: theme)
         let length = breaker.length
         func header(_ qi: Int) -> CGFloat { quotes[qi].quote.header == nil ? 0 : quoteHeaderSpace }
@@ -87,7 +87,9 @@ extension TextSystem {
             if isLastAllowed && !clips && count > 0 {
                 if first { first = false } else { height += spacing }
                 let original = breaker.rest(at: start)
-                let fitted = LoomTypesetter.truncate(original, maxWidth: width, truncation: truncation == 1 ? .middle : (truncation == 2 ? .start : .end)) { attrs.truncationToken }
+                let mode: CTLineTruncationType = truncation == 1 ? .middle : (truncation == 2 ? .start : .end)
+                let cut = LoomTypesetter.paragraphEndLine(text, from: start, maxWidth: width, truncation: mode) { attrs.truncationToken }
+                let fitted = cut.map { (line: $0, truncated: true) } ?? LoomTypesetter.truncate(original, maxWidth: width, truncation: mode) { attrs.truncationToken }
                 let line = fitted.line
                 if fitted.truncated {
                     source = original

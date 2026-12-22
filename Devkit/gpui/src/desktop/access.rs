@@ -103,6 +103,10 @@ pub fn begin(window: &Window) {
     });
 }
 
+pub fn reset() {
+    TREE.with_borrow_mut(|tree| *tree = Tree::default());
+}
+
 pub fn changed() -> bool {
     TREE.with_borrow(|tree| tree.active && tree.items != tree.shown)
 }
@@ -281,4 +285,44 @@ pub fn loom_access_action(name: char_p::Ref<'_>) {
             item.actions.push(name.to_str().to_owned());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop::surface;
+
+    fn sample_item() -> Item {
+        Item {
+            key: (7, 0),
+            info: LoomAccessNode { x: 0., y: 0., w: 40., h: 20., role: 1, flags: PRESS, value: 0., low: 0., high: 0. },
+            label: "Send".into(),
+            value: String::new(),
+            help: String::new(),
+            actions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn surface_recycle_clears_accessibility_tree() {
+        let item = sample_item();
+        TREE.with_borrow_mut(|tree| {
+            tree.active = true;
+            tree.scale = 2.0;
+            tree.items = vec![item.clone()];
+            tree.shown = vec![item.clone()];
+        });
+        assert!(!changed());
+        surface::recycle();
+        assert!(!loom_access_active());
+        TREE.with_borrow_mut(|tree| {
+            assert!(tree.items.is_empty());
+            assert!(tree.shown.is_empty());
+            assert!(tree.ids.is_empty());
+            tree.active = true;
+            tree.items = vec![item];
+        });
+        assert!(changed());
+        surface::recycle();
+    }
 }

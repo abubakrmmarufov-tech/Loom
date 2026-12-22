@@ -246,6 +246,24 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(l.shape.strokeEnd, 0.5)
     }
 
+    func testLinearPlaybackResumesWhenTheViewReturnsToAWindow() throws {
+        let v = try view("""
+        ZStack { Slider(0.1, min: 0, max: 1, lineWidth: 4).linear(["round": true]).playback(["duration": 1000, "offset": 100]).frame(width: 200, height: 20).id("s") }
+        """)
+        let bar = try XCTUnwrap((v.element(id: "s")?.renderObject as? BarLayer)?.linear)
+        let progress = try XCTUnwrap(bar.container.sublayers?.last)
+        XCTAssertNotNil(progress.animation(forKey: LoomLinearBar.widthKey))
+        progress.removeAllAnimations()
+        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = v
+        let a = try XCTUnwrap(progress.animation(forKey: LoomLinearBar.widthKey) as? CABasicAnimation)
+        XCTAssertEqual(a.timeOffset, 100)
+        XCTAssertGreaterThan(a.beginTime, 0)
+        window.contentView = nil
+        window.close()
+    }
+
     func testProgressLayersAreReleased() throws {
         weak var weakView: LoomView?
         weak var weakLayer: RadialProgressLayer?

@@ -114,6 +114,23 @@ final class ModifierLayoutEditTests: XCTestCase {
                        #"Text("a").padding(4).id("t").font(.title)"#)
     }
 
+    func testStructuralEditsPreserveCRLF() throws {
+        let source = "VStack {\r\n    Text(\"a\").id(\"t\")\r\n    Text(\"b\").id(\"other\")\r\n}"
+        let operations = [
+            ["op": "wrap", "element": "t", "container": "HStack"],
+            ["op": "move", "element": "other", "before": "t"],
+            ["op": "extract", "element": "t", "component": "ExtractedLabel"],
+        ]
+        for operation in operations {
+            let result = try LoomElementSource.edit(source, operation)
+            XCTAssertFalse(result.contains("\n" as Character), result)
+            _ = try LoomCompiler.compile(result)
+        }
+
+        let comment = "VStack { Text(\"a\").id(\"t\")\r\n    .font(.title) // big\r\n    .padding(4) }"
+        XCTAssertEqual(try edit(comment, "removeModifier", "padding"), "VStack { Text(\"a\").id(\"t\")\r\n    .font(.title) // big\r\n }")
+    }
+
     func testAddingStaysNextToTheChain() throws {
         XCTAssertEqual(try LoomElementSource.edit("Text(\"a\") // label", ["op": "addModifier", "element": "@Text", "value": "padding(4)"]), "Text(\"a\").padding(4) // label")
         XCTAssertThrowsError(try LoomElementSource.edit(multiline, ["op": "addModifier", "element": "t", "value": "padding(4) Text(\"c\")"]))

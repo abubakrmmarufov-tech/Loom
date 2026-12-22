@@ -122,7 +122,7 @@ public struct LoomMarkdown {
 
     static func links<Unit: BinaryInteger>(in units: [Unit]) -> [(open: Int, close: Int, end: Int)] {
         func isEscaped(_ i: Int) -> Bool {
-            i > 0 && units[i - 1] == 92
+            escapedTerminator(in: units, at: i)
         }
         var links: [(open: Int, close: Int, end: Int)] = []
         var start = 0
@@ -170,6 +170,16 @@ public struct LoomMarkdown {
     }
 }
 
+private func escapedTerminator<Unit: BinaryInteger>(in units: [Unit], at index: Int) -> Bool {
+    var slashes = 0
+    var cursor = index
+    while cursor > 0, units[cursor - 1] == 92 {
+        slashes += 1
+        cursor -= 1
+    }
+    return slashes % 2 == 1
+}
+
 struct LinkTargets {
     private var pairs: [Int: Int]?
 
@@ -185,8 +195,8 @@ struct LinkTargets {
         for i in units.indices {
             switch units[i] {
             case 9, 10, 13, 32: opens.removeAll(keepingCapacity: true)
-            case 40 where i == 0 || units[i - 1] != 92: opens.append(i)
-            case 41 where i == 0 || units[i - 1] != 92:
+            case 40 where !escapedTerminator(in: units, at: i): opens.append(i)
+            case 41 where !escapedTerminator(in: units, at: i):
                 if let open = opens.popLast() { pairs[open] = i }
             default: break
             }

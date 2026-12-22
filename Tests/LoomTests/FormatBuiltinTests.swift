@@ -267,6 +267,8 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertEqual(try eval("formatUnits(parseInt(\"9223372036854775807\"), 9)", locale: "en_US"), .string("9,223,372,036.854775807"))
         XCTAssertEqual(try eval("formatUnits(\"123456789012345678901234567890\", 9, 3)", locale: "en_US"), .string("123,456,789,012,345,678,901.234"))
         XCTAssertEqual(try eval("formatUnits(1500000000, 9, 9, 2)", locale: "en_US"), .string("1.50"))
+        XCTAssertEqual(try eval("formatUnits(1234567890, 9, 2, 9)", locale: "en_US"), .string("1.23"))
+        XCTAssertEqual(try eval("formatUnits(1500000000, 9, 2, 9)", locale: "en_US"), .string("1.50"))
         XCTAssertEqual(try eval("formatUnits(1500000000, 9, 9, 0, \",\", \" \")", locale: "en_US"), .string("1,5"))
         XCTAssertEqual(try eval("formatUnits(1234567890, 9, 2)", locale: "de"), .string("1,23"))
         XCTAssertEqual(try eval("formatUnits(1234567890000, 9, 2)", locale: "de"), .string("1.234,56"))

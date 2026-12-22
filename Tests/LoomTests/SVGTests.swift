@@ -23,6 +23,18 @@ final class SVGTests: XCTestCase {
         }
     }
 
+    func testUseOpacityMultipliesTheSymbolOpacity() throws {
+        for declared in ["opacity=\".5\"", "style=\"opacity: .5\""] {
+            let (c, _) = try vector("""
+            <svg viewBox="0 0 10 10">
+              <defs><symbol id="s" \(declared)><rect width="10" height="10"/></symbol></defs>
+              <use href="#s" opacity=".5"/>
+            </svg>
+            """)
+            XCTAssertEqual(c.nodes.map(\.opacity).reduce(1, *), 0.25, declared)
+        }
+    }
+
     func testClipPathOnUseMovesWithTheUse() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 100 20">
@@ -71,6 +83,19 @@ final class SVGTests: XCTestCase {
         """)
         XCTAssertEqual(c.gradients.map { $0.coords[2] }, [24, 48])
         XCTAssertEqual(c.clips.count, 2)
+    }
+
+    func testBoundingBoxClipPercentagesAreFractionsOfTheBox() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 48 48">
+          <defs><clipPath id="half" clipPathUnits="objectBoundingBox"><rect width="50%" height="100%"/></clipPath></defs>
+          <rect width="48" height="48" clip-path="url(#half)"/>
+          <rect width="100%" height="100%"/>
+        </svg>
+        """)
+        let start = Int(try XCTUnwrap(c.clipNodes.first).pointStart)
+        XCTAssertEqual(Array(c.points[start..<start + 8]), [0, 0, 0.5, 0, 0.5, 1, 0, 1])
+        XCTAssertEqual(c.points.last, 48)
     }
 
     func testInlineSvgCompilesIntoTheDocument() throws {

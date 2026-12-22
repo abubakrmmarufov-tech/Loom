@@ -1168,8 +1168,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             runtime.perform(action: a, on: e, arguments: [value])
             return
         }
-        if e.kind == .toggle, let a = e.style.onTap {
-            runtime.perform(action: a, on: e, arguments: tapPointArguments(e, nil))
+        if e.kind == .toggle || e.kind == .segments, let a = e.style.onTap {
+            runtime.perform(action: a, on: e, arguments: e.kind == .toggle ? tapPointArguments(e, nil) : [value])
             return
         }
         var p = e.parent
@@ -2229,7 +2229,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         placeFocusRing()
         if raisedView != nil || !renderer.raised.isEmpty || !scrollRaisedViews.isEmpty { syncRaisedView(animation: animation) }
         if belowView != nil || !renderer.lowered.isEmpty { syncRaisedView(animation: animation, below: true) }
-        if inactivePaused { syncInactivePause() }
         if resizedContainers == nil { syncFields(animation: animation, resizeOnly: result.changed.isEmpty && isLiveResizing) }
         if !renderer.presentations.isEmpty { syncPresentationHostFrames(animation: reorderAnimation == nil ? result.animation : 0, curve: result.animationCurve) }
         if runtime.dropTargets, dropShield != nil || !renderer.raised.isEmpty { syncDropShield() }
@@ -2242,6 +2241,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 if liftsMoves { liftListMoves(result.lazyRowMoves) }
             }
         }
+        if inactivePaused { syncInactivePause() }
         if groupsControls { CATransaction.commit() }
         if reorder != nil { syncReorder() }
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
@@ -4409,6 +4409,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         endGlassPress(animated: true)
         if let e = segmentsTracking {
             segmentsTracking = nil
+            if isBusy(e) {
+                (e.renderObject as? SegmentsLayer)?.cancelTracking()
+                return
+            }
             if let l = e.renderObject as? SegmentsLayer, let pick = l.release(at: l.convert(convert(event.locationInWindow, from: nil), from: content)) {
                 pickSegment(e, pick.index, changed: pick.changed)
             }
@@ -4416,6 +4420,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if let e = stepSliderTracking {
             stepSliderTracking = nil
+            if isBusy(e) {
+                (e.renderObject as? StepSliderLayer)?.cancelTracking()
+                return
+            }
             (e.renderObject as? StepSliderLayer)?.release { [weak self, weak e] index in
                 guard let self, let e, e.renderObject is StepSliderLayer else { return }
                 self.nativeChanged(e, .int(index))
@@ -4597,7 +4605,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 layer.markAccessibilitySelection(options[index].id)
             }
         }
-        if changed { nativeChanged(e, .int(index)) }
+        if changed, e.style.binding != nil || e.style.onChange != nil || e.style.onTap == nil { nativeChanged(e, .int(index)) }
         if let a = e.style.onTap { runtime.perform(action: a, on: e, arguments: [.int(index)]) }
         onSegmentPick?(e, index)
     }

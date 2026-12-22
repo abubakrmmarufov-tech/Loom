@@ -533,7 +533,7 @@ fn retained_groups_survive_translation_but_not_resize() {
     let mut next = first.clone();
     next[16] = 2;
     next[24..32].copy_from_slice(&12f64.to_le_bytes());
-    assert_eq!(s.last.as_deref(), Some(frame::body(&next).unwrap()));
+    assert_eq!(s.list.bytes(), frame::body(&next).unwrap());
     s.prepare(&next).unwrap();
     // The first frame drew the group in a scratch page. Seen again, it gets a
     // texture of its own, which whole-pixel moves and new opacities reuse.
@@ -550,7 +550,7 @@ fn retained_groups_survive_translation_but_not_resize() {
     assert_eq!(s.cache.rasters, 2);
     assert!(pixels == surface(64, 32).read(&moved).unwrap());
     s.resize(64, 32, 2.).unwrap();
-    assert!(s.last.is_none());
+    assert_eq!(s.pending, Damage::Full);
     let pixels = s.read(&changed).unwrap();
     assert_eq!(s.cache.rasters, 3);
     check(&pixels, 64, 14, 1, [0; 4]);
@@ -1131,22 +1131,18 @@ fn unchanged_frame_skips_redraw_until_resize_or_change() {
     let frame_moved = moved.finish();
 
     let mut s = surface(128, 128);
-    s.prepare(&frame).unwrap();
-    assert_eq!(s.last_damage, damage::Damage::Full);
-
-    s.prepare(&frame).unwrap();
-    assert_eq!(s.last_damage, damage::Damage::None);
-
-    s.prepare(&frame_moved).unwrap();
-    assert!(matches!(s.last_damage, damage::Damage::Rect(_)));
-
-    s.prepare(&frame_moved).unwrap();
-    assert_eq!(s.last_damage, damage::Damage::None);
-
-    s.resize(128, 128, 1.).unwrap();
-    assert_eq!(s.last_damage, damage::Damage::Full);
-    s.prepare(&frame_moved).unwrap();
-    assert_eq!(s.last_damage, damage::Damage::Full);
+    let mut damage = |frame: Option<&[u8]>| {
+        match frame {
+            Some(frame) => s.prepare(frame).unwrap(),
+            None => s.resize(128, 128, 1.).unwrap(),
+        }
+        std::mem::replace(&mut s.pending, Damage::None)
+    };
+    assert_eq!(damage(Some(&frame)), Damage::Full);
+    assert_eq!(damage(Some(&frame)), Damage::None);
+    assert!(matches!(damage(Some(&frame_moved)), Damage::Rect(_)));
+    assert_eq!(damage(Some(&frame_moved)), Damage::None);
+    assert_eq!(damage(None), Damage::Full);
 }
 
 #[test]
@@ -1223,8 +1219,8 @@ fn partial_frame_matches_full_redraw_for_moving_appearing_and_disappearing_items
 
     let mut warm = surface(128, 128);
     warm.read(&frame_a).unwrap();
-    warm.read(&frame_b).unwrap();
-    assert!(matches!(warm.last_damage, damage::Damage::Rect(_)));
+    warm.prepare(&frame_b).unwrap();
+    assert!(matches!(warm.pending, Damage::Rect(_)));
 }
 
 #[test]
@@ -1332,6 +1328,15 @@ fn radial_swatch(list: &mut List, x: f32, y: f32) {
 }
 
 #[cfg(has_effects)]
+fn redrawn(surface: &mut Surface, frame: &[u8]) -> (gpui::Bounds<DevicePixels>, Vec<u8>) {
+    surface.prepare(frame).unwrap();
+    let Damage::Rect(area) = surface.pending else {
+        panic!("expected a partial redraw");
+    };
+    (area, surface.read(frame).unwrap())
+}
+
+#[cfg(has_effects)]
 #[test]
 fn partial_redraw_covers_all_placements_of_a_promoted_gradient() {
     let repeated = |list: &mut List| {
@@ -1366,22 +1371,16 @@ fn partial_redraw_covers_all_placements_of_a_promoted_gradient() {
         let mut warm = surface(768, 512);
         warm.read(&first).unwrap();
         let before = warm.cache.rasters;
-        let partial = warm.read(&second).unwrap();
+        let (area, partial) = redrawn(&mut warm, &second);
         assert_eq!(warm.cache.rasters - before, rasters);
-        let damage::Damage::Rect(area) = warm.last_damage else {
-            panic!("expected a partial redraw");
-        };
         assert!(area.origin.x.0 <= 8 && area.origin.y.0 <= 8);
         assert!(area.origin.x.0 + area.size.width.0 >= 463);
         assert!(area.origin.y.0 + area.size.height.0 >= 363);
         let mut full = surface(768, 512);
         full.prepare(&first).unwrap();
         assert_eq!(partial, full.read(&second).unwrap());
-        warm.read(&frame(16.)).unwrap();
+        let (area, _) = redrawn(&mut warm, &frame(16.));
         assert!(warm.cache.gradient_damage().is_empty());
-        let damage::Damage::Rect(area) = warm.last_damage else {
-            panic!("expected a partial redraw");
-        };
         assert!(area.origin.x.0 + area.size.width.0 < 400);
     }
 }
@@ -1407,10 +1406,7 @@ fn partial_redraw_covers_a_group_rebuilt_after_gradient_eviction() {
     }
     assert_eq!(warm.cache.tile_count(), 0);
     let changed = grouped(16., BLUE);
-    let partial = warm.read(&changed).unwrap();
-    let damage::Damage::Rect(area) = warm.last_damage else {
-        panic!("expected a partial redraw");
-    };
+    let (area, partial) = redrawn(&mut warm, &changed);
     assert!(area.origin.x.0 + area.size.width.0 >= 463);
     assert!(area.origin.y.0 + area.size.height.0 >= 363);
     assert_eq!(partial, full.read(&changed).unwrap());
@@ -1445,11 +1441,8 @@ fn partial_redraw_covers_a_rebuilt_parent_with_a_retained_gradient_child() {
     assert_eq!(warm.cache.layer_count(), 2);
     let before = warm.cache.rasters;
     let changed = frame(BLUE, true);
-    let partial = warm.read(&changed).unwrap();
+    let (area, partial) = redrawn(&mut warm, &changed);
     assert_eq!(warm.cache.rasters - before, 1);
-    let damage::Damage::Rect(area) = warm.last_damage else {
-        panic!("expected a partial redraw");
-    };
     assert!(area.origin.x.0 + area.size.width.0 >= 2150);
     assert!(area.origin.y.0 + area.size.height.0 < 120);
     assert_eq!(partial, full.read(&changed).unwrap());
@@ -1464,7 +1457,7 @@ fn resize_and_missing_previous_frame_match_a_full_redraw() {
     let mut warm = surface(128, 128);
     warm.read(&frame).unwrap();
     warm.resize(160, 96, 1.).unwrap();
-    assert_eq!(warm.last_damage, damage::Damage::Full);
+    assert_eq!(warm.pending, Damage::Full);
     let after_resize = warm.read(&frame).unwrap();
     let fresh = surface(160, 96).read(&frame).unwrap();
     assert_eq!(after_resize, fresh);
@@ -1472,4 +1465,184 @@ fn resize_and_missing_previous_frame_match_a_full_redraw() {
     let first = surface(128, 128).read(&frame).unwrap();
     let again = surface(128, 128).read(&frame).unwrap();
     assert_eq!(first, again);
+}
+
+fn records(frame: &[u8]) -> Vec<&[u8]> {
+    let mut body = frame::body(frame).unwrap();
+    let mut out = Vec::new();
+    while !body.is_empty() {
+        let (record, rest) = body.split_at(frame::word(body, 4) as usize);
+        out.push(record);
+        body = rest;
+    }
+    out
+}
+
+fn delta(base: u32, last: &[u8], sequence: u32, next: &[u8]) -> Vec<u8> {
+    let (old, new) = (records(last), records(next));
+    let mut list = List(Vec::new());
+    list.push(1, &[2, 1, sequence, 0, 0, 0]);
+    let (mut from, mut i) = (0, 0);
+    while i < new.len() {
+        let found = (from..old.len()).find(|&k| old[k] == new[i]);
+        let Some(start) = found.or_else(|| old.iter().position(|record| *record == new[i])) else {
+            list.0.extend_from_slice(new[i]);
+            i += 1;
+            continue;
+        };
+        let count = (0..(old.len() - start).min(new.len() - i))
+            .take_while(|&k| old[start + k] == new[i + k])
+            .count();
+        list.push(frame::KEEP, &[base, 0, start as u32, count as u32]);
+        (from, i) = (start + count, i + count);
+    }
+    list.finish()
+}
+
+#[test]
+fn kept_records_need_the_frame_they_name() {
+    let mut first = List::new();
+    first.quad([0., 0., 32., 32.], BLUE);
+    first.quad([4., 4., 8., 8.], RED);
+    let first = first.finish();
+    let mut s = surface(32, 32);
+    assert!(s.prepare(&delta(1, &first, 2, &first)).is_err());
+    s.read(&first).unwrap();
+    let keep = |payload: [u32; 4]| {
+        let mut list = List(Vec::new());
+        list.push(1, &[2, 1, 2, 0, 0, 0]);
+        list.push(frame::KEEP, &payload);
+        list.finish()
+    };
+    for wrong in [[7, 0, 0, 1], [1, 0, 1, 2], [1, 0, 0, 0], [1, 0, u32::MAX, u32::MAX]] {
+        assert!(s.prepare(&keep(wrong)).is_err());
+    }
+    let pixels = s.read(&keep([1, 0, 0, 1])).unwrap();
+    check(&pixels, 32, 6, 6, [0, 0, 255, 255]);
+    assert!(s.prepare(&keep([1, 0, 0, 1])).is_err());
+    assert_eq!(s.read(&keep([2, 0, 0, 1])).unwrap(), pixels);
+}
+
+#[test]
+fn random_deltas_match_a_full_redraw() {
+    let seed = std::cell::Cell::new(7u64);
+    let random = |n: u64| {
+        let mut x = seed.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        seed.set(x);
+        (x % n) as u32
+    };
+    type Node = (u32, Vec<u32>, Vec<usize>);
+    let mut partial = 0;
+    for _ in 0..40 {
+        let mut nodes: Vec<Node> = vec![(0, Vec::new(), Vec::new())];
+        let mut warm = surface(160, 120);
+        let mut last = Vec::new();
+        for frame in 1..=14u32 {
+            for _ in 0..if frame == 1 { 14 } else { 1 + random(3) } {
+                let at = || F(random(150) as f32 - 10.);
+                let payload = |op: u32| match op {
+                    3 => {
+                        let mut quad = vec![at(), at()];
+                        quad.extend([F(4. + random(40) as f32), F(4. + random(30) as f32)]);
+                        quad.extend([0; 4]);
+                        quad.push([RED, GREEN, BLUE, WHITE][random(4) as usize] - random(2) * 128);
+                        quad.extend([0; 7]);
+                        quad
+                    }
+                    7 => vec![at(), at(), F(60.), F(50.), 0, 0, 0, 0],
+                    9 => vec![F(0.25 + random(3) as f32 / 4.)],
+                    11 => vec![F(1.), 0, 0, F(1.), F(random(30) as f32), F(random(20) as f32)],
+                    _ => vec![],
+                };
+                let pick = random(nodes.len() as u64) as usize;
+                match random(4) {
+                    0 if frame > 1 && nodes[pick].0 != 0 => {
+                        let op = nodes[pick].0;
+                        nodes[pick].1 = payload(op);
+                    }
+                    1 if frame > 1 && !nodes[pick].2.is_empty() => {
+                        let n = nodes[pick].2.len() as u64;
+                        nodes[pick].2.remove(random(n) as usize);
+                    }
+                    2 if frame > 1 && nodes[pick].2.len() > 1 => nodes[pick].2.rotate_left(1),
+                    _ => {
+                        let op = [3, 3, 3, 3, 7, 9, 11][random(7) as usize];
+                        let parent = if nodes[pick].0 == 3 { 0 } else { pick };
+                        nodes.push((op, payload(op), Vec::new()));
+                        let child = nodes.len() - 1;
+                        let n = nodes[parent].2.len() as u64 + 1;
+                        nodes[parent].2.insert(random(n) as usize, child);
+                    }
+                }
+            }
+            fn emit(nodes: &[Node], i: usize, list: &mut List) {
+                let (op, payload, children) = &nodes[i];
+                if *op != 0 {
+                    list.push(*op, payload);
+                }
+                for &child in children {
+                    emit(nodes, child, list);
+                }
+                if !matches!(op, 0 | 3) {
+                    list.push(op + 1, &[]);
+                }
+            }
+            let mut list = List(Vec::new());
+            list.push(1, &[2, 1, frame, 0, 0, 0]);
+            list.quad([0., 0., 160., 120.], WHITE);
+            emit(&nodes, 0, &mut list);
+            let full = list.finish();
+            let sent = if frame == 1 {
+                full.clone()
+            } else {
+                delta(frame - 1, &last, frame, &full)
+            };
+            last = full;
+            if random(4) == 0 {
+                warm.stage(&sent).unwrap();
+                continue;
+            }
+            warm.prepare(&sent).unwrap();
+            assert_eq!(warm.list.bytes(), frame::body(&last).unwrap());
+            partial += matches!(warm.pending, Damage::Rect(_)) as u32;
+            let skip = frame + 1;
+            let mut same = delta(frame, &last, skip, &last);
+            same[16] = frame as u8;
+            let pixels = warm.read(&same).unwrap();
+            let fresh = surface(160, 120).read(&last).unwrap();
+            let off = pixels
+                .iter()
+                .zip(&fresh)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(off <= 1, "frame {frame} is off by {off}");
+        }
+    }
+    assert!(partial > 60, "only {partial} partial frames");
+}
+
+#[test]
+fn the_damage_overlay_shows_what_a_frame_redraws() {
+    let frame = |x: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 64., 64.], WHITE);
+        list.quad([x, 8., 8., 8.], BLUE);
+        list.finish()
+    };
+    let mut s = surface(64, 64);
+    s.read(&frame(8.)).unwrap();
+    s.prepare(&frame(12.)).unwrap();
+    s.mark_damage();
+    let marked = s.read(&frame(12.)).unwrap();
+    assert!(marked == surface(64, 64).read(&frame(12.)).unwrap());
+    s.prepare(&frame(8.)).unwrap();
+    s.mark_damage();
+    s.painted = true;
+    let marked = s.read(&frame(8.)).unwrap();
+    check(&marked, 64, 7, 7, [0, 200, 83, 255]);
+    check(&marked, 64, 40, 40, [255; 4]);
 }

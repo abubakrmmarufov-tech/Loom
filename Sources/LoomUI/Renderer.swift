@@ -134,12 +134,13 @@ final class Renderer {
     var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] = [:]
     var blendingGlassGroupCount = 0
     lazy var blendingGlassContexts = NSMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
-    let infiniteProgressLayers = NSHashTable<CALayer>.weakObjects()
+    let revivableLayers = NSHashTable<CALayer>.weakObjects()
     var gradientSpaces = LoomGradientSpaces()
 
     func reviveAnimations() {
-        for case let layer as InfiniteProgressLayer in infiniteProgressLayers.allObjects {
-            layer.revive()
+        for layer in revivableLayers.allObjects {
+            (layer as? InfiniteProgressLayer)?.revive()
+            (layer as? BarLayer)?.linear?.revive()
         }
     }
     var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
@@ -663,11 +664,11 @@ final class Renderer {
         case ObjectIdentifier(CounterLayer.self): l = CounterLayer()
         case ObjectIdentifier(ToggleLayer.self): l = ToggleLayer()
         case ObjectIdentifier(CheckboxLayer.self): l = CheckboxLayer()
-        case ObjectIdentifier(BarLayer.self): l = BarLayer()
+        case ObjectIdentifier(BarLayer.self): l = BarLayer(); revivableLayers.add(l)
         case ObjectIdentifier(StepSliderLayer.self): l = StepSliderLayer()
         case ObjectIdentifier(SpinnerLayer.self): l = SpinnerLayer()
         case ObjectIdentifier(RadialProgressLayer.self): l = RadialProgressLayer()
-        case ObjectIdentifier(InfiniteProgressLayer.self): l = InfiniteProgressLayer(); infiniteProgressLayers.add(l)
+        case ObjectIdentifier(InfiniteProgressLayer.self): l = InfiniteProgressLayer(); revivableLayers.add(l)
         case ObjectIdentifier(VoiceBlobLayer.self): l = VoiceBlobLayer()
         case ObjectIdentifier(WaveformLayer.self): l = WaveformLayer()
         case ObjectIdentifier(StoryRingLayer.self):

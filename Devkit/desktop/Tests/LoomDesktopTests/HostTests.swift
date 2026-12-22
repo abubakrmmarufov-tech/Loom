@@ -15,6 +15,30 @@ final class HostTests: XCTestCase {
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
     }
 
+    func testControlClickUsesThePlatformContextMenuGesture() throws {
+        let screen = try open("""
+        Rect().fillWidth().fillHeight()
+            .onTap { emit("tap", contains(modifiers, "ctrl")) }
+            .onMenu { emit("menu") }
+        """)
+        var events: [String] = []
+        screen.emitted = { name, args in
+            events.append(name + (args.first.map { " " + $0.text } ?? ""))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        screen.down(point, button: 0, clicks: 1, modifiers: 2)
+        screen.up(point, button: 0, clicks: 1, modifiers: 2)
+        screen.down(point, button: 1, clicks: 1, modifiers: 2)
+        screen.up(point, button: 1, clicks: 1, modifiers: 2)
+        #if os(macOS)
+        XCTAssertEqual(events, ["tap false", "menu", "menu"])
+        #else
+        XCTAssertEqual(events, ["tap false", "tap true", "menu"])
+        #endif
+    }
+
     func testThemeSwitchReusesPlainTextLayoutAndPreservesSpanColors() throws {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("""
         VStack {
@@ -118,10 +142,13 @@ final class HostTests: XCTestCase {
         screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
         screen.frame(size, scale: 1, time: 0)
         let end = CGPoint(x: 150, y: 50)
+        let start = CGPoint(x: 8, y: 50)
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.move(end, held: true)
-        screen.up(end, button: 0, clicks: 1, modifiers: 0)
-        XCTAssertEqual(edits, [["1", "1"], ["3", "3"]])
+        screen.move(end, held: true)
+        screen.move(start, held: true)
+        screen.up(start, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(edits, [["1", "1"], ["3", "3"], ["0", "0"]])
     }
 
     func testBoundSegmentChangeRunsOnceBeforeTap() throws {
@@ -134,7 +161,46 @@ final class HostTests: XCTestCase {
         screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
         screen.frame(size, scale: 1, time: 0)
         click(screen)
-        XCTAssertEqual(events, ["changed 0 0", "tap"])
+        click(screen)
+        XCTAssertEqual(events, ["changed 0 0", "tap", "tap"])
+    }
+
+    func testBoundToggleTakesBothClicksBeforeRedraw() throws {
+        let screen = try open("""
+        state enabled = false
+        Toggle(isOn: $enabled).frame(width: 200, height: 100).onChange { emit("changed", enabled) }
+        """)
+        var events: [String] = []
+        screen.emitted = { _, args in events.append(args.first?.text ?? ""); return true }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        click(screen)
+        XCTAssertEqual(events, ["true", "false"])
+    }
+
+    func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
+        let window = try open("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
+        let child = try open("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")
+        var selected = 0
+        child.onFieldSync = { field, _ in selected = field?.edit.selection.count ?? 0 }
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0)
+        let field = CGPoint(x: 100, y: 210)
+        window.down(field, button: 1, clicks: 1, modifiers: 0)
+        window.up(field, button: 1, clicks: 1, modifiers: 0)
+        let menu = try XCTUnwrap(child.openMenu), row = try XCTUnwrap(menu.rows.first { $0.command == .selectAll }).frame
+        XCTAssertNil(window.openMenu)
+        let all = CGPoint(x: row.midX, y: row.midY + 20)
+        window.down(all, button: 0, clicks: 1, modifiers: 0)
+        window.up(all, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(child.openMenu)
+        window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0.1)
+        XCTAssertEqual(selected, 4)
+        window.down(field, button: 1, clicks: 1, modifiers: 0)
+        window.up(field, button: 1, clicks: 1, modifiers: 0)
+        XCTAssertNotNil(child.openMenu)
+        window.down(CGPoint(x: 100, y: 5), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(child.openMenu)
     }
 
     func testASecretFieldGivesItsTextOnlyToTheHost() throws {

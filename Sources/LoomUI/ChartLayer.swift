@@ -1588,9 +1588,11 @@ final class ChartSkeletonLayer: CALayer {
 
         if seriesCount > 1 {
             let titles = [String](repeating: "Series", count: seriesCount)
-            let layout = ChartLegendLayout.frames(width: bounds.width, titles: titles)
+            let layout = ChartLegendLayout.frames(width: bounds.width, titles: titles) { title in
+                ChartTextCache.measureWidth(title, size: 14, weight: .medium)
+            }
             for f in layout.frames {
-                let shifted = f.offsetBy(dx: 0, dy: 308)
+                let shifted = f.offsetBy(dx: 0, dy: ChartLegendLayout.baseCardContentHeight)
                 path.addRoundedRect(in: shifted, cornerWidth: 15, cornerHeight: 15)
             }
         }

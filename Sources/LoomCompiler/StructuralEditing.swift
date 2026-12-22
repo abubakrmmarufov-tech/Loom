@@ -12,6 +12,10 @@ extension LoomElementSource {
 
     private func text(_ range: Range<Int>) -> String { source.substring(with: NSRange(range)) }
 
+    private var lineEnding: String {
+        (source as String).first { $0 == "\n" || $0 == "\r\n" }.map(String.init) ?? "\n"
+    }
+
     private func indent(_ position: Int) -> String {
         let start = source.lineRange(for: NSRange(location: position, length: 0)).location
         return String(text(start..<position).prefix { $0 == " " || $0 == "\t" })
@@ -48,7 +52,7 @@ extension LoomElementSource {
     private func separating(_ code: String, from next: String, indent: String) -> String {
         guard let comment = LoomSyntax.lexed(code).comments.last, comment.1 == code.utf16.count, !code.hasSuffix("*/"),
               !next.prefix(while: { !$0.isNewline }).allSatisfy(\.isWhitespace) else { return code }
-        return code + "\n" + indent
+        return code + lineEnding + indent
     }
 
     private func replace(_ changes: [(Range<Int>, String)]) throws -> String {
@@ -124,7 +128,8 @@ extension LoomElementSource {
             return try replace([(range, value)])
         case "wrap":
             let container = try field("container")
-            let replacement = container + " {\n" + padding + "    " + reindent(target, to: padding + "    ") + "\n" + padding + "}"
+            let newline = lineEnding
+            let replacement = container + " {" + newline + padding + "    " + reindent(target, to: padding + "    ") + newline + padding + "}"
             return try replace([(range, replacement)])
         case "unwrap":
             guard target.children.count == 1, case let .call(_, _, _, _, _, loc) = target.children[0],
@@ -136,7 +141,7 @@ extension LoomElementSource {
             if let before = op["before"] {
                 offset = try node(before).range.lowerBound
                 newIndent = indent(offset)
-                insertion = reindent(target, to: newIndent) + "\n" + newIndent
+                insertion = reindent(target, to: newIndent) + lineEnding + newIndent
             } else {
                 let parent = try node(field("destination"))
                 let body = try self.range(parent, property: "content")
@@ -146,7 +151,7 @@ extension LoomElementSource {
                 offset = last.loc.offset
                 let closing = indent(parent.range.lowerBound)
                 newIndent = closing + "    "
-                insertion = "    " + reindent(target, to: newIndent) + "\n" + closing
+                insertion = "    " + reindent(target, to: newIndent) + lineEnding + closing
             }
             guard !range.contains(offset) else { throw problem("Cannot move a node into itself") }
             let line = source.lineRange(for: NSRange(range))
@@ -156,7 +161,7 @@ extension LoomElementSource {
         case "extract":
             let name = try identifier(field("component"))
             guard file.components[name] == nil else { throw problem("Duplicate component") }
-            let component = "component " + name + "() {\n    " + reindent(target, to: "    ") + "\n}\n\n"
+            let component = ["component " + name + "() {", "    " + reindent(target, to: "    "), "}", "", ""].joined(separator: lineEnding)
             let result = try replace([(range, name + "()")])
             guard let start = file.roots.compactMap({ item -> Int? in
                 if case let .call(_, _, _, _, _, location) = item { return location.offset }
@@ -236,7 +241,7 @@ extension LoomElementSource {
     private func refers(to name: String, _ tokens: [Token], at index: Int) -> Bool {
         guard tokens[index].kind == .ident(name) else { return false }
         guard index > 0 else { return true }
-        if tokens[index - 1].kind == .symbol(".") { return false }
+        if tokens[index - 1].kind == .symbol(".") || tokens[index - 1].kind == .symbol("?.") { return false }
         if tokens[index + 1].kind == .symbol(":"), case let .symbol(opening) = tokens[index - 1].kind, ["(", ",", "[", "{"].contains(opening) { return false }
         return true
     }

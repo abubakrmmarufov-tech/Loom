@@ -482,7 +482,8 @@ public final class LoomScopedImageCache {
     }
 
     private func isSolelyOwned(_ key: Int) -> Bool {
-        return LoomScopedImageCache.imageRetainCount(entries, key) <= LoomScopedImageCache.soleOwnerRetainCount
+        let shares = entries[key]?.image.flatMap { keysByImage[ObjectIdentifier($0)]?.count } ?? 1
+        return LoomScopedImageCache.imageRetainCount(entries, key) <= LoomScopedImageCache.soleOwnerRetainCount + shares - 1
     }
 
     @inline(never)

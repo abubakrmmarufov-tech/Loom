@@ -62,7 +62,7 @@ public final class LoomOverrideSigner {
 
     public static func decode(_ sidecar: Data) -> Data? {
         let text = String(decoding: sidecar.prefix(256), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.utf8.count == Int(CC_SHA256_DIGEST_LENGTH) * 2 else { return nil }
+        guard text.utf8.count == Int(CC_SHA256_DIGEST_LENGTH) * 2, text.count == text.utf8.count else { return nil }
         var out = [UInt8]()
         out.reserveCapacity(Int(CC_SHA256_DIGEST_LENGTH))
         var index = text.startIndex

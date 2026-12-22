@@ -151,6 +151,19 @@ final class VectorTests: XCTestCase {
         _ = window
     }
 
+    func testClearingAStrokeRestoresTheWholePathOnTheSameLayer() throws {
+        let (view, window) = try render("state p = 0.25\nVStack { Svg(\"\"\"\(VectorTests.icon)\"\"\").frame(width: 24, height: 24).lineCap(\"round\").stroke(p).id(\"icon\") }")
+        let h = try host(view, id: "icon")
+        let stroke = try XCTUnwrap(h.strokeLayers.first)
+        XCTAssertEqual(stroke.strokeEnd, 0.25, accuracy: 0.001)
+        view.runtime.set("p", .null)
+        view.updateNow()
+        XCTAssertTrue(h.strokeLayers.first === stroke)
+        XCTAssertEqual(stroke.strokeStart, 0)
+        XCTAssertEqual(stroke.strokeEnd, 1)
+        _ = window
+    }
+
     func testGradientStrokeCoversOverriddenCapsAndJoins() throws {
         let gradient = ##"<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="20" y2="20"><stop stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs>"##
         let line = ##"<svg viewBox="0 0 24 24">\##(gradient)<path d="M4 12H20" fill="none" stroke="url(#g)" stroke-width="4"/></svg>"##

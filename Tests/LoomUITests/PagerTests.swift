@@ -94,6 +94,18 @@ final class PagerTests: XCTestCase {
         XCTAssertFalse(view.pagerBlocksSwipeBack)
     }
 
+    func testScrollKeysActOnTheSelectedPage() throws {
+        let view = try make()
+        view.runtime.set("page", .int(1))
+        view.updateNow()
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: try XCTUnwrap(window).windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+            isARepeat: true, keyCode: 49))
+        view.keyDown(with: event)
+        XCTAssertGreaterThan(try element(view, "p1").scrollOffset.y, 0)
+        XCTAssertEqual(try element(view, "p0").scrollOffset.y, 0)
+    }
+
     func testKeyboardFocusStaysOnTheSelectedPage() throws {
         let view = try make(source: """
         state page = 0

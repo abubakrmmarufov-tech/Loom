@@ -244,7 +244,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         var arguments: [Value] = []
         if e.style.tapPoint {
             let frame = frame(of: e)
-            arguments = [.double(Double(local.x)), .double(Double(local.y)), .double(Double(frame.minX + local.x)), .double(Double(frame.minY + local.y)), .list([])]
+            arguments = [.double(Double(local.x)), .double(Double(local.y)), .double(Double(point.x)), .double(Double(point.y)), .list([])]
         }
         runtime.perform(action: action, on: e, arguments: arguments, directInput: true)
         return true
@@ -262,13 +262,19 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
             for c in e.children.reversed() { if let r = hit(c, p, match) { return r } }
             return nil
         }
-        guard e.frame.contains(p) else { return nil }
+        var p = p
+        if e.hitFlags & LoomView.hitPosed != 0 {
+            guard let q = LoomView.unpose(e, p) else { return nil }
+            p = q
+        }
+        let inside = e.frame.contains(p)
+        guard inside || LoomView.escapesFrame(e) else { return nil }
         let own = CGPoint(x: p.x - e.frame.minX, y: p.y - e.frame.minY)
         var local = own
         if e.kind.isScroll { local.x += e.scrollOffset.x; local.y += e.scrollOffset.y }
         let children = e.kind == .fits ? e.children.filter { e.hostsChosenAlternative($0) } : e.children
         for c in children.reversed() { if let r = hit(c, local, match) { return r } }
-        return LoomView.inHitShape(e, own) && match(e, own) ? (e, own) : nil
+        return inside && LoomView.inHitShape(e, own) && match(e, own) ? (e, own) : nil
     }
 
     public func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {

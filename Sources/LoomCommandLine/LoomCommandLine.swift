@@ -215,7 +215,10 @@ public struct LoomCommandLine {
                 exit(1)
             }
         case "fuzz":
-            let targets = (option("--targets") ?? LoomFuzz.Target.allCases.map { $0.rawValue }.joined(separator: ",")).split(separator: ",").compactMap { LoomFuzz.Target(rawValue: String($0)) }
+            guard let targets = option("--targets").map({ LoomFuzz.Target.list($0) }) ?? LoomFuzz.Target.allCases else {
+                FileHandle.standardError.write(Data("--targets takes a comma-separated list of \(LoomFuzz.Target.allCases.map { $0.rawValue }.joined(separator: ", "))\n".utf8))
+                exit(2)
+            }
             let seed = option("--seed").flatMap { UInt64($0) } ?? UInt64(Date().timeIntervalSince1970)
             let out = URL(fileURLWithPath: option("--out") ?? FileManager.default.temporaryDirectory.appendingPathComponent("loom-fuzz").path)
             let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL

@@ -19,6 +19,7 @@ final class LoomLazyAppearances {
     var nodesWithHandlers: [Int32: Bool] = [:]
     var flushing = false
     var generation = -1
+    var alternativeSwitches = -1
     var scheduled = false
 
     init(runtime: LoomRuntime) {
@@ -63,19 +64,19 @@ extension LoomView {
         tracker.flushing = true
         defer { tracker.flushing = false }
         for _ in 0..<4 {
-            guard runtime.hierarchyGeneration != tracker.generation else { break }
+            let switches = layoutEngine.alternativeSwitchCount
+            guard runtime.hierarchyGeneration != tracker.generation || switches != tracker.alternativeSwitches else { break }
             tracker.generation = runtime.hierarchyGeneration
+            tracker.alternativeSwitches = switches
             guard runLazyAppearances(tracker) else { break }
             update(force: false)
         }
     }
 
-    private func handlers(in row: Element) -> [Element] {
+    private func handlers(in element: Element) -> [Element] {
         var found: [Element] = []
-        if row.style.onAppear != nil || row.style.onDisappear != nil { found.append(row) }
-        row.forEachDescendant { e in
-            if e.style.onAppear != nil || e.style.onDisappear != nil { found.append(e) }
-        }
+        if element.style.onAppear != nil || element.style.onDisappear != nil { found.append(element) }
+        for child in element.children where element.hostsChosenAlternative(child) { found += handlers(in: child) }
         return found
     }
 
@@ -95,7 +96,7 @@ extension LoomView {
                 seen[id] = e
                 if tracker.views.removeValue(forKey: id) == nil, let action = e.style.onAppear { appeared.append((e, action)) }
             }
-            for child in e.children { visit(child) }
+            for child in e.children where e.hostsChosenAlternative(child) { visit(child) }
         }
         func track(list: Element) {
             let id = ObjectIdentifier(list)
@@ -103,7 +104,7 @@ extension LoomView {
             var previous = tracker.lists[id]?.rows ?? [:]
             var current: [Value: LoomLazyAppearances.Row] = [:]
             for row in list.children {
-                guard let key = runtime.rowKey(of: row) else { continue }
+                guard let key = runtime.rowKey(of: row), current[key] == nil else { continue }
                 let instance = ObjectIdentifier(row)
                 let found = handlers(in: row)
                 let kept = previous.removeValue(forKey: key)

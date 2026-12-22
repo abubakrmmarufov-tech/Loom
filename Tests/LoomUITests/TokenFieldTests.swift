@@ -272,6 +272,18 @@ final class TokenFieldTests: XCTestCase {
         XCTAssertNotNil(view.tokenRect(e, token: 3))
     }
 
+    func testClickingATokenFocusesTheFieldSoDeleteRemovesIt() throws {
+        let (window, view, f) = try make(TokenFieldTests.source)
+        window.makeFirstResponder(nil)
+        let bob = try XCTUnwrap(f.rect(forToken: 2))
+        mouse(.leftMouseDown, view, f, NSPoint(x: bob.minX + 12, y: bob.midY))
+        mouse(.leftMouseUp, view, f, NSPoint(x: bob.minX + 12, y: bob.midY))
+        XCTAssertTrue(window.firstResponder === f.input)
+        window.firstResponder?.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "removed"), .int(2))
+    }
+
     func testAnOverflowingFieldScrollsUnderTheWheelAndClipsItsInput() throws {
         let many = (1...14).map { "[\"id\": \($0), \"title\": \"Person number \($0)\"]" }.joined(separator: ", ")
         let (w, view, f) = try make("""

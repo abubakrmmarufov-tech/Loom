@@ -13,6 +13,7 @@ final class Painter {
     var selection: TextSelection?
     let texts = FieldTexts()
     var art: ((String, Canvas, CGRect) -> Bool)?
+    var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
     var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
     private var wake: Double?
@@ -29,6 +30,7 @@ final class Painter {
         let bounds = CGRect(origin: .zero, size: size)
         canvas.fill(bounds, background)
         draw(root, canvas, canvas.t.bounds(bounds))
+        if let menu { paint(menu, on: canvas) }
         return wake
     }
 
@@ -430,7 +432,7 @@ final class Painter {
         return widths.map { width in
             let w = equal ? room / CGFloat(options.count) : width * room / max(1, total)
             defer { x += w }
-            return CGRect(x: x, y: 3, width: w, height: e.frame.height - 6)
+            return CGRect(x: e.rightToLeft ? e.frame.width - x - w : x, y: 3, width: w, height: e.frame.height - 6)
         }
     }
 

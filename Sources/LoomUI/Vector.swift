@@ -652,7 +652,9 @@ extension Renderer {
     }
 
     private func applyVectorStroke(_ host: LoomVectorLayer, _ s: ElementStyle, _ l: LoomLayer) {
-        guard s.stroke != .null else { return }
+        if s.stroke == .null {
+            guard let first = host.strokeLayers.first, first.strokeStart != 0 || first.strokeEnd != 1 else { return }
+        }
         let start = max(0, min(1, LoomSurfaceValues.number(s.stroke, "start", default: 0)))
         let end = max(0, min(1, LoomSurfaceValues.number(s.stroke, "end", "value", default: s.stroke.asDouble.map { CGFloat($0) } ?? 1)))
         let curve = l.animating && l.curve != nil && !l.geometryOnly ? l.curve : nil

@@ -70,6 +70,33 @@ final class ReorderActivityTests: XCTestCase {
         XCTAssertEqual(events, ["move:0,2"])
     }
 
+    func testBecomingBusyCancelsAStartedDrag() throws {
+        let source = """
+        state rows = ["a", "b", "c"]
+        state pending = false
+        VStack(spacing: 0) {
+            for row in rows key row {
+                Rect().frame(height: 40).fillWidth().background(.accent).id(row)
+            }.onMove { emit("move", from, to) }
+        }.busy(pending)
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
+        view.updateNow()
+        var events: [String] = []
+        view.onEmit = { name, _ in events.append(name) }
+        for dragging in [false, true] {
+            view.runtime.set("pending", .bool(false))
+            view.updateNow()
+            view.reorderMouseDown(CGPoint(x: 20, y: 20))
+            if dragging { XCTAssertTrue(view.reorderMouseDragged(CGPoint(x: 20, y: 70))) }
+            view.runtime.set("pending", .bool(true))
+            view.updateNow()
+            XCTAssertFalse(view.isReordering)
+            XCTAssertFalse(view.reorderMouseUp())
+        }
+        XCTAssertEqual(events, [])
+    }
+
     func testRemovingActiveRowClearsActivity() throws {
         let view = try view()
         view.reorderMouseDown(CGPoint(x: 20, y: 20))

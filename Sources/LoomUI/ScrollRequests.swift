@@ -132,9 +132,9 @@ extension LoomView {
         let frame = absoluteFrame(e)
         let viewport = absoluteFrame(scroll)
         let horizontal = scroll.kind == .hscroll
-        let start = horizontal ? frame.minX - viewport.minX + scroll.scrollOffset.x : frame.minY - viewport.minY + scroll.scrollOffset.y
+        let start = horizontal ? frame.minX - viewport.minX + scroll.scrollOffset.x : frame.minY - viewport.minY + scroll.scrollOffset.y - scroll.contentInsetTop
         let length = horizontal ? frame.width : frame.height
-        let visible = horizontal ? scroll.frame.width : scroll.frame.height
+        let visible = horizontal ? scroll.frame.width : scroll.frame.height - scroll.contentInsetTop - scroll.contentInsetBottom
         let current = horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y
         let mirrored = horizontal && scroll.rightToLeft && !scroll.isPager
         let target: CGFloat
