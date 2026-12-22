@@ -1,4 +1,4 @@
-name: Run seven Opus lifecycle challenges and measure three predicted failure modes
+name: Check Opus Swift lookup example and isolate root layout seed 93
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -17,20 +17,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 04a491c8effd211af51bbe34265a94fbdcb63872
           fetch-depth: 10
           persist-credentials: false
-      - name: Check candidate and safety
-        run: |
-          git rev-parse HEAD
-          cp Devkit/desktop/Tests/LoomDesktopTests/LifecycleChallengeTests.swift "$RUNNER_TEMP/lifecycle.swift"
-          git restore --source=5e239c31b44bc93035417c7e3df8d7f7ec6f2df9 --staged --worktree -- .
-          git restore --source=db83b8f9d457bf9de921621184e30837450e9862 --staged --worktree -- Devkit/desktop Sources Tests
-          git diff --exit-code db83b8f9d457bf9de921621184e30837450e9862 -- Devkit/desktop Sources Tests
-          cp "$RUNNER_TEMP/lifecycle.swift" Devkit/desktop/Tests/LoomDesktopTests/LifecycleChallengeTests.swift
-          git diff --stat "$BASE"
-          git log --oneline -1 HEAD
-          git diff --check "$BASE"
-          scripts/unsafe-diff.sh "$BASE" HEAD
       - name: Install Linux desktop build dependencies
         timeout-minutes: 5
         run: |
@@ -41,67 +30,115 @@ jobs:
         if: runner.os == 'Linux'
         with:
           swift-version: '6.2.3'
-      - uses: actions/cache/restore@v4
-        id: gpui
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
-      - name: Build native GPUI library
-        if: steps.gpui.outputs.cache-hit != 'true'
-        working-directory: Devkit/gpui
-        run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
-          else
-            link='link-arg=-Wl,-soname,libloom_gpui.so'
-          fi
-          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
-      - uses: actions/cache/save@v4
-        if: steps.gpui.outputs.cache-hit != 'true'
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: ${{ steps.gpui.outputs.cache-primary-key }}
-      - name: Verify test environment
-        working-directory: Devkit/desktop
-        run: |
-          swift --version
-          rustc --version
-          ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Run the independent tests against the appearance PR and three injected regressions
-        working-directory: Devkit/desktop
+      - name: Compare the two calls with the independent Opus control
         run: |
           set -eo pipefail
-          sha256sum Tests/LoomDesktopTests/LifecycleChallengeTests.swift
-          python3 -u - <<'PY'
-          import subprocess, re
-          from pathlib import Path
-          p = Path("../../Sources/LoomCore/AppearanceTracker.swift")
-          s = p.read_text()
-          def check(label, contents):
-              try:
-                  p.write_text(contents)
-                  r = subprocess.run(["swift","test","--filter","LifecycleChallengeTests"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
-                  print(label)
-                  print("\n".join(l for l in r.stdout.splitlines() if "error:" in l or "Test Case '" in l or "Executed " in l)[-6000:])
-                  if "Executed 7 tests" not in r.stdout:
-                      print(r.stdout[-2000:])
-                      raise SystemExit(2)
-                  return set(re.findall(r"Test Case 'LifecycleChallengeTests\.(\w+)' failed", r.stdout))
-              finally:
-                  p.write_text(s)
-          original = check("AS_SUBMITTED",s)
-          print("ORIGINAL FAILURES", sorted(original))
-          line1 = "        for (e, action) in disappeared { runtime.perform(action: action, on: e) }"
-          line2 = line1.replace("disappeared","appeared")
-          for name, old, new in [
-              ("hidden alternatives", " where e.hostsChosenAlternative(child)", ""),
-              ("reverse callback order", line1+"\n"+line2, line2+"\n"+line1),
-              ("retain removed keys", "lists[id] = nil", "")
-          ]:
-              assert old in s
-              detected = check(name,s.replace(old,new,1))-original
-              print("NEW FAILURES", name, sorted(detected))
-              assert detected
-          if original:
-              raise SystemExit("Review original failures")
-          PY
+          swift --version
+          cat >"$RUNNER_TEMP/Control.swift" <<'SWIFT'
+          enum Gravity { case resize, center }
+
+
+          struct Drawing { let natural: Int }
+
+
+          struct Outcome: Equatable {
+              let area: String?
+              let gravityReads: Int
+              let drawingReads: Int
+          }
+
+
+          final class Layer {
+              let contents: Int?
+              let picture: Drawing?
+              let kind: Gravity
+              var gravityReads = 0
+              var drawingReads = 0
+
+
+              init(contents: Int? = nil, picture: Drawing? = nil, kind: Gravity = .center) {
+                  self.contents = contents
+                  self.picture = picture
+                  self.kind = kind
+              }
+          }
+
+
+          enum FakeMirror {
+              private static func gravity(of layer: Layer) -> Gravity {
+                  layer.gravityReads += 1
+                  return layer.kind
+              }
+
+
+              private static func drawing(of layer: Layer) -> Drawing? {
+                  layer.drawingReads += 1
+                  return layer.picture
+              }
+
+
+              private static func placed(_ natural: Int, _ gravity: Gravity, in bounds: Int) -> String {
+                  "\(gravity):\(natural)/\(bounds)"
+              }
+
+
+              static func overflow(of layer: Layer, bounds: Int) -> String? {
+                  #if BROKEN
+                  guard let contents = layer.contents else { return drawing(of: layer).map { placed($0.natural, gravity(of: layer), in: bounds) } }
+                  #else
+                  guard let contents = layer.contents else { return drawing(of: layer).map { placed($0.natural, Self.gravity(of: layer), in: bounds) } }
+                  #endif
+                  let gravity = gravity(of: layer)
+                  guard gravity != .resize else { return nil }
+                  return placed(contents, gravity, in: bounds)
+              }
+
+
+              static func hoisted(of layer: Layer, bounds: Int) -> String? {
+                  let gravity = Self.gravity(of: layer)
+                  guard let contents = layer.contents else { return drawing(of: layer).map { placed($0.natural, gravity, in: bounds) } }
+                  guard gravity != .resize else { return nil }
+                  return placed(contents, gravity, in: bounds)
+              }
+          }
+
+
+          func run(_ measure: (Layer, Int) -> String?, _ layer: Layer) -> Outcome {
+              let area = measure(layer, 10)
+              return Outcome(area: area, gravityReads: layer.gravityReads, drawingReads: layer.drawingReads)
+          }
+
+
+          let fixed = FakeMirror.overflow(of:bounds:)
+          let eager = FakeMirror.hoisted(of:bounds:)
+          let checks: [(String, Outcome, Outcome)] = [
+              ("contents, center", run(fixed, Layer(contents: 7)), Outcome(area: "center:7/10", gravityReads: 1, drawingReads: 0)),
+              ("contents, resize", run(fixed, Layer(contents: 7, kind: .resize)), Outcome(area: nil, gravityReads: 1, drawingReads: 0)),
+              ("drawing, center", run(fixed, Layer(picture: Drawing(natural: 4))), Outcome(area: "center:4/10", gravityReads: 1, drawingReads: 1)),
+              ("drawing, resize", run(fixed, Layer(picture: Drawing(natural: 4), kind: .resize)), Outcome(area: "resize:4/10", gravityReads: 1, drawingReads: 1)),
+              ("neither, lazy", run(fixed, Layer()), Outcome(area: nil, gravityReads: 0, drawingReads: 1)),
+              ("neither, hoisted is eager", run(eager, Layer()), Outcome(area: nil, gravityReads: 1, drawingReads: 1)),
+          ]
+          for (name, actual, wanted) in checks {
+              print(actual == wanted ? "PASS" : "FAIL", name, actual)
+          }
+          precondition(checks.allSatisfy { $0.1 == $0.2 }, "control mismatch")
+          SWIFT
+          cd "$RUNNER_TEMP"
+          if swiftc -swift-version 5 -D BROKEN -typecheck Control.swift >old.log 2>&1; then
+            echo "Unexpected success on the broken case"
+            exit 1
+          fi
+          grep -F "cannot call value of non-function type 'Gravity'" old.log
+          swiftc -swift-version 5 Control.swift -o control
+          ./control | tee result.log
+          test "$(grep -c ^PASS result.log)" = 6
+      - name: Run only seed 93 on untouched upstream 04a491c
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          git diff --exit-code
+          git rev-parse HEAD
+          export RELAYOUT_FUZZ_FIRST=93 RELAYOUT_FUZZ_SEEDS=1 RELAYOUT_FUZZ_STEPS=120 RELAYOUT_FUZZ_REPORT=1
+          swift test --filter RelayoutFuzzTests.testRandomTreesAndEditsLayOutLikeAFreshRuntime 2>&1 | tee "$RUNNER_TEMP/seed.log"
+          grep 'relayout fuzz: 1 trees, 0 failed' "$RUNNER_TEMP/seed.log"
