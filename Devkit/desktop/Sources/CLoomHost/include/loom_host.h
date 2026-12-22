@@ -23,6 +23,12 @@ typedef struct {
     double value, low, high;
 } LoomAccessNode;
 
+typedef struct {
+    uint32_t start, end;
+    float left, right;
+    bool rtl;
+} LoomTextRun;
+
 void loom_text_begin(void);
 void loom_text_span(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, uint32_t color, uint32_t background, float kern);
 void loom_text_attachment(const char *_Nonnull text, float size, float width);
@@ -37,6 +43,8 @@ uint32_t loom_text_line_start(uint32_t id, uint32_t line);
 uint32_t loom_text_line_end(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
+uint32_t loom_text_runs(uint32_t id, uint32_t line);
+LoomTextRun loom_text_run(uint32_t id, uint32_t line, uint32_t index);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
 void loom_clip_push(float x, float y, float w, float h);
