@@ -32,6 +32,7 @@ final class LoomGame2D {
         var sheet: LoomSpriteSheet
         var atlas: String
         var animator: LoomSpriteAnimator
+        var enteredClip: Int?
         var clip: String?
         var flip: Bool?
         var playing: Bool
@@ -111,7 +112,8 @@ final class LoomGame2D {
     var pathScratch: [SIMD2<Int32>] = []
 
     var wantsClock: Bool {
-        !controllers.isEmpty || fixedTicking || sprites.contains { $0.playing && $0.animator.speed > 0 && !$0.animator.finished && $0.sheet.clips.indices.contains($0.animator.clip) && $0.sheet.clips[$0.animator.clip].fps > 0 } || (camera != nil && !rig.settled)
+        guard notes.isEmpty else { return true }
+        return !controllers.isEmpty || fixedTicking || sprites.contains { $0.playing && $0.animator.speed > 0 && !$0.animator.finished && $0.sheet.clips.indices.contains($0.animator.clip) && $0.sheet.clips[$0.animator.clip].fps > 0 } || (camera != nil && !rig.settled)
     }
 
     func bits(_ v: Value?) -> UInt32? {
@@ -448,12 +450,7 @@ extension LoomPhysicsPlugin {
         let clip = r["clip"]?.asString
         if clip != s.clip {
             s.clip = clip
-            if let clip, let k = s.sheet.clipIndex(clip) {
-                s.animator.play(k)
-                var fired: [(Int, String)] = []
-                s.animator.start(s.sheet) { fired.append(($0, $1)) }
-                for (c, n) in fired { queueSpriteEvent(s, c, n) }
-            }
+            if let clip, let k = s.sheet.clipIndex(clip) { playSprite(&s, k) }
         }
         s.flip = r["flip"].flatMap { $0 == .null ? nil : $0.isTruthy }
         s.playing = r["playing"]?.isTruthy ?? true
@@ -485,6 +482,14 @@ extension LoomPhysicsPlugin {
         game.notes.append(("spriteEvent", [.string(name), .string(s.element.style.id), .string(s.sheet.clips[clip].name)]))
     }
 
+    func playSprite(_ s: inout LoomGame2D.Sprite, _ clip: Int, restart: Bool = false) {
+        s.animator.play(clip, restart: restart)
+        guard restart || s.enteredClip != clip else { return }
+        s.enteredClip = clip
+        let sprite = s
+        s.animator.start(sprite.sheet) { c, n in queueSpriteEvent(sprite, c, n) }
+    }
+
     func stepSprites(_ h: Double) {
         for i in game.sprites.indices {
             var s = game.sprites[i]
@@ -499,15 +504,11 @@ extension LoomPhysicsPlugin {
                 }
                 if let mode, let k = s.sheet.clipIndex(mode), k != s.animator.clip {
                     let current = s.sheet.clips.indices.contains(s.animator.clip) ? s.sheet.clips[s.animator.clip] : nil
-                    if current?.loop != false || s.animator.finished {
-                        s.animator.play(k)
-                        let sprite = s
-                        s.animator.start(s.sheet) { clip, name in queueSpriteEvent(sprite, clip, name) }
-                    }
+                    if current?.loop != false || s.animator.finished { playSprite(&s, k) }
                 }
             }
             guard s.playing else {
-                game.sprites[i].animator = s.animator
+                game.sprites[i] = s
                 continue
             }
             let sprite = s
@@ -517,7 +518,9 @@ extension LoomPhysicsPlugin {
                     self.game.notes.append(("spriteEnd", [.string(sprite.element.style.id), .string(sprite.sheet.clips[clip].name)]))
                 }
             })
-            game.sprites[i].animator = animator
+            s.animator = animator
+            if animator.speed > 0 { s.enteredClip = animator.clip }
+            game.sprites[i] = s
         }
     }
 
@@ -1028,9 +1031,9 @@ extension LoomPhysicsPlugin {
             guard let id = args.first?.asString, let clip = args.count > 1 ? args[1].asString : nil else { return true }
             for i in game.sprites.indices where game.sprites[i].element.style.id == id {
                 guard let k = game.sprites[i].sheet.clipIndex(clip) else { continue }
-                game.sprites[i].animator.play(k, restart: args.count > 2 && args[2].isTruthy)
-                let sprite = game.sprites[i]
-                game.sprites[i].animator.start(sprite.sheet) { c, n in self.queueSpriteEvent(sprite, c, n) }
+                var sprite = game.sprites[i]
+                playSprite(&sprite, k, restart: args.count > 2 && args[2].isTruthy)
+                game.sprites[i] = sprite
                 drawSprite(i)
             }
         case "p2d.cameraShake":
