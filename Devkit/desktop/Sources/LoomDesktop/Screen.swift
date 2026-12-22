@@ -854,7 +854,12 @@ final class Screen: LoomRuntimeDelegate {
             return
         }
         if let slot = e.style.binding { runtime.set(slot: Int(slot), .string(text)) }
-        if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(text)], directInput: true) }
+        if let action = e.style.onChange {
+            runtime.perform(action: action, on: e, arguments: [.string(text)], directInput: true)
+            if let slot = e.style.binding, field.edit.marked == nil, field.editor.batchDepth == 0 {
+                _ = field.sync(text: runtime.slots[Int(slot)].text)
+            }
+        }
     }
 
     private func keep(_ e: Element, _ text: String, deleting: Bool) {

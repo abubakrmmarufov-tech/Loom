@@ -118,6 +118,38 @@ final class HostTests: XCTestCase {
         screen.change(0) { XCTAssertEqual($0.userActions, 2) }
     }
 
+    func testRepeatedInputAfterTheHandlerClearsTheField() throws {
+        let screen = try open("""
+        state name = ""
+        TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "" }
+        """)
+        var edits: [String] = []
+        screen.emitted = { _, args in edits.append(args.first?.text ?? ""); return true }
+        _ = try focus(screen)
+        screen.type("a")
+        screen.type("a")
+        screen.frame(size, scale: 1, time: 1)
+        screen.type("a")
+        XCTAssertEqual(edits, ["a", "a", "a"])
+    }
+
+    func testNextCommitUsesTheHandlersReplacementAfterABatch() throws {
+        let screen = try open("""
+        state name = ""
+        TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "x" }
+        """)
+        var edits: [String] = []
+        screen.emitted = { _, args in edits.append(args.first?.text ?? ""); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeBatch(begin: true, session: session))
+        XCTAssertTrue(screen.imeCommitText("日", cursor: 1, session: session))
+        XCTAssertTrue(screen.imeCommitText("本", cursor: 1, session: session))
+        XCTAssertTrue(edits.isEmpty)
+        XCTAssertTrue(screen.imeBatch(begin: false, session: session))
+        XCTAssertTrue(screen.imeCommitText("!", cursor: 1, session: session))
+        XCTAssertEqual(edits, ["日本", "x!"])
+    }
+
     func testBoundCodeChangeSendsOnlyTheEditRecord() throws {
         let screen = try open("""
         state code = ""
