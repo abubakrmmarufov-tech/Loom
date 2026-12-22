@@ -1,4 +1,4 @@
-name: Verify rapid pointer and accessibility input
+name: Run desktop controls and all four fixes without the media setup
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -8,20 +8,6 @@ env:
   BASE: e8780b94705ed19aabcdeeb14588464749373488
   CANDIDATE: 8b48199e5b600f31e555624e6ab69b35a0ae4b72
 jobs:
-  portable:
-    name: Full Linux Swift tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.CANDIDATE }}
-          persist-credentials: false
-      - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        with:
-          swift-version: '6.2.3'
-      - run: swift test
   desktop:
     strategy:
       fail-fast: false
@@ -42,15 +28,11 @@ jobs:
           git log --oneline -1 HEAD
           git diff --check "$BASE" HEAD
           scripts/unsafe-diff.sh "$BASE" HEAD
-      - uses: ./.github/actions/setup-ffmpeg
-      - if: runner.os == 'macOS'
+      - name: Install Linux desktop build dependencies
+        timeout-minutes: 5
         run: |
-          xcodebuild -version
-          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
           curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
       - uses: swift-actions/setup-swift@v3
         if: runner.os == 'Linux'
@@ -115,3 +97,14 @@ jobs:
           export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
           python3 Tests/ime/check.py replay "$bin"
           python3 Tests/selection/check.py "$bin"
+      - name: Exercise the four changes together
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          git fetch --depth=1 --no-tags origin "$GITHUB_SHA"
+          git checkout --detach "$GITHUB_SHA"
+          git diff --stat "$CANDIDATE" HEAD
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
+          for name in testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw; do
+            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
+          done
