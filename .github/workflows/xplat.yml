@@ -1,4 +1,4 @@
-name: Verify desktop fixes and independent regressions on Swift 6.3.3
+name: Test AppKit appearance handlers with the macOS 12 target on Xcode 26.6
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -6,140 +6,36 @@ permissions:
   contents: read
 env:
   BASE: b078c7909a28b104b7e10f35fccbe615e860d1f8
-  CANDIDATE: f277cb93628ba578dc7b330e4c2d81b3d2ad3dad
-  HOLD: 8a64110430a02f489c9d39af798ba8bf9bbd91de
-  APPEARANCE: 06da0cfe11e17024feb83ee82ea0a9a32b4ed92b
+  CANDIDATE: 06da0cfe11e17024feb83ee82ea0a9a32b4ed92b
 jobs:
-  portable:
-    name: Full Linux Swift tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+  appkit:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 10
+          ref: 06da0cfe11e17024feb83ee82ea0a9a32b4ed92b
+          fetch-depth: 5
           persist-credentials: false
-      - run: git diff --check "$BASE" HEAD && scripts/unsafe-diff.sh "$BASE" HEAD
-      - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        with:
-          swift-version: '6.3.3'
-      - run: swift test
-
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 128
-          persist-credentials: false
-      - name: Check candidate and safety
+      - name: Verify production changes
         run: |
           git rev-parse HEAD
-          git diff --stat "$BASE" HEAD
-          git log --oneline -1 HEAD
-          git diff --check "$BASE" HEAD
-          scripts/unsafe-diff.sh "$BASE" HEAD
-      - name: Install Linux desktop build dependencies
-        timeout-minutes: 5
+          git diff --check b078c7909a28b104b7e10f35fccbe615e860d1f8 HEAD
+          scripts/unsafe-diff.sh b078c7909a28b104b7e10f35fccbe615e860d1f8 HEAD
+      - name: Run AppKit appearance tests
         run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
-          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.3.3'
-      - uses: actions/cache/restore@v4
-        id: gpui
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
-      - name: Build native GPUI library
-        if: steps.gpui.outputs.cache-hit != 'true'
-        working-directory: Devkit/gpui
-        run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
-          else
-            link='link-arg=-Wl,-soname,libloom_gpui.so'
-          fi
-          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
-      - uses: actions/cache/save@v4
-        if: steps.gpui.outputs.cache-hit != 'true'
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: ${{ steps.gpui.outputs.cache-primary-key }}
-      - name: Verify test environment
-        working-directory: Devkit/desktop
-        run: |
+          set -eo pipefail
+          sudo xcode-select --switch /Applications/Xcode_26.6.app
+          xcodebuild -version
           swift --version
-          rustc --version
-          ls -lh ../gpui/target/release/libloom_gpui.*
+          cat >> Package.swift <<'SWIFT'
 
-      - name: Reproduce all new failures on the upstream host
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git restore --source="$BASE" -- Sources ../../Sources
-          git diff --exit-code "$BASE" -- Sources ../../Sources
-          if swift test --filter 'AppearanceTests|PressTests|HostTests.testRepeatedInput|HostTests.testNextCommit|IndependentHostTests' 2>&1 | tee "$RUNNER_TEMP/before.log"; then exit 1; fi
-          for test in RootAppearsOnceAndCanCreateAnotherView RemovalRunsBeforeTheReplacementAppears LazyRowsReportOnlyRemovedAndAddedKeys ResizingChangesTheVisibleAlternative PressIsReleasedAfterALongPress MovingThreePointsCancelsALongPress ASecondPressStartsItsOwnDelay RepeatedInputAfterTheHandlerClearsTheField NextCommitUsesTheHandlersReplacementAfterABatch NestedBoundFieldEmitsOncePerEdit; do
-            grep -E "test${test}.*XCTAssert(Equal|True) failed" "$RUNNER_TEMP/before.log"
-          done
-      - name: Test the exact field rewrite branch separately
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git restore --source="$CANDIDATE" -- Sources Tests ../../Sources
-          git diff --exit-code "$CANDIDATE" -- Sources Tests ../../Sources
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/CANDIDATE.log"
-          grep -E "Test Suite 'Selected tests' passed" "$RUNNER_TEMP/CANDIDATE.log"
-      - name: Test the exact long press branch separately
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git restore --source="$HOLD" -- Sources Tests ../../Sources
-          git diff --exit-code "$HOLD" -- Sources Tests ../../Sources
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/HOLD.log"
-          grep -E "Test Suite 'Selected tests' passed" "$RUNNER_TEMP/HOLD.log"
-      - name: Test the exact appearance branch separately
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git restore --source="$APPEARANCE" -- Sources Tests ../../Sources
-          git diff --exit-code "$APPEARANCE" -- Sources Tests ../../Sources
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/APPEARANCE.log"
-          grep -E "Test Suite 'Selected tests' passed" "$RUNNER_TEMP/APPEARANCE.log"
-      - name: Check the same nine Opus cases and the whole desktop suite
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git restore --source=HEAD -- Sources Tests ../../Sources
-          git diff --exit-code HEAD
-          git diff --exit-code 5ffe9707ada22a733b9df4884ee4956362203272 HEAD -- Tests/LoomDesktopTests/IndependentHostTests.swift
-          sha256sum Tests/LoomDesktopTests/IndependentHostTests.swift
-          swift test --filter IndependentHostTests 2>&1 | tee "$RUNNER_TEMP/independent.log"
-          grep -E 'Executed 9 tests, with 0 failures' "$RUNNER_TEMP/independent.log"
-          swift test --filter LoomDesktopTests
-      - name: Replay input at four scales
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          cp -R demo fixtures "$bin/"
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
-          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
-          python3 Tests/ime/check.py replay "$bin"
-          python3 Tests/selection/check.py "$bin"
+          package.platforms = [.macOS(.v12)]
+          package.targets.removeAll { $0.type == .test && $0.name != "LoomUITests" }
+          package.targets.first { $0.name == "LoomUITests" }!.sources = ["LazyAppearanceTests.swift"]
+          SWIFT
+          git diff --exit-code -- Sources Tests
+          git diff -- Package.swift
+          swift test --filter 'LazyAppearanceTests|ViewAppearanceTests' 2>&1 | tee "$RUNNER_TEMP/appearance.log"
+          grep -E 'testAConditionalViewAppearsAndDisappearsOncePerCreation.*passed' "$RUNNER_TEMP/appearance.log"
+          grep -E 'testAConditionalViewInsideARealizedRowAppearsAndDisappearsWithIt.*passed' "$RUNNER_TEMP/appearance.log"
