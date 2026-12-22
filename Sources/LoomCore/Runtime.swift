@@ -93,6 +93,8 @@ final class ScrollState {
     var pinnedRow: Element? = nil
     var pinnedOffset: CGFloat = 0
     var boundaries: [LayoutBoundary] = []
+    var heldLayouts: [Element] = []
+    var measuresPages = false
     var sticksToBottom = true
     var contentLead: CGFloat = 0
     var elastic = false
@@ -218,6 +220,15 @@ public final class Element {
     func returnBoundaries(_ b: inout [LayoutBoundary]) {
         b.removeAll(keepingCapacity: b.capacity <= LayoutBoundary.keptCapacity)
         if let s = scroll, s.boundaries.isEmpty { swap(&s.boundaries, &b) }
+    }
+
+    var heldLayouts: [Element] {
+        get { scroll?.heldLayouts ?? [] }
+        set { if !newValue.isEmpty || scroll != nil { scrollState.heldLayouts = newValue } }
+    }
+    var measuresPages: Bool {
+        get { scroll?.measuresPages ?? false }
+        set { if newValue || scroll != nil { scrollState.measuresPages = newValue } }
     }
 
     private var scrollState: ScrollState {
@@ -609,6 +620,11 @@ public final class Element {
     var storedDirection: UInt8 {
         get { storedHitFlags & Element.directionMask }
         set { storedHitFlags = (storedHitFlags & ~Element.directionMask) | newValue }
+    }
+    static let heldLayoutBit: UInt8 = 0x40
+    var layoutHeld: Bool {
+        get { storedHitFlags & Element.heldLayoutBit != 0 }
+        set { storedHitFlags = newValue ? storedHitFlags | Element.heldLayoutBit : storedHitFlags & ~Element.heldLayoutBit }
     }
     public var rightToLeft: Bool { storedDirection & Element.directionRTL != 0 }
     public var mirroredInParent: Bool { storedDirection & Element.directionMirrored != 0 }
@@ -4233,6 +4249,7 @@ public final class LoomRuntime {
             x.measuredFor = nil
             x.subtreeNeedsLayout = true
             x.markStamp = full
+            if x.layoutHeld && !skip && !e.isScrolled(inside: x) { return }
             skip = false
             guard let up = x.parent else { return }
             if let saved, acceptBoundary(x, above: up, full: full) {

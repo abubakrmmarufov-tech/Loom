@@ -598,5 +598,10 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(location("let title =\n  missingName", "Text(title)"), "/modules/n.loom:2")
         XCTAssertEqual(location("component Head(title) { Text(title) }", "Head(title: missingName)"), "screen:2")
         XCTAssertEqual(location("component Card { VStack { content } }", "Card {\n  Text(missingName)\n}"), "screen:3")
+        XCTAssertEqual(location("func label(x) =\n  max(missingName, x)", "func local(x) = label(x)\nText(str(local(1)))"), "/modules/n.loom:2")
+        XCTAssertEqual(location("let title =\n  missingName", "func local(x) = [x, title]\nText(str(local(1)))"), "/modules/n.loom:2")
+        XCTAssertEqual(location("func call(f: fn, x: number) =\n  f(x) + missingName", "Text(str(call(y => y, 1)))"), "/modules/n.loom:2")
+        XCTAssertEqual(location("component Head(item) { Text(item.name) }", "Head(item: [\"name\": missingName])"), "screen:2")
+        XCTAssertEqual(location("component Head(items) { Text(items[0]) }", "Head(items: [missingName])"), "screen:2")
     }
 }

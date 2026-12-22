@@ -41,6 +41,7 @@ final class XMLElement {
     let name: String
     var attrs: [String: String]
     var children: [XMLElement] = []
+    var text = ""
 
     init(name: String, attrs: [String: String]) {
         self.name = name
@@ -109,14 +110,19 @@ struct XMLReader {
         var stack = [document]
         while i < bytes.count {
             guard bytes[i] == UInt8(ascii: "<") else {
+                let start = i
                 while i < bytes.count, bytes[i] != UInt8(ascii: "<") { i += 1 }
+                if let parent = stack.last, parent.name == "style" { parent.text += XMLReader.decodeEntities(bytes[start..<i]) }
                 continue
             }
             if starts("<!--") {
                 i += 4
                 try skip(past: "-->")
             } else if starts("<![CDATA[") {
+                i += 9
+                let start = i
                 try skip(past: "]]>")
+                if let parent = stack.last, parent.name == "style" { parent.text += String(decoding: bytes[start..<i - 3], as: UTF8.self) }
             } else if starts("<!") {
                 var bracket = 0
                 while i < bytes.count {
@@ -354,8 +360,20 @@ struct SVGBuilder {
         for c in e.children { collectIds(c) }
     }
 
+    mutating func applyStyleSheets(_ root: XMLElement) throws {
+        var sheet = SVGStyleSheet(maximumSteps: limits.maxNodes * 64)
+        func read(_ e: XMLElement) {
+            if e.name == "style" { sheet.add(e) }
+            for child in e.children { read(child) }
+        }
+        read(root)
+        for message in sheet.warnings { warn(message) }
+        try sheet.apply(to: root)
+    }
+
     mutating func build(_ root: XMLElement) throws {
         collectIds(root)
+        try applyStyleSheets(root)
         let box = SVGBuilder.numbers(root.attrs["viewBox"] ?? "")
         let w = root.attrs["width"].flatMap { SVGBuilder.absoluteLength($0) }
         let h = root.attrs["height"].flatMap { SVGBuilder.absoluteLength($0) }
@@ -725,7 +743,7 @@ struct SVGBuilder {
         guard visitBudget >= 0 else { throw SVGError(message: "more than \(visitLimit) expanded elements") }
     }
 
-    static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "symbol", "stop"]
+    static let ignoredSilently: Set<String> = ["title", "desc", "metadata", "defs", "linearGradient", "radialGradient", "clipPath", "symbol", "stop", "style"]
     static let unsupported: [String: String] = [
         "script": "scripts are never run and are ignored",
         "foreignObject": "foreignObject is not supported and is ignored",
@@ -733,7 +751,6 @@ struct SVGBuilder {
         "filter": "filters are not supported and are ignored",
         "mask": "masks are not supported and are ignored",
         "pattern": "patterns are not supported and are ignored",
-        "style": "CSS style sheets are not supported; use attributes or style=\"…\"",
         "text": "text is not supported; convert it to paths",
         "marker": "markers are not supported and are ignored",
         "animate": "SVG animations are ignored; animate with Loom modifiers",

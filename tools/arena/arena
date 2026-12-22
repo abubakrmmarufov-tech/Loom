@@ -508,6 +508,8 @@ def markdown(result):
 def duel(options):
     if options.backend == "desktop" and os.environ.get("LOOM_DESKTOP"):
         fail("LOOM_DESKTOP runs one binary for both checkouts; unset it and run Devkit/desktop/package.sh in each")
+    if options.backend == "desktop" and options.auto:
+        fail("desktop benchmarks do not count instructions. Omit --auto and name the benches to measure")
     base, head = Suite(options.base), Suite(options.head)
     shared = [n for n in head.names() if n in base.names()]
     names = [n for n in pick(head, options.benches) if n in shared]
@@ -714,7 +716,7 @@ def main():
     sub.add_argument("--base", required=True)
     sub.add_argument("--head", default=root)
     sub.add_argument("--records", default=places)
-    sub.add_argument("--auto", type=int, metavar="N", help="first count instructions everywhere, then measure the N benches that moved most")
+    sub.add_argument("--auto", type=int, metavar="N", help="first count instructions everywhere, then measure the N benches that moved most (ca and gpui only)")
     sub.add_argument("--keep", help="keep the pictures and both reports here")
     sub = command("compare", lambda o: sys.stdout.write(markdown(compare(load(o.before), load(o.after), records=load(o.records) if pathlib.Path(o.records).exists() else None))), "judge two reports of one machine")
     sub.add_argument("before")

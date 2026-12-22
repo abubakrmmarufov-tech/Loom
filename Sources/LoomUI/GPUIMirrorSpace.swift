@@ -45,12 +45,12 @@ struct GPUIMirrorSpace {
         return (transform, next)
     }
 
-    func child(_ layer: CALayer, of parent: CALayer, bounds: CGRect? = nil, isTransform: Bool? = nil,
+    func child(_ layer: CALayer, of parent: CALayer, bounds: CGRect? = nil, anchor: CGPoint? = nil, isTransform: Bool? = nil,
                sublayerTransform: CATransform3D? = nil, sublayerTransformIsIdentity: Bool? = nil) -> (space: GPUIMirrorSpace, facesAway: Bool) {
         var next = self
         next.projection = nil
         let bounds = bounds ?? layer.bounds
-        let anchor = layer.anchorPoint
+        let anchor = anchor ?? layer.anchorPoint
         let position = layer.position
         let flips = layer.isGeometryFlipped
         next.flipped = flipped != flips

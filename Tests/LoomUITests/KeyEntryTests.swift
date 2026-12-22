@@ -167,6 +167,7 @@ final class KeyEntryTests: XCTestCase {
         field.responder.paste(nil)
         field.responder.selectAll(nil)
         field.accessibilityEntry.setAccessibilityValue("5")
+        XCTAssertFalse(field.accessibilityEntry.accessibilityPerformConfirm())
         XCTAssertEqual(log(view), [])
     }
 

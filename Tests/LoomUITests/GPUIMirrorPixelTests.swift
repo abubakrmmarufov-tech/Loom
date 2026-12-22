@@ -114,7 +114,10 @@ final class GPUIMirrorPixelTests: XCTestCase {
         save(reference, name + "-ca")
         var different = 0
         for pixel in 0 ..< width * height {
-            let worst = (0 ..< 4).map { abs(Int(mirrored[pixel * 4 + $0]) - Int(reference[pixel * 4 + $0])) }.max() ?? 0
+            let worst = (0 ..< 4).map { (channel: Int) -> Int in
+                let index: Int = pixel * 4 + channel
+                return abs(Int(mirrored[index]) - Int(reference[index]))
+            }.max() ?? 0
             if worst > tolerance { different += 1 }
         }
         let share = Double(different) / Double(width * height)

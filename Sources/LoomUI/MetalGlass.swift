@@ -1046,7 +1046,7 @@ final class LoomMetalGlassPipelines {
         if let completion {
             cb.addCompletedHandler { done in
                 let ok = done.error == nil
-                let seconds = done.gpuEndTime - done.gpuStartTime
+                let seconds = done.loomGPUSeconds
                 DispatchQueue.main.async { completion(ok, seconds) }
             }
             cb.commit()

@@ -63,6 +63,10 @@ extension LoomView {
             found = element(id: request.id)
         }
         guard let target = found, !target.style.hidden else { return }
+        if runtime.hasPagers, let page = target.hiddenPage, layoutEngine.holdsLayout(in: page) {
+            layoutEngine.releaseHeldLayouts(in: page)
+            layOutHeldChanges()
+        }
         switch request.target {
         case let .offset(offset):
             guard target.kind.isScroll else { return }

@@ -128,6 +128,13 @@ protocol LoomKeyFieldLayer: AnyObject {
     func keyDown(_ event: NSEvent) -> Bool
 }
 
+extension LoomKeyFieldLayer {
+    var isBusy: Bool {
+        guard let view, let owner else { return false }
+        return view.isBusy(owner)
+    }
+}
+
 class LoomKeyFieldResponder: NSResponder {
     weak var field: LoomKeyFieldLayer?
     var view: LoomView? { field?.view }
@@ -370,6 +377,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
 
     func keyDown(_ event: NSEvent) -> Bool {
         guard isEnabled else { return true }
+        if isBusy, event.keyCode != 48, event.keyCode != 53 { return true }
         if let d = TimePickerLayer.digits[event.keyCode] {
             type(d)
             return true
@@ -415,7 +423,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer {
     }
 
     func adjust(_ index: Int, up: Bool) -> Bool {
-        guard isEnabled, let v = time.field(at: index) else { return false }
+        guard isEnabled, !isBusy, let v = time.field(at: index) else { return false }
         if index == focusedField { first = true }
         let max = index == 0 ? 23 : 59
         apply(time.setting(index, up ? (v >= max ? 0 : v + 1) : (v <= 0 ? max : v - 1)))

@@ -74,6 +74,7 @@ final class PresentBench {
     }
 
     func measure(_ fling: PresentFling, runs: Int) throws -> PresentReport {
+        guard #available(macOS 12.0, *) else { throw LayoutBenchError.unavailable("the display refresh rate needs macOS 12") }
         let key = NSDeviceDescriptionKey("NSScreenNumber")
         guard let screen = NSScreen.screens.first(where: { ($0.deviceDescription[key] as? CGDirectDisplayID).map(CGDisplayIsBuiltin) == 1 }),
               let display = screen.deviceDescription[key] as? CGDirectDisplayID else { throw LayoutBenchError.unavailable("no built-in display is active") }

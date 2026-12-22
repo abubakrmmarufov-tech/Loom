@@ -1,14 +1,14 @@
 use super::stage::{self, corners, rect};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, Pixels, RenderImage, Window};
-use loom_media::{loom_media_duration, loom_media_frame_at, loom_media_height, loom_media_open_path, loom_media_width};
+use loom_media::{loom_media_close, loom_media_duration, loom_media_frame_at, loom_media_height, loom_media_open_path, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
     collections::HashMap,
     sync::{
         Arc, Condvar, LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     time::Duration,
@@ -24,13 +24,13 @@ struct Pixmap {
 }
 
 enum Job {
-    Open(u32, String),
-    Frame(u32, u64, i64),
+    Open(u64, u32, String),
+    Frame(u64, u32, u64, i64),
 }
 
 enum Done {
-    Opened(u32, u64),
-    Frame(u32, i64, Option<Pixmap>),
+    Opened(u64, u32, u64),
+    Frame(u64, u32, i64, Option<Pixmap>),
 }
 
 struct Pool {
@@ -51,17 +51,31 @@ static POOL: LazyLock<Pool> = LazyLock::new(|| {
 });
 
 static FAILED: AtomicBool = AtomicBool::new(false);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn work(jobs: &Mutex<Receiver<Job>>) {
     loop {
         let Ok(job) = jobs.lock().map_err(|_| ()).and_then(|j| j.recv().map_err(|_| ())) else { return };
-        let done = match job {
-            Job::Open(id, path) => Done::Opened(id, loom_media_open_path(path.as_bytes().into())),
-            Job::Frame(id, media, tick) => Done::Frame(id, tick, frame(media, tick as f64 * TICK)),
+        let mut done = match job {
+            Job::Open(generation, id, path) => (generation == GENERATION.load(Ordering::Acquire))
+                .then(|| Done::Opened(generation, id, loom_media_open_path(path.as_bytes().into()))),
+            Job::Frame(generation, id, media, tick) => (generation == GENERATION.load(Ordering::Acquire))
+                .then(|| Done::Frame(generation, id, tick, frame(media, tick as f64 * TICK))),
         };
+        let mut stale_handle = 0;
         if let Ok(mut state) = POOL.done.lock() {
             state.0 -= 1;
-            state.1.push(done);
+            if let Some(result) = done.take() {
+                let current = GENERATION.load(Ordering::Acquire);
+                match result {
+                    Done::Opened(generation, _, handle) if generation != current => stale_handle = handle,
+                    Done::Frame(generation, _, _, _) if generation != current => {}
+                    result => state.1.push(result),
+                }
+            }
+        }
+        if stale_handle != 0 {
+            loom_media_close(stale_handle);
         }
         POOL.changed.notify_all();
         if let Ok(notify) = POOL.notify.lock()
@@ -119,6 +133,7 @@ struct Media {
 
 #[derive(Default)]
 struct Store {
+    generation: u64,
     items: Vec<Media>,
     paths: HashMap<String, u32>,
     retired: Vec<Arc<RenderImage>>,
@@ -154,26 +169,56 @@ pub fn count() -> u32 {
 }
 
 pub fn reset() {
+    let next = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     STORE.with_borrow_mut(|s| {
-        s.items.clear();
+        s.generation = next;
+        for media in s.items.drain(..) {
+            if media.handle != 0 {
+                loom_media_close(media.handle);
+            }
+        }
         s.paths.clear();
         s.retired.clear();
     });
+    let stale = POOL.done.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default();
+    for result in stale {
+        if let Done::Opened(_, _, handle) = result
+            && handle != 0
+        {
+            loom_media_close(handle);
+        }
+    }
 }
 
-pub fn sweep(cx: &mut App, window: &mut Window) {
-    let done = POOL.done.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default();
-    let retired = STORE.with_borrow_mut(|s| {
+fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
+    STORE.with_borrow_mut(|s| {
         for result in done {
             match result {
-                Done::Opened(id, handle) => {
-                    let Some(media) = s.items.get_mut(id as usize) else { continue };
+                Done::Opened(generation, id, handle) => {
+                    if generation != s.generation {
+                        if handle != 0 {
+                            loom_media_close(handle);
+                        }
+                        continue;
+                    }
+                    let Some(media) = s.items.get_mut(id as usize) else {
+                        if handle != 0 {
+                            loom_media_close(handle);
+                        }
+                        continue;
+                    };
+                    if media.handle != 0 && media.handle != handle {
+                        loom_media_close(media.handle);
+                    }
                     media.handle = handle;
                     media.failed = handle == 0;
                     media.duration = loom_media_duration(handle);
                     media.size = (loom_media_width(handle), loom_media_height(handle));
                 }
-                Done::Frame(id, tick, pixels) => {
+                Done::Frame(generation, id, tick, pixels) => {
+                    if generation != s.generation {
+                        continue;
+                    }
                     let Some(media) = s.items.get_mut(id as usize) else { continue };
                     media.wanted = None;
                     media.tick = tick;
@@ -187,8 +232,12 @@ pub fn sweep(cx: &mut App, window: &mut Window) {
             }
         }
         std::mem::take(&mut s.retired)
-    });
-    for image in retired {
+    })
+}
+
+pub fn sweep(cx: &mut App, window: &mut Window) {
+    let done = POOL.done.lock().map(|mut s| std::mem::take(&mut s.1)).unwrap_or_default();
+    for image in apply(done) {
         cx.drop_image(image, Some(window));
     }
 }
@@ -227,7 +276,7 @@ pub fn loom_image_open(path: char_p::Ref<'_>) -> u32 {
         let id = s.items.len() as u32;
         s.items.push(Media::default());
         s.paths.insert(path.to_owned(), id);
-        submit(Job::Open(id, path.to_owned()));
+        submit(Job::Open(s.generation, id, path.to_owned()));
         id + 1
     })
 }
@@ -285,7 +334,7 @@ pub fn loom_image_paint(
         let tick = (time / TICK).floor() as i64;
         if media.wanted.is_none() && !media.failed && (media.pixels.is_none() || media.tick != tick) {
             media.wanted = Some(tick);
-            submit(Job::Frame(index, media.handle, tick));
+            submit(Job::Frame(s.generation, index, media.handle, tick));
         }
         let key = (tint, (opacity.clamp(0., 1.) * 255.).round() as u8);
         if let Some(image) = media.prepared.get(&key) {
@@ -301,4 +350,79 @@ pub fn loom_image_paint(
     let Some(data) = data else { return false };
     stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), data });
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_media::loom_media_open_bytes;
+
+    const SAMPLE_PNG: &[u8] = include_bytes!("../../../media/fixtures/sample.png");
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn open_sample() -> u64 {
+        let handle = loom_media_open_bytes(SAMPLE_PNG.into());
+        assert_ne!(handle, 0);
+        assert!(loom_media_width(handle) > 0);
+        handle
+    }
+
+    #[test]
+    fn reset_closes_open_and_pending_handles() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset();
+        let generation = STORE.with_borrow(|s| s.generation);
+        let active = open_sample();
+        let queued = open_sample();
+        STORE.with_borrow_mut(|s| {
+            s.items.push(Media::default());
+        });
+        apply(vec![Done::Opened(generation, 0, active)]);
+        assert_eq!(loom_image_width(1), loom_media_width(active));
+        if let Ok(mut done) = POOL.done.lock() {
+            done.1.push(Done::Opened(generation, 1, queued));
+        }
+        reset();
+        assert_eq!(count(), 0);
+        assert_eq!(loom_media_width(active), 0);
+        assert_eq!(loom_media_width(queued), 0);
+    }
+
+    #[test]
+    fn stale_completions_do_not_overwrite_new_session_and_close_handles() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset();
+        let old_generation = STORE.with_borrow(|s| s.generation);
+        let stale_handle = open_sample();
+        reset();
+        let new_generation = STORE.with_borrow(|s| s.generation);
+        assert_ne!(old_generation, new_generation);
+        let current_handle = open_sample();
+        STORE.with_borrow_mut(|s| {
+            let mut media = Media::default();
+            media.wanted = Some(3);
+            s.items.push(media);
+        });
+        apply(vec![
+            Done::Opened(new_generation, 0, current_handle),
+            Done::Opened(old_generation, 0, stale_handle),
+            Done::Frame(
+                old_generation,
+                0,
+                99,
+                Some(Pixmap { width: 1, height: 1, data: vec![255; 4] }),
+            ),
+        ]);
+        assert_eq!(loom_media_width(stale_handle), 0);
+        assert_eq!(loom_media_width(current_handle), 64);
+        STORE.with_borrow(|s| {
+            let media = &s.items[0];
+            assert_eq!(media.handle, current_handle);
+            assert_eq!(media.wanted, Some(3));
+            assert_eq!(media.tick, 0);
+            assert!(media.pixels.is_none());
+        });
+        reset();
+        assert_eq!(loom_media_width(current_handle), 0);
+    }
 }

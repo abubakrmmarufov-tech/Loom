@@ -39,7 +39,7 @@ final class GPUIMirror {
     private var natives: [CGRect] = []
     private var animates = false
     private var sequence: UInt64 = 0
-    private var delay = 0.0
+    private(set) var delay = 0.0
     private var onlyChild: [ObjectIdentifier: CALayer?] = [:]
     private var kinds: [ObjectIdentifier: GPUIMirrorKind] = [:]
     private var glassContainers: [ObjectIdentifier: Bool] = [:]
@@ -122,7 +122,8 @@ final class GPUIMirror {
                 }
             }
         }
-        return (layer.backgroundFilters?.isEmpty ?? true ? .plain : .material, isContainer)
+        let filtered = (layer as? LoomMotionLayer)?.modelHasBackgroundFilters ?? (layer.backgroundFilters?.isEmpty == false)
+        return (filtered ? .material : .plain, isContainer)
     }
 
     private func classified(_ type: AnyClass) -> GPUIMirrorKind {
@@ -147,7 +148,7 @@ final class GPUIMirror {
         return presented(layer)
     }
 
-    private func moves(_ layer: CALayer) -> Bool {
+    func moves(_ layer: CALayer) -> Bool {
         let own = layer as? LoomMotionLayer
         if let own, own.motionReach != .unknown {
             if own.motionReach == .still { return false }
@@ -241,15 +242,33 @@ final class GPUIMirror {
             var ordered = sublayers
             if !onlyChild.isEmpty, let child = onlyChild[ObjectIdentifier(node.layer)] {
                 ordered = sublayers.filter { $0 === child }
-            } else if sublayers.count > 1, sublayers.contains(where: { $0.zPosition != 0 }) {
-                ordered = sublayers.enumerated().sorted {
-                    ($0.element.zPosition, $0.offset) < ($1.element.zPosition, $1.offset)
-                }.map(\.element)
+            } else if sublayers.count > 1 {
+                ordered = Self.ordered(sublayers)
             }
             for sublayer in ordered {
                 visit(sublayer, parent: node.shown, space: space, sublayerTransform: sublayerTransform, sublayerTransformIsIdentity: sublayerTransformIsIdentity)
             }
         }
+    }
+
+    static func ordered(_ sublayers: [CALayer]) -> [CALayer] {
+        var moved: [(depth: CGFloat, offset: Int)] = []
+        for (offset, layer) in sublayers.enumerated() {
+            let depth = layer.zPosition
+            if depth != 0 { moved.append((depth, offset)) }
+        }
+        guard !moved.isEmpty else { return sublayers }
+        moved.sort { ($0.depth, $0.offset) < ($1.depth, $1.offset) }
+        var result: [CALayer] = []
+        result.reserveCapacity(sublayers.count)
+        for entry in moved where entry.depth < 0 { result.append(sublayers[entry.offset]) }
+        let offsets = moved.map(\.offset).sorted()
+        var next = 0
+        for (offset, layer) in sublayers.enumerated() {
+            if next < offsets.count, offsets[next] == offset { next += 1 } else { result.append(layer) }
+        }
+        for entry in moved where entry.depth > 0 { result.append(sublayers[entry.offset]) }
+        return result
     }
 
     private func grouped(_ opacity: Float, _ draw: () -> Void) {
@@ -316,6 +335,8 @@ final class GPUIMirror {
         guard !layer.isHidden else { return }
         statistics.visited += 1
         let shown: CALayer
+        let known = layer as? LoomLayer
+        var still: LoomLayer?
         if moves(layer) {
             if delay == 0, sublayerTransformIsIdentity == true, let own = layer as? LoomMotionLayer, staysOutside(own, of: parent, in: space) {
                 statistics.skipped += 1
@@ -324,22 +345,23 @@ final class GPUIMirror {
             shown = presented(layer)
         } else {
             shown = layer
+            still = known
         }
-        let baseOpacity = shown.opacity
+        let baseOpacity = still?.modelOpacity ?? shown.opacity
         guard baseOpacity > 0.001 else { return }
         let classifiedLayer = classify(layer)
         let kind = classifiedLayer.kind
         guard kind != .backdrop else { return }
         let bounds = shown.bounds
-        let placed = space.child(shown, of: parent, bounds: bounds, isTransform: kind == .transform,
+        let placed = space.child(shown, of: parent, bounds: bounds, anchor: still?.modelAnchorPoint, isTransform: kind == .transform,
                                  sublayerTransform: sublayerTransform, sublayerTransformIsIdentity: sublayerTransformIsIdentity)
         guard !placed.facesAway else { return }
-        var node = GPUIMirrorNode(layer: layer, shown: shown, kind: kind, space: placed.space, bounds: bounds)
+        var node = GPUIMirrorNode(layer: layer, shown: shown, kind: kind, space: placed.space, bounds: bounds, still: still)
         let rect = node.rect
         guard rect.origin.x.isFinite, rect.origin.y.isFinite, rect.size.width.isFinite, rect.size.height.isFinite else { return }
         let visible = rect.intersects(space.clip)
-        let masks = shown.masksToBounds
-        let shadowOpacity = shown.shadowOpacity
+        let masks = still?.modelMasksToBounds ?? shown.masksToBounds
+        let shadowOpacity = still?.modelShadowOpacity ?? shown.shadowOpacity
         let sublayers: [CALayer]?
         if !visible {
             if masks || node.kind == .native {
@@ -347,6 +369,10 @@ final class GPUIMirror {
                 return
             }
             if shadowOpacity <= 0 && !node.kind.isSpecial && !contentsOverflow(node) {
+                if kind == .plain, let group = layer as? LoomMotionLayer, groupStaysOutside(group, shown: shown, in: placed.space) {
+                    statistics.skipped += 1
+                    return
+                }
                 let children = layer.sublayers
                 if children?.isEmpty ?? true {
                     statistics.skipped += 1
@@ -377,7 +403,7 @@ final class GPUIMirror {
         }
     }
 
-    private func staysOutside(_ layer: LoomMotionLayer, of parent: CALayer, in space: GPUIMirrorSpace) -> Bool {
+    func staysOutside(_ layer: LoomMotionLayer, of parent: CALayer, in space: GPUIMirrorSpace) -> Bool {
         guard case let .bounded(scale, positions) = layer.motionReach, space.projection == nil, layer.shadowOpacity <= 0,
               !layer.isGeometryFlipped, kind(of: layer) == .plain else { return false }
         let masks = layer.masksToBounds
@@ -402,6 +428,7 @@ final class GPUIMirror {
     }
 
     private func blendOpacity(_ layer: CALayer) -> Float {
+        if let own = layer as? LoomLayer, !own.modelHasCompositingFilter { return 1 }
         guard let filter = layer.compositingFilter else { return 1 }
         let name = (filter as? String) ?? (filter as? CIFilter)?.name ?? ""
         if name == "softLightBlendMode" || name == "CISoftLightBlendMode" { return 1 - backdropLevel(layer) }
@@ -420,7 +447,11 @@ final class GPUIMirror {
         let gradient = parent.sublayers?.lazy.compactMap { $0 as? CAGradientLayer }.first
         let fills = (gradient?.colors ?? []).map { color(($0 as! CGColor)) } + [color(parent.backgroundColor)].filter { $0 != 0 }
         guard !fills.isEmpty else { return 0.65 }
-        return fills.reduce(0) { $0 + Float(($1 >> 24) + ($1 >> 16 & 0xFF) + ($1 >> 8 & 0xFF)) / 765 } / Float(fills.count)
+        let total = fills.reduce(Float(0)) { sum, fill in
+            let channels: UInt32 = (fill >> 24) + (fill >> 16 & 0xFF) + (fill >> 8 & 0xFF)
+            return sum + Float(channels) / 765
+        }
+        return total / Float(fills.count)
     }
 
     private func needsPush(_ node: GPUIMirrorNode, hasShadow: Bool? = nil) -> Bool {
@@ -431,7 +462,7 @@ final class GPUIMirror {
     }
 
     private func masked(_ node: GPUIMirrorNode, opacity: Float, sublayers: [CALayer]?, masks: Bool? = nil, shadowOpacity: Float? = nil, isGlassContainer: Bool? = nil) {
-        guard node.kind != .native, let mask = node.layer.mask, kind(of: mask) != .native else {
+        guard node.kind != .native, node.still?.modelHasMask ?? true, let mask = node.layer.mask, kind(of: mask) != .native else {
             grouped(opacity) { paint(node, sublayers: sublayers ?? [], masks: masks, shadowOpacity: shadowOpacity, isGlassContainer: isGlassContainer) }
             return
         }
@@ -618,12 +649,22 @@ final class GPUIMirror {
     }
 
     private func contentsOverflow(_ node: GPUIMirrorNode) -> Bool {
-        guard let area = Self.overflow(of: node.layer, shown: node.shown, bounds: node.bounds) else { return false }
+        let own = node.shown === node.layer ? node.layer as? LoomMotionLayer : nil
+        let area = own.map { Self.overflow(of: $0, bounds: node.bounds) } ?? Self.overflow(of: node.layer, shown: node.shown, bounds: node.bounds)
+        guard let area else { return false }
         return node.space.rect(area).intersects(node.space.clip)
     }
 
-    private static func overflow(of layer: CALayer, shown: CALayer, bounds: CGRect) -> CGRect? {
-        let gravity = shown.contentsGravity.rawValue
+    static func contentsMaySpill(_ layer: LoomMotionLayer) -> Bool {
+        layer.contentsMaySpill || text(of: layer) != nil
+    }
+
+    static func overflow(of layer: LoomMotionLayer, bounds: CGRect) -> CGRect? {
+        contentsMaySpill(layer) ? overflow(of: layer, shown: layer, bounds: bounds) : nil
+    }
+
+    static func overflow(of layer: CALayer, shown: CALayer, bounds: CGRect) -> CGRect? {
+        let gravity = ((layer as? LoomLayer)?.appliedGravity ?? shown.contentsGravity).rawValue
         guard let contents = layer.contents else { return text(of: layer).map { placed($0.natural(shown), gravity, in: bounds) } }
         guard gravity != "resize", CFGetTypeID(contents as AnyObject) == CGImage.typeID else { return nil }
         let image = contents as! CGImage
@@ -665,7 +706,7 @@ final class GPUIMirror {
         let natural = CGSize(width: contents.size.width * source.width / density, height: contents.size.height * source.height / density)
         guard natural.width > 0, natural.height > 0 else { return true }
         let center = shown.contentsCenter
-        let gravity = shown.contentsGravity.rawValue
+        let gravity = (node.still?.appliedGravity ?? shown.contentsGravity).rawValue
         if center != unit, gravity == "resize" {
             guard !rounded else { return false }
             slices(contents, source: source, natural: natural, center: upright(center), in: node)

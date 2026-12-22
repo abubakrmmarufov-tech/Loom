@@ -203,6 +203,7 @@ extension LoomView {
                 activate(e, flipping: e, directInput: !event.isARepeat)
             } else if let e = focused { activate(e, directInput: !event.isARepeat) } else { super.keyDown(with: event) }
         case 123, 124:
+            if let e = focused, isBusy(e) { return }
             let towardsMaximum = (event.keyCode == 124) != (focused?.style.flipsForRightToLeft == true)
             if let e = focused, e.kind == .slider {
                 let step = sliderStep(e)

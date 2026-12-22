@@ -24,7 +24,7 @@ final class LoomGPUISurfaceLayer: CAMetalLayer {
 
     override func nextDrawable() -> CAMetalDrawable? {
         let drawable = super.nextDrawable()
-        if let onPresent = LoomBenchDriver.onPresent { drawable?.addPresentedHandler { onPresent($0.presentedTime) } }
+        if #available(macOS 10.15.4, *), let onPresent = LoomBenchDriver.onPresent { drawable?.addPresentedHandler { onPresent($0.presentedTime) } }
         return drawable
     }
 }

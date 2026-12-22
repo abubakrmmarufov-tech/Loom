@@ -158,26 +158,74 @@ extension TextBox {
         return NSRange(location: location, length: length)
     }
 
-    func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil) -> [CGRect] {
-        guard selection.location != NSNotFound, !lines.isEmpty else { return [] }
-        var rest = selection
+    private func splitSelection(_ selection: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
+        let raw = CTLineGetGlyphRuns(line)
+        guard CFArrayGetCount(raw) > 1, let runs = raw as? [CTRun], let first = runs.first else { return [] }
+        let rtl: (CTRun) -> Bool = { CTRunGetStatus($0).contains(.rightToLeft) }
+        let firstDirection = rtl(first)
+        guard runs.dropFirst().contains(where: { rtl($0) != firstDirection }) else { return [] }
+        var spans: [ClosedRange<CGFloat>] = []
+        for run in runs {
+            let range = CTRunGetStringRange(run)
+            let part = NSIntersectionRange(selection, NSRange(location: range.location, length: range.length))
+            guard part.length > 0, CTRunGetGlyphCount(run) > 0 else { continue }
+            if truncationSource != nil, (CTRunGetAttributes(run) as NSDictionary)[LoomCoreTextBackend.truncationTokenKey.rawValue as NSString] != nil { continue }
+            var origin = CGPoint.zero
+            CTRunGetPositions(run, CFRange(location: 0, length: 1), &origin)
+            let right = origin.x + CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil))
+            let reversed = rtl(run)
+            let start = part.location == range.location ? (reversed ? right : origin.x) : CTLineGetOffsetForStringIndex(line, part.location, nil)
+            let end = NSMaxRange(part) == range.location + range.length ? (reversed ? origin.x : right) : CTLineGetOffsetForStringIndex(line, NSMaxRange(part), nil)
+            if start != end { spans.append(min(start, end)...max(start, end)) }
+        }
+        guard spans.count > 1 else { return [] }
+        spans.sort { $0.lowerBound < $1.lowerBound }
+        var last = 0
+        for i in 1..<spans.count {
+            let span = spans[i], previous = spans[last]
+            if span.lowerBound <= previous.upperBound + 0.5 {
+                spans[last] = previous.lowerBound...max(previous.upperBound, span.upperBound)
+            } else {
+                last += 1
+                spans[last] = span
+            }
+        }
+        guard last > 0 else { return [] }
+        spans.removeLast(spans.count - last - 1)
+        return spans
+    }
+
+    func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil, overTiles: Bool = false) -> [CGRect] {
+        guard selection.location != NSNotFound, selection.length > 0 else { return [] }
         var rects: [CGRect] = []
-        for i in 0..<lines.count {
-            if rest.length == 0 { break }
+        for i in lines.indices {
             let line = lines[i]
             let r = lineRange(i)
-            guard NSIntersectionRange(r, rest).length > 0 else { continue }
-            let begin = rest.location
-            let length = min(r.location + r.length - begin, rest.length)
-            rest.length -= length
-            rest.location += length
+            if key.host == nil, r.location >= NSMaxRange(selection) { break }
+            let part = NSIntersectionRange(r, selection)
+            guard part.length > 0 else { continue }
             if let maxY, origins[i].y - lineHeight >= maxY { continue }
-            let end = min(begin + length, r.location + r.length)
+            let begin = part.location, end = NSMaxRange(part)
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            func append(_ start: CGFloat, _ end: CGFloat) {
+                let y = origins[i].y - lineHeight + (overTiles ? 2 : lineHeight * 0.12)
+                var rect = CGRect(x: origins[i].x + start, y: y, width: end - start, height: lineHeight + ceil(descent - leading))
+                if overTiles {
+                    rect = rect.standardized
+                } else if let selectionX = selectionGeometry?.paintX {
+                    rect.origin.x = selectionX(i, rect.origin)
+                }
+                rects.append(rect)
+            }
+            let spans = splitSelection(part, in: line)
+            if !spans.isEmpty {
+                for span in spans { append(span.lowerBound, span.upperBound) }
+                continue
+            }
             let startOffset = CTLineGetOffsetForStringIndex(line, begin, nil)
             var endOffset = CTLineGetOffsetForStringIndex(line, end, nil)
-            if begin < end, endOffset == 0, !reachesRightToLeftEnd(line, range: r, end: end) {
+            if !overTiles, begin < end, endOffset == 0, !reachesRightToLeftEnd(line, range: r, end: end) {
                 var index = end - 1
                 let lower = max(1, r.location)
                 while endOffset == 0 && index >= lower {
@@ -185,13 +233,7 @@ extension TextBox {
                     index -= 1
                 }
             }
-            var rect = CGRect(x: origins[i].x + startOffset, y: origins[i].y, width: endOffset - startOffset, height: lineHeight)
-            rect.origin.y = rect.minY - rect.height + rect.height * 0.12
-            rect.size.height += ceil(descent - leading)
-            if let selectionX = selectionGeometry?.paintX {
-                rect.origin.x = selectionX(i, rect.origin)
-            }
-            rects.append(rect)
+            append(startOffset, endOffset)
         }
         return rects
     }

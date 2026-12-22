@@ -838,6 +838,20 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertTrue(w.isAwake(balls[2]))
     }
 
+    func testDestroyingAJointRestoresTheContactBetweenItsBodies() {
+        let w = world()
+        let ground = w.createBody(.init(type: .static))
+        w.addShape(ground, .box(halfExtents: V3(2, 0.5, 2)))
+        let crate = w.createBody(.init(position: V3(0, 0.99, 0)))
+        w.addShape(crate, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        let joint = w.createJoint(P3JointDef(type: .ball, bodyA: ground, bodyB: crate))
+        run(w, 10)
+        XCTAssertEqual(w.contactCount, 0)
+        w.destroyJoint(joint)
+        run(w, 1)
+        XCTAssertEqual(w.contactCount, 1)
+    }
+
     func testCrateMovedFromUnderASleepingCrateLetsItFall() {
         let w = world()
         P3Scenes.ground(w)

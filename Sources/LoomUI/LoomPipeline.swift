@@ -70,10 +70,23 @@ final class LoomPipeline {
         return true
     }
 
-    func recolor(_ theme: LoomTheme) -> LoomRecolorResult {
+    func recolor(_ theme: LoomTheme, root: Element) -> LoomRecolorResult {
         textSystem.theme = theme
         renderer.theme = theme
-        return renderer.recolor()
+        var result = renderer.recolor()
+        result.reshaped += adoptUndrawnText(root, identity: theme.identity)
+        return result
+    }
+
+    private func adoptUndrawnText(_ root: Element, identity: Int) -> Int {
+        var reshaped = 0
+        root.forEachDescendant { e in
+            guard let b = e.textLayout as? TextBox, b.themed, b.key.host == nil, b.paletteIdentity != identity, !textSystem.adopt(b) else { return }
+            e.invalidateLayout()
+            e.dirty.insert(.layout)
+            reshaped += 1
+        }
+        return reshaped
     }
 
     func retheme(_ next: LoomTheme, runtime: LoomRuntime, keepsLayout: Bool, beforeRenderer: () -> Void = {}) {

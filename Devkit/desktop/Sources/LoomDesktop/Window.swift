@@ -79,17 +79,22 @@ func listen() {
         default: Desktop.screen?.dragFiles(to: nil)
         }
     })
+    loom_host_access { id, part, action, value, text in
+        Desktop.screen?.perform(id, part: part, action: action, value: value, text: String(cString: text))
+    }
 }
 
 #if LOOM_CAPTURE
 func perform(_ step: Options.Step) {
     func press(_ x: Double, _ y: Double, _ secondary: Bool) {
-        for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(x), Float(y), secondary) }
+        for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(x), Float(y), secondary, 1) }
     }
     switch step {
     case let .click(x, y): press(x, y, false)
+    case let .select(from, to, clicks):
+        for (kind, p) in [(0, from), (1, from), (3, to), (2, to)] as [(UInt32, CGPoint)] { loom_host_send_mouse(kind, Float(p.x), Float(p.y), false, clicks) }
     case let .menu(x, y): press(x, y, true)
-    case let .hover(x, y): loom_host_send_mouse(0, Float(x), Float(y), false)
+    case let .hover(x, y): loom_host_send_mouse(0, Float(x), Float(y), false, 1)
     case let .scroll(x, y, dx, dy): loom_host_send_scroll(Float(x), Float(y), Float(dx), Float(dy))
     case let .type(text): for character in text { _ = loom_host_send_key(String(character), true) }
     case let .preedit(text, start, end): loom_host_send_text(1, text, start, end)

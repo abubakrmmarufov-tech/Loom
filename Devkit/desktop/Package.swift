@@ -18,7 +18,11 @@ let rpaths: [LinkerSetting] = [
 ]
 #endif
 
+#if os(Linux)
+let hostLibrary: [LinkerSetting] = [.unsafeFlags(["-L", library]), .linkedLibrary("loom_gpui"), .linkedLibrary("xcb"), .linkedLibrary("xkbcommon"), .linkedLibrary("xkbcommon-x11")]
+#else
 let hostLibrary: [LinkerSetting] = [.unsafeFlags(["-L", library]), .linkedLibrary("loom_gpui")]
+#endif
 let hostLink = hostLibrary + rpaths
 #if os(Windows)
 let secondTestLink = hostLibrary

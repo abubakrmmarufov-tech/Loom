@@ -12,11 +12,13 @@ struct GPUIMirrorNode {
     let kind: GPUIMirrorKind
     var space: GPUIMirrorSpace
     var bounds: CGRect
+    var still: LoomLayer?
     var rect: CGRect { space.rect(bounds) }
     var radii: GPUIRadii {
         if kind == .material, #available(macOS 26.0, *), let glass = layer.delegate as? NSGlassEffectView {
             return space.radii(glass.cornerRadius, corners: .init(rawValue: 15), size: bounds.size)
         }
+        if let still { return space.radii(still.modelCornerRadius, corners: still.modelMaskedCorners, size: bounds.size) }
         return space.radii(shown.cornerRadius, corners: shown.maskedCorners, size: bounds.size)
     }
 }

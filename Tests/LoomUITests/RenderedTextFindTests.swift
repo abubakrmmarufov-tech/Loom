@@ -354,6 +354,51 @@ final class RenderedTextFindTests: XCTestCase {
         XCTAssertFalse(view.isCurrent(snapshot))
     }
 
+    func testRevealKeepsAllFourWrappedLinesInView() throws {
+        let view = try view("""
+        ScrollView {
+            VStack(spacing: 0, alignment: .leading) {
+                Rect().frame(height: 180)
+                Text("word word word word").font(size: 16).frame(width: 56).selectable()
+                Rect().frame(height: 180)
+            }
+        }
+        """, height: 100)
+        let query = "word word word word"
+        let match = try XCTUnwrap(view.renderedTextSnapshot().matches(query).first)
+        XCTAssertTrue(view.reveal(match))
+        let revealed = try XCTUnwrap(view.renderedTextSnapshot().matches(query).first)
+        let lines = view.rects(for: revealed)
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertTrue(lines.allSatisfy { $0.minY > 0 && $0.maxY < view.bounds.height })
+    }
+
+    func testRevealKeepsTheFirstLineCenteredWhenTheMatchExceedsAnInnerScroll() throws {
+        let query = Array(repeating: "word", count: 12).joined(separator: " ")
+        let view = try view("""
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().frame(height: 300)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Rect().frame(height: 180)
+                        Text("\(query)").font(size: 16).frame(width: 56).selectable()
+                        Rect().frame(height: 180)
+                    }
+                }.frame(height: 100).id("inner")
+                Rect().frame(height: 300)
+            }
+        }
+        """, height: 300)
+        let match = try XCTUnwrap(view.renderedTextSnapshot().matches(query).first)
+        XCTAssertTrue(view.reveal(match))
+        let revealed = try XCTUnwrap(view.renderedTextSnapshot().matches(query).first)
+        let first = try XCTUnwrap(view.rects(for: revealed).first)
+        let inner = view.rect(of: try XCTUnwrap(view.element(id: "inner")))
+        XCTAssertEqual(first.midY, inner.midY, accuracy: 2)
+        XCTAssertEqual(inner.midY, view.bounds.midY, accuracy: 2)
+    }
+
     func testLazyListsReportIncompleteAndRecycleIDs() throws {
         let view = try view("""
         state items = range(0, 1000)

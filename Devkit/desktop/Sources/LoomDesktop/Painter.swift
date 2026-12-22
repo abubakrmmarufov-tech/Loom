@@ -10,6 +10,7 @@ final class Painter {
     var hovered: Element?
     var pressed: Element?
     var field: Field?
+    var selection: TextSelection?
     let texts = FieldTexts()
     var art: ((String, Canvas, CGRect) -> Bool)?
     var scrolled: (element: Element, at: Double)?
@@ -268,6 +269,9 @@ final class Painter {
         let block = type.block(e, content: content, width: inner.width)
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
+        if let selection, selection.element === e {
+            for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
+        }
         c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign)
         for mark in content.marks {
             guard let name = mark.image, let rect = block.rects(mark.start, mark.end).first else { continue }

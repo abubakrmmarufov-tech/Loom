@@ -55,6 +55,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             LoomAccessibilityDisplay.adopt(newValue)
             tokensSlot = newValue.document.meta["tokensState"]?.asString
             renderer.pagers = runtime.hasPagers
+            layoutEngine.holdsHiddenPages = runtime.hasPagers && !runtime.hasGeometryBindings
             firstScrollGeneration = -1
             scrollsByIDGeneration = -1
             heldScrolls.removeAll()
@@ -399,6 +400,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var tooltipSyncDue: CFTimeInterval = 0
     var tooltipSyncScheduled = false
     weak var pagerTarget: Element?
+    var revealsHeldLayouts = false
     var paging = LoomPaging()
 
     private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
@@ -860,7 +862,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
-        let result = pipeline.recolor(appliedTheme)
+        let result = pipeline.recolor(appliedTheme, root: runtime.root)
         let press = renderer.pressTarget
         if let hovered {
             applyStateBackground(hovered, pressed: press === hovered, animated: false)
@@ -1443,6 +1445,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         self.startsWithColdTextCache = pipeline.textSystem.sharedBoxes?.count == 0
         pipeline.renderer.pagers = initialRuntime.hasPagers
+        pipeline.layoutEngine.holdsHiddenPages = initialRuntime.hasPagers && !initialRuntime.hasGeometryBindings
         super.init(frame: frame)
         LoomAccessibilityDisplay.adopt(initialRuntime)
         registerLayoutDirection()
@@ -1920,8 +1923,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                                                scale: spec.scale, inset: inset, align: e.style.textAlign, space: spec.space))
                 }
             }
-            e.children.forEach(collect)
+            (e.isPager ? layoutEngine.pagesToShape(in: e) : e.children).forEach(collect)
         }
+        layoutEngine.holdHiddenPages(runtime.root)
         collect(runtime.root)
         guard !jobs.isEmpty else { return false }
         heldUpdate = result
@@ -2076,6 +2080,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             result = merged
         }
         if runtime.mergeLazyRowRemovals(into: &result.removed) { result.needsLayout = true }
+        if revealsHeldLayouts {
+            revealsHeldLayouts = false
+            result.needsLayout = true
+        }
         let textsAlone = result.needsLayout && !force && !offMainShaping && pendingHostTextLayout.isEmpty && result.removed.isEmpty
             && result.changed.contains { $0.textPaint && $0.dirty.contains(.paint) }
         if !pendingHostTextLayout.isEmpty {
@@ -2297,8 +2305,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 jobs.append((k, textSystem.learnedWidths(e.node)))
                 owners.append(e)
             }
-            e.children.forEach(collect)
+            (e.isPager ? layoutEngine.pagesToShape(in: e) : e.children).forEach(collect)
         }
+        layoutEngine.holdHiddenPages(runtime.root)
         collect(runtime.root)
         guard jobs.count >= minimum else {
             layoutEngine.layout(runtime.root, in: size)
@@ -3664,7 +3673,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func dragToggle(to p: CGPoint) -> Bool {
         guard var d = toggleDrag, let l = liftedToggle else { return false }
-        let dx = p.x - d.start.x
+        let dx = (p.x - d.start.x) * (d.element?.style.flipsForRightToLeft == true ? -1 : 1)
         d.dragged = d.dragged || hypot(dx, p.y - d.start.y) >= 3
         toggleDrag = d
         guard d.dragged else { return true }
@@ -5463,10 +5472,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 match = position(of: p.rows[0]).map { (0, $0) }
             } else {
                 let now = p.rows.map(position(of:))
-                let order = now.indices.filter { now[$0] != nil }.sorted { (now[$0]!, $0) < (now[$1]!, $1) }
-                var ranks = [Int?](repeating: nil, count: now.count)
-                for (rank, index) in order.enumerated() { ranks[index] = rank }
-                match = LoomListAnchor.stable(ranks).flatMap { index in now[index].map { (index, $0) } }
+                match = LoomListAnchor.stablePosition(count: now.count, at: { now[$0] }).flatMap { index in now[index].map { (index, $0) } }
             }
             guard let (index, y) = match else {
                 #if DEBUG

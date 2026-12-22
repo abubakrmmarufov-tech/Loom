@@ -873,6 +873,308 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(layer.copies, copies + 1)
     }
 
+    func testOffscreenGroupsAreSkippedUntilTheyChange() {
+        let row = LoomLayer()
+        row.frame = CGRect(x: 0, y: 300, width: 200, height: 40)
+        root.addSublayer(row)
+        let cell = LoomLayer()
+        cell.frame = CGRect(x: 10, y: 5, width: 100, height: 30)
+        row.addSublayer(cell)
+        let label = LoomLayer()
+        label.frame = CGRect(x: 5, y: 5, width: 20, height: 20)
+        label.backgroundColor = color(red)
+        cell.addSublayer(label)
+
+        record()
+        XCTAssertEqual(sink.items, [])
+        XCTAssertEqual(mirror.statistics.visited, 1)
+        label.position.y -= 290
+        record()
+        XCTAssertEqual(sink.quads.map(\.rect), [rect(15, 20, 20, 20)])
+        label.position.y += 290
+        record()
+        XCTAssertEqual(sink.items, [])
+        XCTAssertEqual(mirror.statistics.visited, 1)
+
+        let added = LoomLayer()
+        added.frame = CGRect(x: 0, y: -290, width: 10, height: 10)
+        added.backgroundColor = color(green)
+        label.addSublayer(added)
+        record()
+        XCTAssertEqual(sink.quads.map(\.fill), [green])
+        added.removeFromSuperlayer()
+        row.position.y -= 300
+        record()
+        XCTAssertEqual(sink.quads.map(\.fill), [red])
+    }
+
+    func testEveryChangeThatBringsAnOffscreenGroupIntoViewIsDrawn() throws {
+        let tall = try image(20, 800)
+        let up = CATransform3DMakeTranslation(0, -290, 0)
+        typealias Change = (_ row: LoomLayer, _ cell: LoomLayer, _ label: LoomLayer) -> Void
+        let none: Change = { _, _, _ in }
+        let filled: Change = { _, _, label in
+            label.contents = tall
+            label.contentsGravity = .center
+        }
+        let shadowed: Change = { _, _, label in
+            label.shadowColor = self.color(self.blue)
+            label.shadowRadius = 0
+            label.shadowOpacity = 1
+        }
+        func extra() -> LoomLayer {
+            let layer = LoomLayer()
+            layer.frame = CGRect(x: 0, y: -290, width: 20, height: 20)
+            layer.backgroundColor = color(green)
+            return layer
+        }
+        let cases: [(name: String, before: Change, change: Change)] = [
+            ("position", none, { _, _, label in label.position.y -= 290 }),
+            ("size", none, { _, _, label in label.bounds.size.height = 700 }),
+            ("origin", none, { _, cell, _ in cell.bounds.origin.y = 290 }),
+            ("flip", { _, _, label in label.position.y = 320 }, { _, cell, _ in cell.isGeometryFlipped = true }),
+            ("transform", none, { _, cell, _ in cell.transform = up }),
+            ("another transform", { _, cell, _ in cell.transform = CATransform3DMakeScale(2, 2, 1) }, { _, cell, _ in cell.transform = up }),
+            ("sublayer transform", none, { _, cell, _ in cell.sublayerTransform = up }),
+            ("sublayer transform of the group", none, { row, _, _ in row.sublayerTransform = up }),
+            ("anchor point", none, { _, cell, _ in cell.anchorPoint.y = 10 }),
+            ("clip", { _, cell, label in
+                cell.masksToBounds = true
+                label.position.y -= 290
+            }, { _, cell, _ in cell.masksToBounds = false }),
+            ("contents", { _, _, label in label.contentsGravity = .center }, { _, _, label in label.contents = tall }),
+            ("gravity", { _, _, label in label.contents = tall }, { _, _, label in label.contentsGravity = .center }),
+            ("scale", { row, cell, label in
+                filled(row, cell, label)
+                label.contentsScale = 20
+            }, { _, _, label in label.contentsScale = 1 }),
+            ("contents rectangle", { row, cell, label in
+                filled(row, cell, label)
+                label.contentsRect.size.height = 0.05
+            }, { _, _, label in label.contentsRect.size.height = 1 }),
+            ("shadow", { row, cell, label in
+                shadowed(row, cell, label)
+                label.shadowOpacity = 0
+                label.shadowOffset.height = -290
+            }, { _, _, label in label.shadowOpacity = 1 }),
+            ("shadow offset", shadowed, { _, _, label in label.shadowOffset.height = -290 }),
+            ("shadow radius", shadowed, { _, _, label in label.shadowRadius = 100 }),
+            ("shadow path", shadowed, { _, _, label in label.shadowPath = CGPath(rect: CGRect(x: 0, y: -290, width: 9, height: 9), transform: nil) }),
+            ("hidden", { _, _, label in
+                label.isHidden = true
+                label.position.y -= 290
+            }, { _, _, label in label.isHidden = false }),
+            ("opacity", { _, _, label in
+                label.opacity = 0
+                label.position.y -= 290
+            }, { _, _, label in label.opacity = 1 }),
+            ("animation", none, { _, _, label in
+                let point = CGPoint(x: label.position.x, y: label.position.y - 290)
+                let animation = self.basic("position", point, point)
+                animation.duration = 1000
+                label.add(animation, forKey: "a")
+            }),
+            ("added", none, { _, _, label in label.addSublayer(extra()) }),
+            ("inserted at", none, { _, cell, _ in cell.insertSublayer(extra(), at: 0) }),
+            ("inserted below", none, { _, cell, label in cell.insertSublayer(extra(), below: label) }),
+            ("inserted above", none, { _, cell, label in cell.insertSublayer(extra(), above: label) }),
+            ("replaced", none, { _, cell, label in cell.replaceSublayer(label, with: extra()) }),
+        ]
+        let renderer = try attached()
+        defer { renderer.layer = nil }
+        for (name, before, change) in cases {
+            root.sublayers = nil
+            let row = LoomLayer(), cell = LoomLayer(), label = LoomLayer()
+            row.frame = CGRect(x: 0, y: 300, width: 200, height: 40)
+            cell.frame = CGRect(x: 10, y: 5, width: 100, height: 30)
+            label.frame = CGRect(x: 5, y: 5, width: 20, height: 20)
+            label.backgroundColor = color(red)
+            root.addSublayer(row)
+            row.addSublayer(cell)
+            cell.addSublayer(label)
+            before(row, cell, label)
+            CATransaction.flush()
+            for _ in 0 ..< 2 {
+                record()
+                XCTAssertEqual(sink.items, [], name)
+            }
+            XCTAssertEqual(mirror.statistics.visited, 1, name)
+            change(row, cell, label)
+            CATransaction.flush()
+            record()
+            XCTAssertFalse(sink.items.isEmpty, name)
+        }
+    }
+
+    func testShapesOfOffscreenGroupsMayReachIntoView() {
+        mirror.hook = GPUIMirror().hook
+        let row = LoomLayer(), shape = CAShapeLayer()
+        row.frame = CGRect(x: 0, y: 300, width: 200, height: 40)
+        root.addSublayer(row)
+        shape.delegate = LoomActionlessDelegate.shared
+        shape.frame = CGRect(x: 10, y: 0, width: 20, height: 20)
+        shape.fillColor = color(green)
+        shape.path = CGPath(rect: CGRect(x: 0, y: 0, width: 20, height: 20), transform: nil)
+        row.addSublayer(shape)
+        record()
+        XCTAssertEqual(sink.items, [])
+        shape.path = CGPath(rect: CGRect(x: 0, y: -280, width: 20, height: 20), transform: nil)
+        record()
+        XCTAssertFalse(sink.items.isEmpty)
+        shape.path = CGPath(rect: CGRect(x: 0, y: -150, width: 20, height: 20), transform: nil)
+        record()
+        XCTAssertEqual(sink.items, [])
+        shape.strokeColor = color(red)
+        shape.lineWidth = 30
+        record()
+        XCTAssertFalse(sink.items.isEmpty)
+    }
+
+    private struct Mark {
+        var area: CGRect
+        var limit: CGRect
+        var tint: UInt32
+        var strength: CGFloat
+
+        func isClose(to other: Mark) -> Bool {
+            func near(_ a: CGRect, _ b: CGRect) -> Bool {
+                max(abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.maxX - b.maxX), abs(a.maxY - b.maxY)) < 1e-6
+            }
+            return near(area, other.area) && near(limit, other.limit) && tint == other.tint && abs(strength - other.strength) < 0.02
+        }
+    }
+
+    private func onScreen(_ items: [GPUIItem]) -> [Mark] {
+        let screen = CGRect(x: 0, y: 0, width: 200, height: 100)
+        var transforms = [CGAffineTransform.identity], limits = [screen], strengths: [CGFloat] = [1]
+        var marks: [Mark] = []
+        func mark(_ rect: CGRect, _ tint: UInt32, _ strength: CGFloat) {
+            let area = rect.applying(transforms.last!)
+            guard strength > 0, area.insetBy(dx: 1e-3, dy: 1e-3).intersects(limits.last!) else { return }
+            marks.append(Mark(area: area, limit: limits.last!, tint: tint, strength: strength * strengths.last!))
+        }
+        for item in items {
+            switch item {
+            case let .quad(quad):
+                let shadow = quad.shadow, reach = -3 * CGFloat(shadow.blur)
+                mark(quad.rect.offsetBy(dx: CGFloat(shadow.x), dy: CGFloat(shadow.y)).insetBy(dx: reach, dy: reach), shadow.color >> 8, CGFloat(shadow.color & 0xFF) / 255)
+                mark(quad.rect, quad.fill >> 8, CGFloat(quad.fill & 0xFF) / 255)
+            case let .image(image): mark(image.rect, 1, CGFloat(image.opacity))
+            case let .pushTransform(transform): transforms.append(transform.concatenating(transforms.last!))
+            case .popTransform: transforms.removeLast()
+            case let .pushClip(rect, _): limits.append(limits.last!.intersection(rect.applying(transforms.last!)))
+            case .popClip: limits.removeLast()
+            case let .pushOpacity(opacity): strengths.append(strengths.last! * CGFloat(opacity))
+            case .popOpacity: strengths.removeLast()
+            default: XCTFail("\(item)")
+            }
+        }
+        return marks
+    }
+
+    func testSkippedGroupsMatchAFullWalk() throws {
+        var generator = Seeded(state: 11)
+        func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator) }
+        func pick(_ count: Int) -> Int { Int.random(in: 0 ..< count, using: &generator) }
+        let wide = try image(160, 20), tall = try image(20, 300)
+        var visited = [0, 0], drawn = 0
+        for _ in 0 ..< 40 {
+            var trees: [[CALayer]] = [[], []]
+            var sinks: [GPUIRecordingSink] = [], mirrors: [GPUIMirror] = [], renderers: [CARenderer] = []
+            for index in 0 ..< 2 {
+                root = CALayer()
+                root.isGeometryFlipped = true
+                root.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+                trees[index].append(root)
+                sinks.append(GPUIRecordingSink())
+                mirrors.append(GPUIMirror())
+                mirrors[index].hook = nil
+                renderers.append(try attached())
+            }
+            defer { renderers.forEach { $0.layer = nil } }
+            func grow(_ how: Int) {
+                let kind = pick(12), parent = pick(trees[0].count), sibling = pick(4)
+                let frame = CGRect(x: number(-60 ... 160), y: number(-300 ... 400), width: number(5 ... 90), height: number(5 ... 60))
+                for index in 0 ..< 2 {
+                    let layer: CALayer = switch kind {
+                    case 0: CAGradientLayer()
+                    case 1: CAShapeLayer()
+                    case 2: CALayer()
+                    default: index == 0 ? LoomLayer() : CALayer()
+                    }
+                    if !(layer is LoomLayer) { layer.delegate = LoomActionlessDelegate.shared }
+                    layer.frame = frame
+                    layer.backgroundColor = color(red)
+                    let owner = trees[index][parent]
+                    let near = owner.sublayers.flatMap { sibling < $0.count ? $0[sibling] : nil }
+                    switch how {
+                    case 1: owner.insertSublayer(layer, at: 0)
+                    case 2 where near != nil: owner.insertSublayer(layer, below: near)
+                    case 3 where near != nil: owner.insertSublayer(layer, above: near)
+                    default: owner.addSublayer(layer)
+                    }
+                    trees[index].append(layer)
+                }
+            }
+            for _ in 0 ..< 14 { grow(0) }
+            for step in 0 ..< 60 {
+                let target = 1 + pick(trees[0].count - 1), other = pick(trees[0].count), change = pick(24)
+                let x = number(-1 ... 1), y = number(-1 ... 1), flag = pick(2) == 0
+                if change < 3 { grow(change + 1) }
+                for index in 0 ..< 2 {
+                    let layer = trees[index][target]
+                    switch change {
+                    case 3, 4: layer.position = CGPoint(x: 100 + x * 150, y: 50 + y * 350)
+                    case 5: layer.bounds.size = CGSize(width: 40 + x * 38, height: 60 + y * 58)
+                    case 6: layer.bounds.origin = CGPoint(x: x * 50, y: y * 200)
+                    case 7: layer.transform = flag ? CATransform3DIdentity : CATransform3DMakeRotation(x * 3, 0, 0, 1)
+                    case 8: layer.transform = CATransform3DMakeScale(1 + x * 0.8, 3 + y * 2.5, 1)
+                    case 9: layer.anchorPoint = CGPoint(x: x, y: y * 3)
+                    case 10: layer.masksToBounds = flag
+                    case 11: layer.contents = flag ? wide : tall
+                    case 12: layer.contentsGravity = [.center, .resize, .resizeAspect, .resizeAspectFill, .top, .bottomLeft][Int((x + 1) * 2.9)]
+                    case 13: layer.contentsScale = flag ? 1 : 0.4
+                    case 14: layer.contentsRect = flag ? CGRect(x: 0, y: 0, width: 1, height: 1) : CGRect(x: 0, y: 0, width: 0.5, height: 0.5)
+                    case 15: layer.isHidden = flag
+                    case 16: layer.opacity = [0, 0.5, 1][Int((x + 1) * 1.4)]
+                    case 17:
+                        layer.shadowOpacity = flag ? 0.5 : 0
+                        layer.shadowColor = color(blue)
+                        layer.shadowRadius = 10 + x * 9
+                        layer.shadowOffset = CGSize(width: 0, height: y * 200)
+                    case 18: layer.shadowPath = flag ? nil : CGPath(rect: CGRect(x: 0, y: y * 200, width: 10, height: 10), transform: nil)
+                    case 19: layer.sublayerTransform = flag ? CATransform3DIdentity : CATransform3DMakeTranslation(0, y * 200, 0)
+                    case 20: layer.isGeometryFlipped = flag
+                    case 21:
+                        let animation = [basic("position", CGPoint(x: 100, y: y * 200), CGPoint(x: 100, y: y * 200)), basic("opacity", 0.5, 0.5),
+                                         basic("transform.translation.y", y * 200, y * 200)][Int((x + 1) * 1.4)]
+                        animation.isAdditive = animation.keyPath == "transform.translation.y"
+                        animation.duration = 1000
+                        layer.add(animation, forKey: "a")
+                    case 22: layer.removeAllAnimations()
+                    case 23:
+                        let owner = trees[index][other]
+                        var above: CALayer? = owner
+                        while let current = above, current !== layer { above = current.superlayer }
+                        if above == nil { flag ? owner.addSublayer(layer) : layer.removeFromSuperlayer() }
+                    default: break
+                    }
+                }
+                CATransaction.flush()
+                for index in 0 ..< 2 {
+                    mirrors[index].frame(root: trees[index][0], size: CGSize(width: 200, height: 100), scale: 2, time: 1, sink: sinks[index])
+                    visited[index] += mirrors[index].statistics.visited
+                }
+                let skipped = onScreen(sinks[0].items), full = onScreen(sinks[1].items)
+                drawn += full.count
+                XCTAssertTrue(skipped.elementsEqual(full, by: { $0.isClose(to: $1) }), "step \(step) change \(change): \(skipped) is not \(full)")
+                if skipped.count != full.count { return }
+            }
+        }
+        XCTAssertGreaterThan(drawn, 3000)
+        XCTAssertLessThan(visited[0] * 10, visited[1] * 9)
+    }
+
     func testRandomTreesMatchCoreAnimationGeometry() throws {
         var generator = Seeded(state: 7)
         func number(_ range: ClosedRange<CGFloat>) -> CGFloat { CGFloat.random(in: range, using: &generator) }

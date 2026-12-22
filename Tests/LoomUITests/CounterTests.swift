@@ -81,6 +81,9 @@ final class CounterTests: XCTestCase {
         XCTAssertEqual(CounterBox.segments("1.2K", count: "1234").map(\.text), ["1.2K"])
         XCTAssertEqual(CounterBox.segments("ab", count: "").map(\.text), ["ab"])
         XCTAssertEqual(CounterBox.numericValue(CounterBox.segments("1:05", count: "1:05")), 105)
+        XCTAssertEqual(CounterBox.numericValue(CounterBox.segments("-5", count: "-5")), -5)
+        XCTAssertEqual(CounterBox.numericValue(CounterBox.segments("\u{2212}3 km", count: "3")), -3)
+        XCTAssertEqual(CounterBox.numericValue(CounterBox.segments("COVID-19", count: "19")), 19)
     }
 
     func testMatchKeepsPrefixAndSuffixAndAlignsTheRestRight() {

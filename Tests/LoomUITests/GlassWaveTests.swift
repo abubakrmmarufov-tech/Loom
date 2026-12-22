@@ -39,7 +39,10 @@ final class GlassWaveTests: XCTestCase {
         }
         var isBlank: Bool { bytes.allSatisfy { $0 == 0 } }
         var asAdditiveLight: Pixels {
-            Pixels(bytes: stride(from: 0, to: bytes.count, by: 4).flatMap { i in bytes[i ..< i + 3] + [bytes[i ..< i + 3].max() ?? 0] })
+            Pixels(bytes: stride(from: 0, to: bytes.count, by: 4).flatMap { (start: Int) -> [UInt8] in
+                let color = Array(bytes[start ..< start + 3])
+                return color + [color.max() ?? 0]
+            })
         }
     }
 
@@ -126,7 +129,10 @@ final class GlassWaveTests: XCTestCase {
     }
 
     private func crop(_ pixels: Pixels, width: Int, _ slot: LoomGlassWaveDrawing.Slot) -> Pixels {
-        Pixels(bytes: (slot.y ..< slot.y + slot.height).flatMap { pixels.bytes[($0 * width + slot.x) * 4 ..< ($0 * width + slot.x + slot.width) * 4] })
+        Pixels(bytes: (slot.y ..< slot.y + slot.height).flatMap { (row: Int) -> ArraySlice<UInt8> in
+            let start: Int = (row * width + slot.x) * 4
+            return pixels.bytes[start ..< start + slot.width * 4]
+        })
     }
 
     func testSlotsNeverOverlapAndMapsShareARow() {

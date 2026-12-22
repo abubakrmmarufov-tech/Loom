@@ -205,7 +205,7 @@ extension Renderer {
     func applySurface(_ l: LoomLayer, _ e: Element) {
         let s = e.style
         let anchor = Renderer.anchorPoint(e)
-        if l.anchorPoint != anchor { l.anchorPoint = anchor }
+        if l.modelAnchorPoint != anchor { l.anchorPoint = anchor }
         if s.blend != (l.surface?.blend ?? "") {
             l.compositingFilter = LoomSurfaceValues.blendFilter(s.blend)
             let surface = l.surfaceIfNeeded()
@@ -234,7 +234,7 @@ extension Renderer {
 
     private func applyBackdrop(_ l: LoomLayer, _ s: ElementStyle) {
         guard s.backdrop != .null, LoomSurfaceValues.field(s.backdrop, "material") == nil else {
-            if l.backgroundFilters?.isEmpty == false { l.backgroundFilters = nil }
+            if l.modelHasBackgroundFilters { l.backgroundFilters = nil }
             return
         }
         var filters: [Any] = []
@@ -539,9 +539,9 @@ extension Renderer {
             l.surface = nil
         }
         let center = CGPoint(x: 0.5, y: 0.5)
-        if l.anchorPoint != center { l.anchorPoint = center }
-        if l.compositingFilter != nil { l.compositingFilter = nil }
-        if l.backgroundFilters != nil { l.backgroundFilters = nil }
+        if l.modelAnchorPoint != center { l.anchorPoint = center }
+        if l.modelHasCompositingFilter { l.compositingFilter = nil }
+        if l.modelHasBackgroundFilters { l.backgroundFilters = nil }
         if l.speed != 1 { l.speed = 1 }
         if l.timeOffset != 0 { l.timeOffset = 0 }
         if l.beginTime != 0 { l.beginTime = 0 }

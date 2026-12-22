@@ -300,7 +300,7 @@ final class GPUIMirrorResources {
         guard width > 0, height > 0, wide <= Self.maximumSide, tall <= Self.maximumSide, wide * tall <= 4_000_000 else { return nil }
         return made(key, owner: image, width: wide, height: tall) {
             guard let context = Self.context(wide, tall) else { return nil }
-            let tint = CGColor(srgbRed: CGFloat(color >> 24) / 255, green: CGFloat(color >> 16 & 0xFF) / 255, blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: 1)
+            let tint = CGColor.loomSRGB(red: CGFloat(color >> 24) / 255, green: CGFloat(color >> 16 & 0xFF) / 255, blue: CGFloat(color >> 8 & 0xFF) / 255, alpha: 1)
             context.setShadow(offset: CGSize(width: 2 * wide, height: 0), blur: 2 * blur, color: tint)
             context.draw(image, in: CGRect(x: padding - 2 * wide, y: padding, width: width, height: height))
             return context.makeImage()?.dataProvider?.data as Data?

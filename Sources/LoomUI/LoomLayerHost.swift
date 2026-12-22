@@ -332,7 +332,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         if next.sameFonts(old), next.imageScale == old.imageScale, next.compactSegmentStyle == old.compactSegmentStyle, next.colorFilter == old.colorFilter {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            let result = pipeline.recolor(next)
+            let result = pipeline.recolor(next, root: runtime.root)
             CATransaction.commit()
             if result.reshaped > 0 { update(force: true) }
             return

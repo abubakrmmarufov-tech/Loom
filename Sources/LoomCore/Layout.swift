@@ -48,6 +48,8 @@ public final class LayoutEngine {
     private var activeScrollV: (scroll: Element, viewport: CGFloat)? = nil
     private var activeScrollH: (scroll: Element, viewport: CGFloat)? = nil
     private var deferredResize: [Element] = []
+    public var holdsHiddenPages = false
+    var hiddenPagesWithScrollWork: [Element] = []
 
     public var hasDeferredResize: Bool { !deferredResize.isEmpty }
 
@@ -208,6 +210,7 @@ public final class LayoutEngine {
 
     public func layout(_ root: Element, in size: CGSize) {
         if visibleResizeOnly, !deferredResize.isEmpty { revisitDeferredStacks() }
+        holdHiddenPages(root)
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
         let s = self.size(root, size)
         place(root, CGRect(origin: .zero, size: CGSize(width: size.width.isFinite ? size.width : s.width, height: size.height.isFinite ? size.height : s.height)))
@@ -974,6 +977,10 @@ public final class LayoutEngine {
         let pages = e.layoutChildren
         var natural = CGSize.zero
         if !inner.width.isFinite || !inner.height.isFinite {
+            if !e.measuresPages {
+                e.measuresPages = true
+                releaseHeldLayouts(in: e)
+            }
             for c in pages {
                 let cs = size(c, inner)
                 natural = CGSize(width: max(natural.width, cs.width), height: max(natural.height, cs.height))

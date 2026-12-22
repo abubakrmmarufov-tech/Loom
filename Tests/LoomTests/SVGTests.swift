@@ -248,7 +248,7 @@ final class SVGTests: XCTestCase {
         <!DOCTYPE svg [<!ENTITY lol "lololol"><!ENTITY lol2 "&lol;&lol;&lol;">]>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" onload="alert(1)">
           <!-- a comment <rect/> -->
-          <style>rect { fill: red }</style>
+          <style>@import url(https://example.com/a.css); rect:hover { fill: red }</style>
           <script>alert(1)</script>
           <foreignObject><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject>
           <image href="https://example.com/a.png" width="10" height="10"/>
@@ -260,7 +260,7 @@ final class SVGTests: XCTestCase {
         """)
         XCTAssertEqual(c.nodes.count, 1)
         XCTAssertEqual(c.nodes[0].fill, .color(0x1122_33ff))
-        for expected in ["scripts", "event attributes", "foreignObject", "images", "external references", "text", "CSS style sheets", "filters"] {
+        for expected in ["scripts", "event attributes", "foreignObject", "images", "external references", "text", "style selector", "filters"] {
             XCTAssertTrue(w.contains { $0.contains(expected) }, "missing warning about \(expected): \(w)")
         }
     }

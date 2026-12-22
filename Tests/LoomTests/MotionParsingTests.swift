@@ -226,6 +226,12 @@ final class MotionParsingTests: XCTestCase {
         XCTAssertEqual(LoomKeyframes.parse(manySpans)?.times?.count, LoomKeyframes.maxFrames)
     }
 
+    func testKeyframeCopiesClampAHugeCountWithoutTrapping() {
+        let ramp = Value.list([.int(0), .int(1)])
+        let copies = LoomKeyframeCopies.parse(.record(["count": .double(1e30), "spacing": ramp, "counts": ramp, "alpha": ramp]))
+        XCTAssertEqual(copies?.count, 64)
+    }
+
     func testKeyframeFallGridPreservesFiniteInteriorPoints() {
         XCTAssertEqual(LoomKeyframeFall.grid(0, 1, 0.25), [0, 0.25, 0.5, 0.75, 1])
         XCTAssertEqual(LoomKeyframeFall.grid(0, 1, 0.25, limit: 3), [0, 0.25, 0.5])

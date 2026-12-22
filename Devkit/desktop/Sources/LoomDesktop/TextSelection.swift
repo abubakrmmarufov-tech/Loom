@@ -1,0 +1,88 @@
+import Foundation
+import LoomCore
+
+struct TextSelection {
+    enum Unit { case character, word, paragraph, whole }
+
+    weak var element: Element?
+    let text: String
+    let unit: Unit
+    let anchor: Range<Int>
+    private(set) var range: Range<Int>
+
+    init(_ element: Element, _ text: String, at offset: Int, by unit: Unit) {
+        (self.element, self.text, self.unit) = (element, text, unit)
+        anchor = Self.span(text, offset, unit)
+        range = anchor
+    }
+
+    mutating func extend(to offset: Int) {
+        let reached = Self.span(text, offset, unit)
+        range = min(anchor.lowerBound, reached.lowerBound)..<max(anchor.upperBound, reached.upperBound)
+    }
+
+    mutating func grow(to offset: Int) {
+        let at = Self.span(text, offset, .character).lowerBound
+        range = min(range.lowerBound, at)..<max(range.upperBound, at)
+    }
+
+    var selected: String { String(decoding: Array(text.utf8)[range], as: UTF8.self) }
+
+    static func span(_ text: String, _ offset: Int, _ unit: Unit) -> Range<Int> {
+        let bytes = text.utf8, limit = bytes.count
+        let at = max(0, min(limit, offset))
+        if unit == .whole { return 0..<limit }
+        var index = text.startIndex
+        while index < text.endIndex, bytes.distance(from: bytes.startIndex, to: text.index(after: index)) <= at { index = text.index(after: index) }
+        func place(_ i: String.Index) -> Int { bytes.distance(from: bytes.startIndex, to: i) }
+        if unit == .character { return place(index)..<place(index) }
+        if index == text.endIndex, index > text.startIndex { index = text.index(before: index) }
+        guard index < text.endIndex else { return 0..<0 }
+        let matches: (Character) -> Bool = unit == .paragraph ? { !$0.isNewline } : { $0.isLetter || $0.isNumber || $0 == "_" }
+        guard matches(text[index]) else { return place(index)..<place(text.index(after: index)) }
+        var low = index, high = text.index(after: index)
+        while low > text.startIndex, matches(text[text.index(before: low)]) { low = text.index(before: low) }
+        while high < text.endIndex, matches(text[high]) { high = text.index(after: high) }
+        return place(low)..<place(high)
+    }
+}
+
+extension Typesetter {
+    struct Placed {
+        let content: Content
+        let block: TextBlock
+        let align: Align
+        let width: Double
+        let origin: CGPoint
+
+        var text: String { content.spans.map(\.text).joined() }
+
+        func covers(_ p: CGPoint) -> Bool {
+            guard block.lines > 0, p.y >= origin.y, p.y <= origin.y + block.size.height else { return false }
+            let line = line(p), lead = Double(origin.x) + block.lead(line, width: width, align: align)
+            return Double(p.x) >= lead && Double(p.x) <= lead + block.widths[line]
+        }
+
+        private func line(_ p: CGPoint) -> Int { max(0, min(block.lines - 1, Int((Double(p.y - origin.y) / max(1, block.height)).rounded(.down)))) }
+
+        func offset(_ p: CGPoint, under: Bool = false) -> Int {
+            guard block.lines > 0 else { return 0 }
+            let line = line(p), x = Double(p.x - origin.x) - block.lead(line, width: width, align: align)
+            let nearest = max(block.start(line), min(block.end(line), block.byte(line, x)))
+            guard under, nearest > block.start(line), block.x(line, nearest) > x || nearest == block.end(line) else { return nearest }
+            return nearest - 1
+        }
+
+        func rects(_ range: Range<Int>) -> [CGRect] {
+            block.rects(range.lowerBound, range.upperBound) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: align), y: Double(origin.y)) }
+        }
+    }
+
+    func placed(_ e: Element) -> Placed {
+        let s = e.style, content = content(e)
+        let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
+        let block = block(e, content: content, width: width)
+        return Placed(content: content, block: block, align: s.textAlign, width: Double(width),
+                      origin: CGPoint(x: s.padding.leading, y: s.padding.top + max(0, ((height - block.size.height) / 2).rounded())))
+    }
+}

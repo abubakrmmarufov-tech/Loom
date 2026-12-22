@@ -99,7 +99,7 @@ final class GPUIGlyph {
             if let visible = figure.visible { context.clip(to: CGRect(x: visible.minX, y: -visible.maxY, width: visible.width, height: visible.height)) }
             context.scaleBy(x: figure.scale, y: -figure.scale)
             let shape: TextBox.BackgroundFigure = figure.radius.map { .rounded(figure.rects[0], radius: $0) } ?? .block(figure.rects)
-            shape.fill(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), fills: LoomTextFills(onEmptyCanvas: true), in: context)
+            shape.fill(CGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: 1), fills: LoomTextFills(onEmptyCanvas: true), in: context)
         }
     }
 }
@@ -159,7 +159,7 @@ final class GPUIGlyphFace {
     private init(_ font: CTFont, scale: CGFloat, ink: CGColor?) {
         self.font = font
         self.scale = scale
-        self.ink = ink ?? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        self.ink = ink ?? CGColor.loomSRGB(red: 1, green: 1, blue: 1, alpha: 1)
         smooth = ink != nil
         colored = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
         let size = CTFontGetSize(font) * scale

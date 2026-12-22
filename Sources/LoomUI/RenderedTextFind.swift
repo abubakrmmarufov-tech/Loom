@@ -328,8 +328,10 @@ extension LoomView {
     @discardableResult
     public func reveal(_ match: LoomRenderedTextMatch) -> Bool {
         precondition(Thread.isMainThread)
-        guard let entry = findEntry(match), let layer = entry.layer,
-              let rect = findRects(match, entry: entry).first else { return false }
+        guard let entry = findEntry(match), let layer = entry.layer else { return false }
+        let rects = findRects(match, entry: entry)
+        guard let first = rects.first else { return false }
+        var verticalBounds = rects.dropFirst().reduce(first) { $0.union($1) }
         var ancestors: [Element] = []
         var parent = entry.element?.parent
         while let element = parent {
@@ -338,9 +340,13 @@ extension LoomView {
         }
         for scroll in ancestors {
             guard let scrollLayer = scroll.renderObject as? ScrollLayer else { return false }
-            let target = layer.convert(rect, to: scrollLayer.content)
+            var target = layer.convert(scroll.kind == .scroll ? verticalBounds : first, to: scrollLayer.content)
             if scroll.kind == .scroll {
                 let geometry = LoomRevealGeometry(viewport: scroll.frame.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: renderer.scale)
+                if target.height > geometry.viewport - geometry.insetBottom {
+                    verticalBounds = first
+                    target = layer.convert(first, to: scrollLayer.content)
+                }
                 if let y = geometry.centeredOffset(rowY: target.minY, rowHeight: target.height) { self.scroll(scroll, toOffset: y, animated: false) }
             } else {
                 let x = min(max(0, target.midX - scroll.frame.width / 2), max(0, scroll.contentSize.width - scroll.frame.width))

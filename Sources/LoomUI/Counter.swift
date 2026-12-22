@@ -90,7 +90,12 @@ final class CounterBox {
     static func numericValue(_ segments: [Segment]) -> Int {
         var digits = ""
         for s in segments where s.numeric { digits += s.text }
-        return Int(digits.prefix(18)) ?? 0
+        let value = Int(digits.prefix(18)) ?? 0
+        let first = segments.firstIndex(where: \.numeric) ?? segments.endIndex
+        let prefix = segments[..<first].map(\.text).joined()
+        guard let sign = prefix.last, sign == "-" || sign == "\u{2212}" else { return value }
+        if let before = prefix.dropLast().last, before.isLetter || before.isNumber { return value }
+        return -value
     }
 
     static func match(_ old: [String], _ new: [String]) -> Match {

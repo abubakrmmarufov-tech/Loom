@@ -251,7 +251,9 @@ final class SampledKeyframesTests: XCTestCase {
             let cut = start + fall * 0.55, end = start + fall * 0.72
             func grid(_ from: Double, _ to: Double) -> [Double] {
                 let first = (from / 0.015).rounded(.down)
-                return [from] + (0 ..< Int(max(0, (to / 0.015).rounded(.up) - first - 1))).map { (first + 1 + Double($0)) * 0.015 } + [to]
+                let count = Int(max(0, (to / 0.015).rounded(.up) - first - 1))
+                let inner: [Double] = (0 ..< count).map { (index: Int) -> Double in (first + 1 + Double(index)) * 0.015 }
+                return [from] + inner + [to]
             }
             let times = grid(start, cut - 0.000001) + grid(cut + 0.000001, end)
             let firstTick = (start / 0.045 + 0.0001).rounded(.down)

@@ -156,6 +156,28 @@ final class GPUITextTests: XCTestCase {
         XCTAssertEqual(mirror.resources.textCount, 0)
     }
 
+    func testOffscreenTextThatReachesIntoViewIsDrawn() throws {
+        GPUIText.enabled = true
+        for gravity in [CALayerContentsGravity.center, .resize] {
+            let view = try makeView("VStack { Text(\"Reaches into view\").font(size: 13) }", theme: .light, density: 2)
+            let shown = try XCTUnwrap(texts(view).first)
+            XCTAssertNotNil(shown.gpuiText)
+            let root = CALayer(), row = LoomLayer(), mirror = GPUIMirror()
+            root.isGeometryFlipped = true
+            root.frame = CGRect(origin: .zero, size: size)
+            row.frame = CGRect(x: 0, y: size.height + 40, width: size.width, height: 40)
+            root.addSublayer(row)
+            row.addSublayer(shown)
+            shown.contentsGravity = gravity
+            shown.frame = CGRect(x: 10, y: 0, width: 100, height: 20)
+            for time in 1 ... 2 { _ = mirror.frame(root: root, size: size, scale: 2, time: Double(time)) }
+            XCTAssertEqual(mirror.resources.textCount, 0)
+            shown.contentsScale = 0.1
+            _ = mirror.frame(root: root, size: size, scale: 2, time: 3)
+            XCTAssertEqual(mirror.resources.textCount, 1, gravity.rawValue)
+        }
+    }
+
     func testATextIsFreedWithItsLayer() throws {
         GPUIText.enabled = true
         weak var text: GPUIText?

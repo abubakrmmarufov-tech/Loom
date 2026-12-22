@@ -2,35 +2,45 @@ import Foundation
 
 package enum LoomListAnchor {
     package static func stable(_ ranks: [Int?]) -> Int? {
-        var at: [Int] = []
-        var v: [Int] = []
-        at.reserveCapacity(ranks.count)
-        v.reserveCapacity(ranks.count)
-        for (i, r) in ranks.enumerated() {
-            if let r = r {
-                at.append(i)
-                v.append(r)
+        firstLongest(count: ranks.count, value: { ranks[$0] }, precedes: <)
+    }
+
+    package static func stablePosition(count: Int, at position: (Int) -> CGFloat?) -> Int? {
+        firstLongest(count: count, value: position, precedes: <=)
+    }
+
+    private static func firstLongest<T>(count: Int, value: (Int) -> T?, precedes: (T, T) -> Bool) -> Int? {
+        var first: Int?
+        var previous: T?
+        for i in 0..<count {
+            guard let current = value(i) else { continue }
+            if let previous, !precedes(previous, current) {
+                return firstAfterReorder(count: count, value: value, precedes: precedes)
             }
+            if first == nil { first = i }
+            previous = current
         }
-        let n = v.count
-        guard n > 0 else { return nil }
-        if n == 1 { return at[0] }
-        var increasing = true
-        for i in 1..<n where v[i] <= v[i - 1] {
-            increasing = false
-            break
+        return first
+    }
+
+    private static func firstAfterReorder<T>(count: Int, value: (Int) -> T?, precedes: (T, T) -> Bool) -> Int? {
+        var starts: [T] = []
+        starts.reserveCapacity(count)
+        var first: Int?
+        for i in (0..<count).reversed() {
+            guard let current = value(i) else { continue }
+            var low = 0, high = starts.count
+            while low < high {
+                let mid = (low + high) / 2
+                if precedes(current, starts[mid]) { low = mid + 1 } else { high = mid }
+            }
+            if low == starts.count {
+                starts.append(current)
+            } else {
+                starts[low] = current
+            }
+            if low == starts.count - 1 { first = i }
         }
-        if increasing { return at[0] }
-        var ending = [Int](repeating: 1, count: n)
-        var starting = [Int](repeating: 1, count: n)
-        for i in 0..<n {
-            for j in 0..<i where v[j] < v[i] && ending[j] + 1 > ending[i] { ending[i] = ending[j] + 1 }
-        }
-        for i in stride(from: n - 1, through: 0, by: -1) {
-            for j in (i + 1)..<n where v[j] > v[i] && starting[j] + 1 > starting[i] { starting[i] = starting[j] + 1 }
-        }
-        let best = ending.max() ?? 1
-        for i in 0..<n where ending[i] + starting[i] - 1 == best { return at[i] }
-        return at[0]
+        return first
     }
 }

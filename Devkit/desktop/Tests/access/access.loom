@@ -1,0 +1,20 @@
+state alerts = false
+state volume = 40
+state name = "Ann"
+state taps = 0
+state tab = 0
+state link = "none"
+
+ScrollView {
+    VStack(spacing: 12) {
+        Text("Settings").font(.title)
+        HStack { Text("Alerts"); Spacer(); Toggle(isOn: $alerts).accessibilityLabel("Alerts") }.frame(height: 32)
+        Slider(value: $volume, min: 0, max: 100, step: 10).accessibilityLabel("Volume")
+        TextField("Name", text: $name)
+        Segments(titles: ["Day", "Night"], binding: $tab)
+        Button { Text("Save") }.onTap { taps = taps + 1; emit("saved", taps) }
+        Text("Read the [rules](https://example.com/rules) first").markdown().onLink { link = url }
+        Text("Nothing here").accessibility(role: "none")
+        Text("state \(alerts) \(volume) \(taps) \(tab) \(link)")
+    }.padding(16)
+}

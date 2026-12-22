@@ -96,7 +96,12 @@ extension LoomMetalGlassPipelines {
 
     static let shadowImageSides: [Double] = [54, 42, 36, 66, 90, 160]
 
-    static func layerOpacity(_ o: Double) -> Double { Double(Float16(Float((o * 255).rounded() / 255))) }
+    static func layerOpacity(_ o: Double) -> Double {
+        let value = Double(Float((o * 255).rounded() / 255))
+        guard value.isFinite, value != 0 else { return value }
+        let step = Double(sign: .plus, exponent: value.exponent - 10, significand: 1)
+        return (value / step).rounded(.toNearestOrEven) * step
+    }
 
     func vibrant(_ cb: MTLCommandBuffer, _ out: MTLTexture, _ v: LoomGlassVibrant, canvas: CGSize, scale: Double, gamma: Double) -> Bool {
         var p = [Float](repeating: 0, count: 76)
@@ -406,15 +411,17 @@ final class LoomGlassSegmentedRenderer {
         return true
     }
 
+    static let visibleGlow = 1e-4
+
     static func glows(_ g: MetalGlassPress.State, shape pr: CGRect, map: (CGPoint) -> CGPoint, scale fs: Double, pipelines: LoomMetalGlassPipelines,
                       cb: MTLCommandBuffer, out: MTLTexture, canvas: CGSize, s: Double, gamma: Double, radius: Double? = nil, dark: Bool = false) -> Bool {
         let r = radius ?? Double(pr.height) / 2
         let platter = radius == nil
-        if g.bigGlowOpacity > 1e-4,
+        if g.bigGlowOpacity > visibleGlow,
            !pipelines.vibrant(cb, out, LoomGlassVibrant(matrix: MetalGlassPress.bigGlowMatrix, clamp: MetalGlassPress.glowClamp, opacity: g.bigGlowOpacity,
                                                         shape: platter ? nil : (pr, r), clip: platter ? (pr, r) : nil, glow: true),
                               canvas: canvas, scale: s, gamma: gamma) { return false }
-        if g.glowOpacity > 1e-4 {
+        if g.glowOpacity > visibleGlow {
             let gc = map(g.glowCenter)
             let side = g.glowSize * fs
             if !pipelines.vibrant(cb, out, LoomGlassVibrant(matrix: MetalGlassPress.littleGlowMatrix(dark: dark), clamp: MetalGlassPress.glowClamp, opacity: g.glowOpacity, clip: (pr, r), boxShadow: (gc, side), shadowBaseSide: g.glowBaseSize,
@@ -463,6 +470,7 @@ final class LoomGlassSegmentedControl {
 
     var layout: MetalGlassSegmentedLayout { model.layout }
     var isBusy: Bool { link != nil || inFlight > 0 }
+    var inFlightDraws: Int { inFlight }
 
     func configure(labels: [String], size: MetalGlassSegmentSize, selected: Int?, dark: Bool, key: Bool) {
         if labels != self.labels || size != self.size {
@@ -567,7 +575,6 @@ final class LoomGlassSegmentedControl {
         guard link == nil, !LoomMetalGlass.stills else { return }
         link = LoomScreenFrames.shared.link(maxFps: 0) { [weak self] _ in
             guard let self else { return }
-            self.dirty = true
             self.redraw?()
             if !self.model.state(at: self.modelTime()).animating, self.inFlight == 0 {
                 self.link?.invalidate()
@@ -616,11 +623,18 @@ final class LoomGlassSegmentedControl {
         h.combine(state.rect.width)
         h.combine(state.rect.height)
         h.combine(state.platter.scale)
-        h.combine(state.platter.glowOpacity)
-        h.combine(state.platter.bigGlowOpacity)
-        h.combine(state.platter.glowSize)
-        h.combine(state.platter.glowCenter.x)
-        h.combine(state.platter.glowCenter.y)
+        h.combine(state.selected)
+        h.combine(state.lifted)
+        h.combine(state.clonesGrouped)
+        h.combine(state.lensScale.width)
+        h.combine(state.lensScale.height)
+        h.combine(state.platter.bigGlowOpacity > LoomGlassSegmentedRenderer.visibleGlow ? state.platter.bigGlowOpacity : 0)
+        if state.platter.glowOpacity > LoomGlassSegmentedRenderer.visibleGlow {
+            h.combine(state.platter.glowOpacity)
+            h.combine(state.platter.glowSize)
+            h.combine(state.platter.glowCenter.x)
+            h.combine(state.platter.glowCenter.y)
+        }
         let sig = h.finalize()
         if !still, !active, !dirty, signature == sig, output.contents != nil {
             place(plan, root: root, scale: scale, live: true)
@@ -704,7 +718,7 @@ extension LoomMetalGlassPipelines {
         if let completion {
             cb.addCompletedHandler { done in
                 let ok = done.error == nil
-                let seconds = done.gpuEndTime - done.gpuStartTime
+                let seconds = done.loomGPUSeconds
                 DispatchQueue.main.async { completion(ok, seconds) }
             }
             cb.commit()

@@ -148,7 +148,7 @@ enum GPUIColor {
 
     static func unpacked(_ color: UInt32) -> CGColor {
         func channel(_ shift: UInt32) -> CGFloat { CGFloat(color >> shift & 0xFF) / 255 }
-        return CGColor(srgbRed: channel(24), green: channel(16), blue: channel(8), alpha: channel(0))
+        return CGColor.loomSRGB(red: channel(24), green: channel(16), blue: channel(8), alpha: channel(0))
     }
 
     static func faded(_ color: UInt32, _ opacity: Float) -> UInt32 {

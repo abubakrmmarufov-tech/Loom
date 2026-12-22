@@ -78,6 +78,19 @@ final class ToggleLensTests: XCTestCase {
         XCTAssertEqual(layer.lensHost.transform.m41, 0)
     }
 
+    func testDraggingAMirroredSwitchTowardsItsLeftTurnsItOn() throws {
+        LoomControlLens.enabled = { false }
+        let (view, toggle, layer) = try makeView()
+        view.userInterfaceLayoutDirection = .rightToLeft
+        view.updateNow()
+        view.mouseDown(with: mouse(.leftMouseDown, at: toggle, in: view))
+        view.mouseDragged(with: mouse(.leftMouseDragged, at: toggle, dx: -30, in: view))
+        XCTAssertTrue(layer.isOn)
+        view.mouseUp(with: mouse(.leftMouseUp, at: toggle, dx: -30, in: view))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "on"), .bool(true))
+    }
+
     func testNoLensWhenTheHostTurnsItOff() throws {
         LoomControlLens.enabled = { false }
         let (view, toggle, layer) = try makeView()

@@ -26,6 +26,28 @@ final class TextLimitGraphemePrefixTests: XCTestCase {
         XCTAssertEqual(edit.text, "👍!")
     }
 
+    func testPasteCanExtendBothNeighborsAtCapacity() {
+        var edit = LoomTextEdit("👨💻", limit: 2)
+        edit.place(2)
+        edit.replace(with: "\u{200D}👧👩\u{200D}")
+        XCTAssertEqual(edit.text, "👨‍👧👩‍💻")
+        XCTAssertEqual(edit.text.count, 2)
+        XCTAssertEqual(edit.selection, 8..<8)
+        edit.revert()
+        XCTAssertEqual(edit.text, "👨💻")
+        XCTAssertEqual(edit.selection, 2..<2)
+    }
+
+    func testUnmarkKeepsBothExtensionsAndTrimsExcessText() {
+        var edit = LoomTextEdit("👍💻", limit: 2)
+        edit.place(2)
+        edit.mark(with: "🏽👩\u{200D}x")
+        edit.unmark()
+        XCTAssertEqual(edit.text, "👍🏽👩‍💻")
+        XCTAssertEqual(edit.selection, 7..<7)
+        XCTAssertNil(edit.marked)
+    }
+
     func testOrdinaryPasteAtCapacityStillDoesNothing() {
         var edit = LoomTextEdit("a", limit: 1)
         edit.replace(with: "bc")

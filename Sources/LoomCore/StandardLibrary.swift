@@ -849,27 +849,19 @@ enum LoomFormatters {
     }
     #else
     static func formatFullDuration(_ seconds: Double, locale: Locale) -> String? {
-        var remaining = Int(seconds.rounded())
-        let units: [(length: Int, name: String)] = seconds >= 3_600 ? [(3_600, "hour"), (60, "minute"), (1, "second")] : [(60, "minute"), (1, "second")]
-        var parts: [String] = []
-        for unit in units {
-            let count = remaining / unit.length
-            remaining -= count * unit.length
-            if count > 0 { parts.append("\(count) \(unit.name)\(count == 1 ? "" : "s")") }
-        }
-        return parts.isEmpty ? "0 seconds" : parts.joined(separator: ", ")
+        Duration.seconds(Int64(seconds)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(locale))
     }
 
     static func formatDuration(_ seconds: Double, locale: Locale) -> String? {
-        var remaining = Int(seconds.rounded())
-        let units: [(length: Int, suffix: String)] = [(86_400, "d"), (3_600, "h"), (60, "m"), (1, "s")]
-        var parts: [String] = []
-        for unit in units where parts.count < 2 {
-            let count = remaining / unit.length
-            remaining -= count * unit.length
-            if count > 0 { parts.append("\(count)\(unit.suffix)") }
+        let total = Int64(seconds)
+        var rest = total
+        let shown = [86_400, 3_600, 60, 1].filter { (length: Int64) in
+            defer { rest %= length }
+            return rest >= length
         }
-        return parts.isEmpty ? "0s" : parts.joined(separator: " ")
+        let smallest = shown.prefix(2).last ?? 1
+        let rounded = (total + smallest / 2) / smallest * smallest
+        return Duration.seconds(rounded).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .narrow).locale(locale))
     }
     #endif
 

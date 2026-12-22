@@ -308,7 +308,13 @@ final class GlyphMaterialTests: XCTestCase {
         let still = ".glyphs(\"#d0b080\", alphabet: \"stone\", scale: 3)"
         let alive = ".glyphs(\"#d0b080\", alphabet: \"stone\", scale: 3, live: [\"rate\": 3, \"motion\": 0, \"wind\": 0])"
         guard let a0 = try frame(still, at: 0), let a1 = try frame(still, at: 2.5), let b0 = try frame(alive, at: 0), let b1 = try frame(alive, at: 2.5) else { throw XCTSkip("Metal unavailable") }
-        func changed(_ x: [UInt8], _ y: [UInt8]) -> Int { stride(from: 0, to: x.count, by: 4).filter { abs(Int(x[$0]) - Int(y[$0])) + abs(Int(x[$0 + 1]) - Int(y[$0 + 1])) > 60 }.count }
+        func changed(_ x: [UInt8], _ y: [UInt8]) -> Int {
+            stride(from: 0, to: x.count, by: 4).filter { (pixel: Int) -> Bool in
+                let red: Int = abs(Int(x[pixel]) - Int(y[pixel]))
+                let green: Int = abs(Int(x[pixel + 1]) - Int(y[pixel + 1]))
+                return red + green > 60
+            }.count
+        }
         XCTAssertEqual(changed(a0, a1), 0, "without live the glyphs never change")
         XCTAssertGreaterThan(changed(b0, b1), 200, "live cells re-roll their glyphs over time")
         XCTAssertLessThan(changed(b0, b1), b0.count / 4 / 3, "only the strokes change, the box stays put")
@@ -346,10 +352,19 @@ final class GlyphMaterialTests: XCTestCase {
             """
             return try Ascii3DTests.render(source, size: CGSize(width: 240, height: 180), time: time)?.pixels
         }
-        func changed(_ x: [UInt8], _ y: [UInt8]) -> Int { stride(from: 0, to: x.count, by: 4).filter { abs(Int(x[$0]) - Int(y[$0])) + abs(Int(x[$0 + 1]) - Int(y[$0 + 1])) > 60 }.count }
+        func changed(_ x: [UInt8], _ y: [UInt8]) -> Int {
+            stride(from: 0, to: x.count, by: 4).filter { (pixel: Int) -> Bool in
+                let red: Int = abs(Int(x[pixel]) - Int(y[pixel]))
+                let green: Int = abs(Int(x[pixel + 1]) - Int(y[pixel + 1]))
+                return red + green > 60
+            }.count
+        }
         let windy = "[\"rate\": 0, \"motion\": 0, \"wind\": 3]"
         guard let a = try frame(windy, at: 3600), let b = try frame(windy, at: 3600 + 1.0 / 60) else { throw XCTSkip("Metal unavailable") }
-        let covered = stride(from: 0, to: a.count, by: 4).filter { Int(a[$0]) + Int(a[$0 + 1]) + Int(a[$0 + 2]) > 30 }.count
+        let covered = stride(from: 0, to: a.count, by: 4).filter { (pixel: Int) -> Bool in
+            let sum: Int = Int(a[pixel]) + Int(a[pixel + 1]) + Int(a[pixel + 2])
+            return sum > 30
+        }.count
         XCTAssertLessThan(changed(a, b), covered / 12, "an hour in, wind-driven cells still change only a few per frame")
         let lit = "[\"rate\": 0, \"motion\": 0, \"wind\": 0, \"light\": 3]"
         guard let c = try frame(lit, at: 5), let d = try frame(lit, at: 9), let e = try frame(lit, at: 5, light: "[-0.9, -0.6, -0.2]") else { throw XCTSkip("Metal unavailable") }

@@ -30,11 +30,119 @@ extension CALayer {
 class LoomMotionLayer: CALayer {
     final var motionReach = LoomMotionReach.unknown
     final var motionKey = ""
+    final private(set) var appliedGravity: CALayerContentsGravity?
+    private var gravitySpills: Bool?
+    final private(set) var modelHasBackgroundFilters = false
+    final private(set) var modelAnchorPoint = CGPoint(x: 0.5, y: 0.5)
+    final private(set) var modelShadowOpacity: Float = 0
+    final private(set) var modelMasksToBounds = false
 
     override func add(_ anim: CAAnimation, forKey key: String?) {
         super.add(anim, forKey: key)
         motionReach = .unknown
+        placeChanged()
+        added(anim, forKey: key)
     }
+
+    func added(_ anim: CAAnimation, forKey key: String?) {}
+
+    override var contentsGravity: CALayerContentsGravity {
+        get { super.contentsGravity }
+        set {
+            super.contentsGravity = newValue
+            appliedGravity = newValue
+            gravitySpills = nil
+        }
+    }
+
+    override var anchorPoint: CGPoint {
+        get { super.anchorPoint }
+        set {
+            super.anchorPoint = newValue
+            modelAnchorPoint = newValue
+            placeChanged()
+        }
+    }
+
+    override var shadowOpacity: Float {
+        get { super.shadowOpacity }
+        set {
+            super.shadowOpacity = newValue
+            modelShadowOpacity = newValue
+        }
+    }
+
+    override var masksToBounds: Bool {
+        get { super.masksToBounds }
+        set {
+            super.masksToBounds = newValue
+            modelMasksToBounds = newValue
+            placeChanged()
+        }
+    }
+
+    override var backgroundFilters: [Any]? {
+        get { super.backgroundFilters }
+        set {
+            super.backgroundFilters = newValue
+            modelHasBackgroundFilters = newValue?.isEmpty == false
+            placeChanged()
+        }
+    }
+
+    #if (DEBUG || LOOM_BENCH) && os(macOS)
+    final var groupReach: LoomGroupReach?
+    final var isWatched = false
+
+    final var contentsMaySpill: Bool {
+        guard let gravity = appliedGravity else { return false }
+        if let known = gravitySpills { return known }
+        let spills = gravity != .resize && gravity != .resizeAspect
+        gravitySpills = spills
+        return spills
+    }
+
+    final func placeChanged() {
+        guard isWatched else { return }
+        var parent = superlayer as? LoomMotionLayer
+        while let group = parent {
+            group.groupReach = nil
+            parent = group.isWatched ? group.superlayer as? LoomMotionLayer : nil
+        }
+    }
+
+    final func groupChanged() {
+        groupReach = nil
+        placeChanged()
+    }
+
+    override func addSublayer(_ layer: CALayer) {
+        super.addSublayer(layer)
+        groupChanged()
+    }
+
+    override func insertSublayer(_ layer: CALayer, at index: UInt32) {
+        super.insertSublayer(layer, at: index)
+        groupChanged()
+    }
+
+    override func insertSublayer(_ layer: CALayer, below sibling: CALayer?) {
+        super.insertSublayer(layer, below: sibling)
+        groupChanged()
+    }
+
+    override func insertSublayer(_ layer: CALayer, above sibling: CALayer?) {
+        super.insertSublayer(layer, above: sibling)
+        groupChanged()
+    }
+
+    override func replaceSublayer(_ old: CALayer, with new: CALayer) {
+        super.replaceSublayer(old, with: new)
+        groupChanged()
+    }
+    #else
+    final func placeChanged() {}
+    #endif
 }
 
 class LoomLayer: LoomMotionLayer {
@@ -64,15 +172,16 @@ class LoomLayer: LoomMotionLayer {
     final var followStamps: [String: LoomFollowStamp] = [:]
     final var followHub: LoomFollowHub?
     var hosted: LoomHostedLayer?
-    final private(set) var appliedGravity: CALayerContentsGravity?
+    final private(set) var modelHasCompositingFilter = false
 
-    override var contentsGravity: CALayerContentsGravity {
-        get { super.contentsGravity }
+    override var compositingFilter: Any? {
+        get { super.compositingFilter }
         set {
-            super.contentsGravity = newValue
-            appliedGravity = newValue
+            super.compositingFilter = newValue
+            modelHasCompositingFilter = newValue != nil
         }
     }
+
     var hostedKey: String?
     var hostedPlaying = false
     var hostedShown = false
@@ -91,8 +200,6 @@ class LoomLayer: LoomMotionLayer {
     var pressTransform: CATransform3D?
     private(set) var modelOpacity: Float = 1
     private(set) var modelCornerRadius: CGFloat = 0
-    private(set) var modelShadowOpacity: Float = 0
-    private(set) var modelMasksToBounds = false
     private(set) var modelHasMask = false
     private(set) var modelCornerContinuous = false
     private(set) var modelMaskedCorners: CACornerMask = LoomCornerRadii.all
@@ -134,8 +241,7 @@ class LoomLayer: LoomMotionLayer {
         return mask
     }
 
-    override func add(_ anim: CAAnimation, forKey key: String?) {
-        super.add(anim, forKey: key)
+    override func added(_ anim: CAAnimation, forKey key: String?) {
         guard let key else { return }
         animatedImageMask?.follow(anim, forKey: key)
         noteFollowable(anim, forKey: key)
@@ -172,29 +278,15 @@ class LoomLayer: LoomMotionLayer {
         }
     }
 
-    override var shadowOpacity: Float {
-        get { super.shadowOpacity }
-        set {
-            super.shadowOpacity = newValue
-            modelShadowOpacity = newValue
-        }
-    }
-
-    override var masksToBounds: Bool {
-        get { super.masksToBounds }
-        set {
-            super.masksToBounds = newValue
-            modelMasksToBounds = newValue
-        }
-    }
-    private(set) var customTiming = false
+    private var modelSpeed: Float = 1
+    final var customTiming: Bool { modelSpeed != 1 || modelAnchorPoint != CGPoint(x: 0.5, y: 0.5) }
 
     override var speed: Float {
-        didSet { customTiming = speed != 1 || anchorPoint != CGPoint(x: 0.5, y: 0.5) }
-    }
-
-    override var anchorPoint: CGPoint {
-        didSet { customTiming = speed != 1 || anchorPoint != CGPoint(x: 0.5, y: 0.5) }
+        get { super.speed }
+        set {
+            super.speed = newValue
+            modelSpeed = newValue
+        }
     }
 
     override init() {
@@ -290,11 +382,13 @@ final class StreamedText {
         let bounds = CGRect(origin: .zero, size: new.size)
         let origin = TextLayer.origin(next, bounds: bounds, inset: new.inset, align: new.align)
         var kept: (image: CGImage, top: CGFloat, height: Int)?
-        if let old = key, let box, let image, image.width == width, image.height == height, old.ink == box.inkVersion, old.mode == new.mode,
+        if let old = key, let box, let image, image.width == width, old.ink == box.inkVersion, old.mode == new.mode,
+           image.height == height || !box.backgrounds.contains(where: { $0.pill || $0.block }) && !next.backgrounds.contains(where: { $0.pill || $0.block }),
            old.scale == scale, old.color == new.color, old.space == new.space, old.inset == new.inset,
            origin == TextLayer.origin(box, bounds: CGRect(origin: .zero, size: old.size), inset: old.inset, align: old.align),
            let top = next.unchangedHeight(since: box) {
-            kept = (image, top, max(0, Int(((top + origin.y + outset.height) * scale).rounded(.up))))
+            let rows = Int(((top + origin.y + outset.height) * scale).rounded(.up))
+            if rows > 0, rows <= min(height, image.height) { kept = (image, top, rows) }
         }
         let drawn = LoomBitmap.draw(width: width, height: height, space: new.space) { ctx in
             if let kept {
@@ -302,7 +396,7 @@ final class StreamedText {
                 ctx.clip(to: CGRect(x: 0, y: height - kept.height, width: width, height: kept.height))
                 ctx.setBlendMode(.copy)
                 ctx.interpolationQuality = .none
-                ctx.draw(kept.image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                ctx.draw(kept.image, in: CGRect(x: 0, y: height - kept.image.height, width: width, height: kept.image.height))
                 ctx.restoreGState()
                 ctx.clip(to: CGRect(x: 0, y: 0, width: width, height: height - kept.height))
             }
@@ -846,7 +940,7 @@ final class TextLayer: LoomLayer {
         let origin = Self.origin(box, bounds: bounds, inset: inset, align: align)
         let path = CGMutablePath()
         if selectsOverTiles {
-            for rect in box.rects(for: [selection.range]) {
+            for rect in box.selectionRects(selection.range, overTiles: true) {
                 var line = rect.offsetBy(dx: origin.x, dy: origin.y)
                 line.size.width = max(2, line.width)
                 let clipped = line.intersection(bounds)
@@ -2037,7 +2131,7 @@ final class TextLayer: LoomLayer {
     }
 }
 
-final class LiveTextLayer: CALayer {
+final class LiveTextLayer: LoomMotionLayer {
     struct Key: Equatable {
         let box: UInt64
         let ink: Int

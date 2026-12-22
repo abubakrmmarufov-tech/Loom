@@ -8,7 +8,7 @@ struct Failure: Error, CustomStringConvertible {
 
 struct Options {
     enum Step {
-        case click(Double, Double), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), wait(Double)
+        case click(Double, Double), select(CGPoint, CGPoint, clicks: UInt32), menu(Double, Double), hover(Double, Double), scroll(Double, Double, Double, Double), type(String), key(String), preedit(String, UInt32, UInt32), commit(String), files(Double, Double, [String], released: Bool), wait(Double)
     }
 
     static let usage = """
@@ -16,7 +16,7 @@ struct Options {
                        [--icons folder] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose]
                        [--shot out.png] [--click x,y] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
-                       [--wait seconds]
+                       [--select x,y,x,y,clicks] [--wait seconds]
                        [--bench scenario --json out.json] [--frames 240]
     """
 
@@ -107,6 +107,7 @@ struct Options {
             case "--scale": scale = try numbers(value, 1, argument)[0]
             case "--shot": shot = value
             case "--click": let v = try numbers(value, 2, argument); steps.append(.click(v[0], v[1]))
+            case "--select": let v = try numbers(value, 5, argument); steps.append(.select(CGPoint(x: v[0], y: v[1]), CGPoint(x: v[2], y: v[3]), clicks: UInt32(max(1, min(3, v[4])))))
             case "--menu": let v = try numbers(value, 2, argument); steps.append(.menu(v[0], v[1]))
             case "--hover": let v = try numbers(value, 2, argument); steps.append(.hover(v[0], v[1]))
             case "--scroll": let v = try numbers(value, 4, argument); steps.append(.scroll(v[0], v[1], v[2], v[3]))

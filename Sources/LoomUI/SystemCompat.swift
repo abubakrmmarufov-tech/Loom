@@ -191,3 +191,10 @@ public class WindowSaver: NSObject, NSCoding {
         pendingSave?.cancel()
     }
 }
+
+extension MTLCommandBuffer {
+    var loomGPUSeconds: Double {
+        guard #available(macOS 10.15, *) else { return 0 }
+        return gpuEndTime - gpuStartTime
+    }
+}

@@ -1,0 +1,141 @@
+@testable import LoomDesktop
+import LoomCompiler
+import XCTest
+
+final class AccessTests: XCTestCase {
+    private let size = CGSize(width: 300, height: 200)
+    private var events: [String] = []
+
+    private func open(_ source: String) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        screen.emitted = { name, args in
+            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        return screen
+    }
+
+    private func perform(_ screen: Screen, _ label: String, _ action: Access.Action, value: Double = .nan, text: String = "") throws {
+        let node = try XCTUnwrap(screen.accessNodes().first { $0.label == label })
+        screen.perform(node, action, value: value, text: text)
+        screen.frame(size, scale: 1, time: 0)
+    }
+
+    func testRowReadsItsTextsAndHidesDecoration() throws {
+        let screen = try open("""
+        state on = true
+        VStack {
+            HStack { Text("Wi-Fi"); Text("Home"); Text("›") }.onTap { emit("open") }
+            HStack { Text("Sound"); Toggle(isOn: $on) }.onTap { on = !on }
+            Text("hidden").accessibility(role: "none")
+            Image("trash").onTap { emit("delete") }.accessibilityLabel("Delete")
+        }
+        """)
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Wi-Fi", "Sound", "Delete"])
+        XCTAssertEqual(nodes.map(\.role), [.button, .toggle, .button])
+        XCTAssertEqual(nodes[0].value, "Home")
+        XCTAssertEqual(nodes[1].on, true)
+        try perform(screen, "Wi-Fi", .press)
+        try perform(screen, "Sound", .press)
+        XCTAssertEqual(events, ["open"])
+        XCTAssertEqual(screen.accessNodes()[1].on, false)
+    }
+
+    func testControlsReportAndTakeValues() throws {
+        let screen = try open("""
+        state volume = 40
+        state name = "Ann"
+        state secret = "pass"
+        VStack {
+            Slider(value: $volume, min: 0, max: 100, step: 10).accessibilityLabel("Volume")
+            TextField("Name", text: $name)
+            TextField("Password", text: $secret).secure()
+        }
+        """)
+        try perform(screen, "Volume", .increment)
+        XCTAssertEqual(screen.accessNodes()[0].range?.value, 50)
+        try perform(screen, "Volume", .edit, value: 500)
+        XCTAssertEqual(screen.accessNodes()[0].range?.value, 100)
+        try perform(screen, "Name", .edit, text: "Bob")
+        let nodes = screen.accessNodes()
+        XCTAssertEqual(nodes[1].value, "Bob")
+        XCTAssertTrue(nodes[1].focused)
+        XCTAssertEqual(nodes[2].role, .secret)
+        XCTAssertEqual(nodes[2].value, "")
+        XCTAssertFalse(nodes[2].allowed.contains(.edit))
+    }
+
+    func testDisabledAndRemovedViewsRefuseActions() throws {
+        let screen = try open("""
+        state shown = true
+        VStack {
+            Button { Text("Off") }.onTap { emit("off") }.disabled(true)
+            if shown { Button { Text("Gone") }.onTap { emit("gone") } }
+            Button { Text("Hide") }.onTap { shown = false }
+        }
+        """)
+        let gone = try XCTUnwrap(screen.accessNodes().first { $0.label == "Gone" })
+        try perform(screen, "Hide", .press)
+        screen.perform(gone, .press, value: .nan, text: "")
+        XCTAssertFalse(screen.accessNodes()[0].enabled)
+        XCTAssertEqual(events, [])
+    }
+
+    func testNamedActionsAndAdjustableViews() throws {
+        let screen = try open("""
+        state size = 5
+        VStack {
+            Rect().frame(width: 30, height: 30).accessibility("Brush", value: "\\(size)")
+                .accessibilityAdjustable(increment: { size = size + 1 }, decrement: { size = size - 1 })
+            Text("Song").accessibilityAction(["Previous", "Next"]) { emit("step", action) }
+        }
+        """)
+        try perform(screen, "Brush", .increment)
+        XCTAssertEqual(screen.accessNodes()[0].value, "6")
+        XCTAssertEqual(screen.accessNodes()[1].names, ["Previous", "Next"])
+        try perform(screen, "Song", .named, value: 1)
+        try perform(screen, "Song", .named, value: 9)
+        XCTAssertEqual(events, ["step 1"])
+    }
+
+    func testRevealScrollsToTheView() throws {
+        let screen = try open("""
+        ScrollView { VStack { Rect().frame(width: 10, height: 500); Text("Row").frame(width: 80, height: 40); Rect().frame(width: 10, height: 500) } }
+        """)
+        try perform(screen, "Row", .reveal)
+        let node = try XCTUnwrap(screen.accessNodes().first { $0.label == "Row" })
+        XCTAssertTrue(CGRect(origin: .zero, size: size).contains(node.frame))
+    }
+
+    func testAnEmbeddedScreenIsReadInPlace() throws {
+        let window = try open("VStack(spacing: 0) { Button(\"Back\").frame(width: 200, height: 40); Media(\"screen:child\").frame(width: 200, height: 60); TextField(\"Outer\").frame(width: 200, height: 40) }")
+        let child = try open("state taps = 0\nVStack { Button(\"Send \\(taps)\").frame(width: 200, height: 30).onTap { taps += 1 }; TextField(\"Inner\").frame(width: 200, height: 30) }")
+        let size = CGSize(width: 200, height: 140)
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        let nodes = window.accessNodes()
+        XCTAssertEqual(nodes.map(\.label), ["Back", "Send 0", "Inner", "Outer"])
+        XCTAssertEqual(nodes[1].frame, CGRect(x: 0, y: 40, width: 200, height: 30))
+        window.perform(nodes[3], .focus, value: 0, text: "")
+        window.release(except: child)
+        nodes[2].screen?.perform(nodes[2], .focus, value: 0, text: "")
+        nodes[1].screen?.perform(nodes[1], .press, value: 0, text: "")
+        window.frame(size, scale: 1, time: 0.1)
+        let after = window.accessNodes()
+        XCTAssertEqual(after.map(\.label), ["Back", "Send 1", "Inner", "Outer"])
+        XCTAssertEqual(after.map(\.focused), [false, false, true, false])
+    }
+
+    func testASecretFieldKeepsItsText() throws {
+        let screen = try open("VStack { TextField(\"Password\").secretField(\"password\").frame(width: 200, height: 40) }")
+        screen.frame(CGSize(width: 200, height: 100), scale: 1, time: 0)
+        screen.setText("password", "hunter")
+        XCTAssertTrue(screen.focus(on: "password"))
+        screen.frame(CGSize(width: 200, height: 100), scale: 1, time: 0.1)
+        let node = try XCTUnwrap(screen.accessNodes().first)
+        XCTAssertEqual(node.role, .secret)
+        XCTAssertEqual(node.value, "")
+    }
+}

@@ -298,7 +298,7 @@ public struct LoomKeyframeCopies: Hashable {
         guard let spacing = numbers("spacing"), let counts = numbers("counts"), let alpha = numbers("alpha"),
               spacing.count == counts.count, counts.count == alpha.count, spacing.count >= 2 else { return nil }
         let weights = (r["weights"]?.asList ?? []).prefix(64).map { ($0.asList ?? []).prefix(64).map { $0.asDouble ?? 0 } }
-        return LoomKeyframeCopies(count: min(64, Int(count)), spacing: spacing, counts: counts, alpha: alpha, weights: weights, color: r["color"] ?? .string("secondary"))
+        return LoomKeyframeCopies(count: Int(min(64, count)), spacing: spacing, counts: counts, alpha: alpha, weights: weights, color: r["color"] ?? .string("secondary"))
     }
 }
 

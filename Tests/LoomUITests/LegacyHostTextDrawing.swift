@@ -111,7 +111,10 @@ enum LegacyHostTextDrawing {
         for y in 0..<height {
             for x in 0..<width {
                 let i = y * bytesPerRow + x * 4
-                let gray = UInt8((306 * Int(bytes[i + 2]) + 601 * Int(bytes[i + 1]) + 117 * Int(bytes[i]) + 512) / 1024)
+                let red: Int = 306 * Int(bytes[i + 2])
+                let green: Int = 601 * Int(bytes[i + 1])
+                let blue: Int = 117 * Int(bytes[i])
+                let gray = UInt8((red + green + blue + 512) / 1024)
                 bytes[i] = gray
                 bytes[i + 1] = gray
                 bytes[i + 2] = gray

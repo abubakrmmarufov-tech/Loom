@@ -161,6 +161,13 @@ extension P3World {
         jointCount -= 1
         wake(jt.bodyA)
         wake(jt.bodyB)
+        for body in [jt.bodyA, jt.bodyB] {
+            var shape = sims[body].firstShape
+            while shape != -1 {
+                markMoved(shape)
+                shape = shapes[shape].next
+            }
+        }
     }
 
     func unlink(_ j: Int32, from body: Int32) {

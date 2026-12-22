@@ -122,6 +122,7 @@ public enum LoomText {
 
     @available(macOS 26, *)
     static func identical(_ x: Span<UInt8>, _ y: Span<UInt8>) -> Bool {
+        if x.isIdentical(to: y) { return true }
         guard x.count == y.count else { return false }
         for i in x.indices where x[i] != y[i] { return false }
         return true
@@ -142,10 +143,11 @@ public enum LoomText {
             let needle = part.utf8.span
             let bytes = text.utf8.span
             #endif
-            if isPlain(needle), isPlain(bytes) { return search(bytes, needle) }
             if hasOneSpelling(part.utf8) {
                 guard let at = find(bytes, needle) else { return false }
                 if isBoundary(bytes, before: at), isBoundary(bytes, after: at + needle.count) { return true }
+            } else if isPlain(needle), isPlain(bytes) {
+                return search(bytes, needle)
             }
         } else {
             let bytes = text.utf8

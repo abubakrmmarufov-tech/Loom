@@ -61,6 +61,22 @@ final class StreamingRasterTests: XCTestCase {
         }
     }
 
+    func testHeightChangesMatchFullDrawingInBothDirections() throws {
+        let system = TextSystem(theme: .light)
+        let body = (0..<30).map { i -> Span in
+            i.isMultiple(of: 3) ? (word.text, ["background": .string("#3060aa80")]) : word
+        }
+        let short = try box(system, body)
+        let tall = try box(system, body + [Span](repeating: word, count: 5))
+        XCTAssertGreaterThan(tall.size.height, short.size.height)
+        XCTAssertNotNil(tall.unchangedHeight(since: short))
+        XCTAssertNotNil(short.unchangedHeight(since: tall))
+        for scale: CGFloat in [1, 1.5, 2] {
+            let streamed = StreamedText()
+            for next in [short, tall, short] { try check(streamed, next, plan(next, scale: scale)) }
+        }
+    }
+
     private func checkEdit(_ tails: [[Span]], keeps: Bool) throws {
         let system = TextSystem(theme: .light)
         let boxes = try tails.map { try box(system, [Span](repeating: word, count: 30) + $0) }

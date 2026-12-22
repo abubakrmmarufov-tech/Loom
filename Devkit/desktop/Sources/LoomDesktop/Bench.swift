@@ -29,7 +29,7 @@ final class Bench: SceneStage {
     private var size: CGSize
     private var index = -Bench.warmUp
     private var spent: [Double] = []
-    private var began = 0.0
+    private var began = ContinuousClock.now
     private var usage = Usage()
 
     init(_ name: String, frames: Int, output: URL) throws {
@@ -43,11 +43,11 @@ final class Bench: SceneStage {
     }
 
     func frame(_ scale: Double) {
-        if index == 0 { (usage, began) = (Usage(), ProcessInfo.processInfo.systemUptime) }
-        let start = ProcessInfo.processInfo.systemUptime
+        if index == 0 { (usage, began) = (Usage(), .now) }
+        let start = ContinuousClock.now
         if (0..<frames).contains(index) { scenario.step(self, index) }
         screen.frame(size, scale: scale, time: Double(index + Self.warmUp) / 120)
-        if (0..<frames).contains(index) { spent.append((ProcessInfo.processInfo.systemUptime - start) * 1000) }
+        if (0..<frames).contains(index) { spent.append((.now - start) / .milliseconds(1)) }
         index += 1
         if index == frames + Self.settle { finish() }
         loom_host_redraw()
@@ -55,7 +55,7 @@ final class Bench: SceneStage {
 
     private func finish() {
         let now = Usage(), system = ProcessInfo.processInfo.operatingSystemVersionString
-        let report = Report(scenario: scenario.name, system: system, frames: frames, frameMs: spent, wallMs: (ProcessInfo.processInfo.systemUptime - began) * 1000,
+        let report = Report(scenario: scenario.name, system: system, frames: frames, frameMs: spent, wallMs: (.now - began) / .milliseconds(1),
                             processMs: (now.seconds - usage.seconds) * 1000, megaCycles: now.cycles > 0 ? Double(now.cycles - usage.cycles) / 1e6 : nil, peakMegabytes: now.peakMegabytes)
         do {
             try JSONEncoder().encode(report).write(to: output)

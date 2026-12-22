@@ -168,16 +168,17 @@ The scale pivots on the checkmark's bottom-right corner (translate(w/2, h/2) · 
 ### SVG support
 
 `Svg(…)` takes constant SVG text (starting with `<`) or a file name. The compiler looks next to the `.loom` source (`loomc`) or uses the host resolver (main bundle by default). Names must be relative and contain no `..`.
-Compilation parses and validates SVG, storing vector data in the `.loomb` once per identical drawing. There is no runtime parsing. Only documents using `Svg` carry this section. A one-axis `frame` (including a percentage) preserves the drawing's aspect ratio.
+Compilation parses and validates SVG and stores each distinct drawing once in the `.loomb`, with no runtime parsing. A one-axis `frame` (including a percentage) preserves the drawing's aspect ratio.
 
-- **Drawn:** `path` (the whole path grammar;
-  arcs become cubic curves), `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, nested `svg` and `symbol` through `use`, `use`/`defs` (local `#id` references), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `viewBox`, `preserveAspectRatio`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,
+- **Drawn:** `path` (the whole grammar;
+  arcs become cubics), `rect` (with `rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, nested `svg` and `symbol` through `use`, `use`/`defs` (local `#id` references), `transform` (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), `viewBox`, `preserveAspectRatio`, `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,
   `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `fill-rule`, `clip-rule`, `opacity`, `fill-opacity`, `stroke-opacity`, `color`/`currentColor`, `display`, `visibility`, `linearGradient` and `radialGradient` (`gradientUnits`, `gradientTransform`, `spreadMethod`, focal points, stops with `stop-opacity`, `href` inheritance),
-  `clipPath` (both units) and the same properties inside `style="…"`. Colours: hex, `rgb()`/`rgba()`, `hsl()`/`hsla()` and the CSS names. Lengths take `px`, `pt`, `mm`, `cm`, `in`, `em` and `%`.
-- **Ignored with a compile warning:** `script` (never run), `on…` event attributes, external references (`href`/`url()` outside the document), `foreignObject`, `image`, `filter`, `mask`, `pattern`, `marker`, `text`, `<style>` sheets and CSS variables, SMIL animations. Entities other than the XML ones and character references are not expanded.
-- **`switch`:** draws the first child Loom supports that has no `requiredExtensions`.
-- **Limits.** App and user documents: 50,000 elements, 1,000,000 path points, 256 stops per gradient, nesting 48, `use` depth 8, 8 MB of SVG. Untrusted documents: 2,000 elements, 40,000 points, 32 stops, nesting 24, `use` depth 4, 256 KB. Expanded `use` copies count as elements. Decoding a `.loomb` checks the same limits and every index, range, number and nesting again.
-- **Rendering.** A layer-mode drawing is one CAShapeLayer per fill or stroke and a masked CAGradientLayer per gradient paint, built once per size and colours. A bitmap is drawn with Core Graphics once per size, backing scale, `currentColor` and tint, and shared by every view showing the same drawing (a bounded cache, purged on memory pressure); a theme switch draws it again.
+  `clipPath` (both units) and the same properties inside `style="…"` and `<style>` sheets. Colours: hex, `rgb()`/`rgba()`, `hsl()`/`hsla()` and the CSS names. Lengths take `px`, `pt`, `mm`, `cm`, `in`, `em` and `%`.
+- **Ignored with a compile warning:** `script` (never run), `on…` event attributes, external references (`href`/`url()` outside the document), `foreignObject`, `image`, `filter`, `mask`, `pattern`, `marker`, `text`, CSS variables, SMIL animations. Only XML entities and character references are expanded.
+- **`<style>` selectors:** type, `*`, `.class`, `#id`, `[name]`, `[name=value]` and `:root`, joined by a space or `>`. Others, `transform` and `@media` conditions warn.
+- **`switch`:** draws the first supported child with no `requiredExtensions`.
+- **Limits.** App and user documents: 50,000 elements, 1,000,000 path points, 256 stops per gradient, nesting 48, `use` depth 8, 8 MB of SVG. Untrusted: 2,000 elements, 40,000 points, 32 stops, nesting 24, `use` depth 4, 256 KB. Expanded `use` copies count as elements. Decoding a `.loomb` checks these limits and every index, range and number again.
+- **Rendering.** A layer-mode drawing is one CAShapeLayer per fill or stroke and a masked CAGradientLayer per gradient paint, built once per size and colours. A bitmap is drawn with Core Graphics once per size, backing scale, `currentColor` and tint, and shared by every view showing it (a bounded cache, purged on memory pressure); a theme switch draws it again.
   Inside a flattened list row an `Svg` is drawn into the row's bitmap. `tint(.token)` recolours the whole drawing (a template icon).
 
 ## Layout

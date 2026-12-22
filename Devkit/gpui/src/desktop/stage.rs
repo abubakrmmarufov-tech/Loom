@@ -168,6 +168,7 @@ impl Shape {
     fn paint(&self, window: &mut Window) {
         match self {
             Shape::Quad(bounds, radii, fill, edges, border) => {
+                let bounds = &keep_thin(*bounds, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 let paint = |window: &mut Window, background: Background| {
                     window.paint_quad(quad(*bounds, radii, background, *edges, *border, BorderStyle::Solid));
@@ -206,6 +207,24 @@ impl Shape {
             Shape::Image(draw) => draw.paint(window),
         }
     }
+}
+
+fn snapped(edge: Pixels, scale: f32) -> f32 {
+    let edge = f32::from(edge) * scale;
+    (edge.abs() - 0.5).ceil().copysign(edge)
+}
+
+fn keep_thin(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let axis = |start: Pixels, length: Pixels| {
+        let thin = (0.49..1.).contains(&(f32::from(length) * scale));
+        if !thin || snapped(start, scale) != snapped(start + length, scale) {
+            return (start, length);
+        }
+        (px((f32::from(start) * scale).floor() / scale), px(1. / scale))
+    };
+    let (x, width) = axis(bounds.origin.x, bounds.size.width);
+    let (y, height) = axis(bounds.origin.y, bounds.size.height);
+    Bounds::new(point(x, y), size(width, height))
 }
 
 fn stage<T>(f: impl FnOnce(&mut Stage) -> T) -> T {
@@ -392,4 +411,43 @@ pub fn loom_text_paint(id: u32, line: u32, x: f32, baseline: f32, scale: f32, op
 #[ffi_export]
 pub fn loom_cursor(kind: u32) {
     stage(|s| s.cursor = kind);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCALES: [f32; 8] = [1., 1.1, 1.25, 4. / 3., 1.5, 1.75, 1.8, 2.];
+
+    #[test]
+    fn half_point_lines_cover_one_pixel() {
+        for scale in SCALES {
+            for step in 0..16_000 {
+                let at = step as f32 * 0.25;
+                let line = keep_thin(rect(at, at, 100., 0.5), scale);
+                assert_eq!(snapped(line.bottom(), scale) - snapped(line.top(), scale), 1., "at {at}, scale {scale}");
+                assert_eq!((line.left(), line.right()), (px(at), px(at + 100.)));
+                assert!((f32::from(line.top()) - at).abs() * scale < 1.01, "moved from {at} at scale {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_divider_stays_above_the_background_of_the_next_row() {
+        for scale in SCALES {
+            for row in 1..4_000 {
+                let next = px(row as f32);
+                let line = keep_thin(rect(0., row as f32 - 0.5, 100., 0.5), scale);
+                assert!(snapped(line.top(), scale) < snapped(next, scale), "covered at {row}, scale {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn other_rectangles_stay_where_they_are() {
+        for (width, height) in [(100., 40.), (100., 0.), (100., 0.1), (0., 0.), (1., 1.)] {
+            let bounds = rect(10.3, 20.7, width, height);
+            assert_eq!(keep_thin(bounds, 1.25), bounds);
+        }
+    }
 }

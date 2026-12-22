@@ -99,7 +99,12 @@ final class ModelPartTests: XCTestCase {
             """, size: CGSize(width: 240, height: 160))?.pixels
         }
         guard let all = try frame("[]"), let some = try frame("[\"body.*\"]") else { throw XCTSkip("Metal unavailable") }
-        let lit = { (p: [UInt8]) in stride(from: 0, to: p.count, by: 4).filter { Int(p[$0]) + Int(p[$0 + 1]) + Int(p[$0 + 2]) > 30 }.count }
+        func lit(_ p: [UInt8]) -> Int {
+            stride(from: 0, to: p.count, by: 4).filter { (pixel: Int) -> Bool in
+                let sum: Int = Int(p[pixel]) + Int(p[pixel + 1]) + Int(p[pixel + 2])
+                return sum > 30
+            }.count
+        }
         XCTAssertLessThan(lit(some), lit(all) * 3 / 4, "hidden meshes aren't drawn")
         XCTAssertGreaterThan(lit(some), lit(all) / 5, "the rest still is")
     }

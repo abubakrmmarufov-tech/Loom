@@ -138,7 +138,9 @@ public struct LoomTextEdit: Equatable, Sendable {
         guard limit > 0 else { return insert }
         let head = text[..<index(range.lowerBound)], tail = text[index(range.upperBound)...]
         let kept = (String(head) + tail).count
-        var made = String(insert.prefix(max(1, limit - kept + 1)))
+        let available = max(0, limit - kept)
+        let joinAllowance = (head.isEmpty ? 0 : 2) + (tail.isEmpty ? 0 : 2)
+        var made = available >= insert.utf8.count ? insert : String(insert.prefix(available + joinAllowance))
         while !made.isEmpty, (head + made + tail).count > limit { made.removeLast() }
         return made
     }

@@ -91,6 +91,27 @@ final class BusyModifierTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
     }
 
+    func testArrowKeysDoNotMoveSlidersInABusyView() throws {
+        let view = try makeView("""
+        state level = 0.5
+        state step = 1
+        VStack {
+            Slider(value: $level).frame(width: 200, height: 30).id("slider")
+            StepSlider(value: step, steps: ["A", "B", "C"]).frame(width: 200, height: 40).onChange { step = newValue }.id("steps")
+        }.busy(pending)
+        """)
+        let slider = try XCTUnwrap(view.element(id: "slider"))
+        let steps = try XCTUnwrap(view.element(id: "steps"))
+        set(view, "pending", .bool(true))
+        for element in [slider, steps] {
+            view.focus(element)
+            key(view, "\u{F703}", 124)
+        }
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "level"), .double(0.5))
+        XCTAssertEqual(view.runtime.value(of: "step"), .int(1))
+    }
+
     func testVoiceOverActionsRecheckTheBusyParentWhenInvoked() throws {
         let view = try makeView("""
         VStack {
@@ -273,5 +294,32 @@ final class BusyModifierTests: XCTestCase {
         let view = try makeView(row.replacingOccurrences(of: ".busy(pending)", with: ""))
         XCTAssertFalse(view.runtime.hasBusy)
         XCTAssertFalse(view.hasBusyElement)
+    }
+
+    func testKeyboardInputIsIgnoredByCodeFieldsAndTimePickersInABusyView() throws {
+        let view = try makeView("""
+        state code = "12"
+        state time = 600
+        VStack {
+            CodeField(count: 4, code: $code).frame(width: 204, height: 40).id("code")
+            TimePicker(time: time).frame(width: 120, height: 30).id("time").onChange { time = newValue }
+        }.busy(pending)
+        """)
+        let code = try XCTUnwrap(view.element(id: "code")?.renderObject as? CodeFieldLayer)
+        let picker = try XCTUnwrap(view.element(id: "time")?.renderObject as? TimePickerLayer)
+        set(view, "pending", .bool(true))
+        let press = { (layer: LoomKeyFieldLayer, characters: String, keyCode: UInt16) in
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
+            _ = layer.keyDown(event)
+        }
+        code.focus(2)
+        press(code, "5", 23)
+        picker.focus(0)
+        press(picker, "2", 19)
+        press(picker, "3", 20)
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "code"), .string("12"))
+        XCTAssertEqual(view.runtime.value(of: "time"), .int(600))
+        XCTAssertFalse(picker.adjust(0, up: true))
     }
 }

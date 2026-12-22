@@ -52,6 +52,7 @@ public enum LoomHeadless {
     }
 
     private static func layers(_ root: CALayer, masked: Bool) -> CGImage? {
+        guard #available(macOS 10.14, *) else { return nil }
         let side = pixels(root.bounds.size)
         guard side.width > 0, side.height > 0, let device, let queue, let copy = LoomLayerCopy(root, presentation: true)?.make() else { return nil }
         guard let texture = LoomElementCapture.clearedTexture(width: side.width, height: side.height, mipmapped: false, device: device, queue: queue) else { return nil }

@@ -203,6 +203,12 @@ class Files(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "one binary"):
                 arena.duel(options)
 
+    def test_desktop_duel_rejects_auto_before_running_benches(self):
+        args = ["arena", "duel", "--backend", "desktop", "--base", "base", "--head", "head", "--auto", "4"]
+        with patch.dict(arena.os.environ, LOOM_DESKTOP=""), patch.object(arena.sys, "argv", args):
+            with self.assertRaisesRegex(SystemExit, "instructions.*--auto"):
+                arena.main()
+
     def test_a_screen_can_name_its_scenario(self):
         with tempfile.TemporaryDirectory() as root:
             folder = pathlib.Path(root).resolve() / "packages/A/Sources/A/Loom"

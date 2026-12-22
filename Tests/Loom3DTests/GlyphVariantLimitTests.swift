@@ -70,7 +70,11 @@ final class GlyphVariantLimitTests: XCTestCase {
               let crowded = try Ascii3DTests.render(scene(100), size: CGSize(width: 200, height: 150)) else { throw XCTSkip("Metal unavailable") }
         XCTAssertEqual(crowded.plugin.scene.glyphTable.count, 100)
         func lit(_ f: (pixels: [UInt8], width: Int, height: Int, plugin: LoomScenePlugin, cpuMs: Double)) -> Int {
-            (0..<(f.width * f.height)).filter { Int(f.pixels[$0 * 4]) + Int(f.pixels[$0 * 4 + 1]) + Int(f.pixels[$0 * 4 + 2]) > 200 }.count
+            (0..<(f.width * f.height)).filter { (pixel: Int) -> Bool in
+                let start: Int = pixel * 4
+                let sum: Int = Int(f.pixels[start]) + Int(f.pixels[start + 1]) + Int(f.pixels[start + 2])
+                return sum > 200
+            }.count
         }
         XCTAssertGreaterThan(lit(alone), 50)
         XCTAssertEqual(Double(lit(crowded)), Double(lit(alone)), accuracy: Double(lit(alone)) * 0.05, "the 100th glyph material draws with its own alphabet")
