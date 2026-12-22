@@ -19,6 +19,8 @@ final class P2Deformable {
     var displayedCenter: SIMD3<Float>
     var dirty = true
 
+    var drawnBounds: CGRect? { drawing.path?.boundingBox }
+
     init(element: Element, spec: Value, layout: CGPoint, body: ParticleBody, drag: Bool) {
         self.element = element
         self.spec = spec
