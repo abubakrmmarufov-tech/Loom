@@ -417,9 +417,28 @@ struct SVGBuilder {
             guard !key.isEmpty else { continue }
             let (value, isImportant) = SVGStyleSheet.stripImportant(decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines))
             if isImportant { important.insert(key) } else if important.contains(key) { continue }
-            out[key] = value
+            out[key] = key == "transform" ? unitlessTransform(value) : value
         }
         return out
+    }
+
+    private func unitlessTransform(_ css: String) -> String {
+        css.split(separator: ")", omittingEmptySubsequences: false).map { part -> String in
+            guard let open = part.firstIndex(of: "(") else { return String(part) }
+            let name = SVGBuilder.trimTransformName(part[..<open])
+            let arguments = part[part.index(after: open)...].split(separator: ",", omittingEmptySubsequences: false)
+            let values = arguments.enumerated().map { index, argument -> String in
+                let text = argument.trimmingCharacters(in: .whitespacesAndNewlines)
+                var value: Double?
+                switch name {
+                case "translate": value = length(text, axis: index)
+                case "rotate", "skewX", "skewY": value = arguments.count == 1 ? SVGBuilder.degrees(text.lowercased()) : nil
+                default: break
+                }
+                return value.flatMap { $0.isFinite ? String($0) : nil } ?? text
+            }
+            return "\(part[...open])\(values.joined(separator: ","))"
+        }.joined(separator: ")")
     }
 
     mutating func inherit(_ parent: SVGStyle, _ p: [String: String]) -> SVGStyle {
@@ -628,6 +647,15 @@ struct SVGBuilder {
         }
     }
 
+    static func degrees(_ s: String) -> Double? {
+        for (unit, period) in [("deg", 360.0), ("grad", 400.0), ("rad", 2 * Double.pi), ("turn", 1.0)] where s.hasSuffix(unit) {
+            guard let value = Double(s.dropLast(unit.count)), value.isFinite else { return nil }
+            return value.truncatingRemainder(dividingBy: period) * (360 / period)
+        }
+        guard let value = Double(s), value.isFinite else { return nil }
+        return value
+    }
+
     static func color(_ raw: String, current: UInt32?) -> UInt32? {
         let v = raw.trimmingCharacters(in: .whitespaces)
         if v.isEmpty { return nil }
@@ -647,20 +675,12 @@ struct SVGBuilder {
                 return Double(s)
             }
             let alpha = parts.count >= 4 ? (channel(parts[3], 1) ?? 1) : 1
-            func hue(_ s: String) -> Double? {
-                for (unit, period) in [("deg", 360.0), ("grad", 400.0), ("rad", 2 * Double.pi), ("turn", 1.0)] where s.hasSuffix(unit) {
-                    guard let value = Double(s.dropLast(unit.count)), value.isFinite else { return nil }
-                    return value.truncatingRemainder(dividingBy: period) * (360 / period)
-                }
-                guard let value = Double(s), value.isFinite else { return nil }
-                return value
-            }
             switch fn {
             case "rgb", "rgba":
                 guard let r = channel(parts[0], 255), let g = channel(parts[1], 255), let b = channel(parts[2], 255) else { return nil }
                 return rgba(r, g, b, max(0, min(1, alpha)))
             case "hsl", "hsla":
-                guard let h = hue(parts[0]), let s = channel(parts[1], 1), let l = channel(parts[2], 1) else { return nil }
+                guard let h = degrees(parts[0]), let s = channel(parts[1], 1), let l = channel(parts[2], 1) else { return nil }
                 let (r, g, b) = hsl(h, s, l)
                 return rgba(r * 255, g * 255, b * 255, max(0, min(1, alpha)))
             default: return nil

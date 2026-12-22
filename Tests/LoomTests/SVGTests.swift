@@ -514,6 +514,46 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\n  scale(2)\r\n"), expected)
     }
 
+    func testInlineTransformsPlaceShapesByTheirCSSUnits() throws {
+        let cases = [
+            ("translate(12px, 6px) rotate(0.25turn)", "translate(12 6) rotate(90)"),
+            ("translate(\n0.25in ,\t9pt\n)\nrotate(-90deg) scale(2)", "translate(24 12) rotate(-90) scale(2)"),
+            ("translate(50%, 25%)", "translate(20 5)"),
+            ("rotate(100grad)", "rotate(90)"),
+            ("rotate(1.5707963267948966rad)", "rotate(90)"),
+            ("skewX(50grad)", "skewX(45)"),
+            ("skewY(0.125turn)", "skewY(45)"),
+            ("translate(12px, 6px) rotate(1e308turn)", "translate(12 6)"),
+        ]
+        for (style, attribute) in cases {
+            let (styled, warnings) = try vector("<svg viewBox='0 0 40 20'><path d='M0 0h4v2z' style='transform: \(style)'/></svg>")
+            let (plain, _) = try vector("<svg viewBox='0 0 40 20'><path d='M0 0h4v2z' transform='\(attribute)'/></svg>")
+            XCTAssertEqual(warnings, [], style)
+            let actual = styled.transform(try XCTUnwrap(styled.nodes.first, style).transform)
+            let expected = plain.transform(try XCTUnwrap(plain.nodes.first, attribute).transform)
+            for corner in [CGPoint.zero, CGPoint(x: 4, y: 0), CGPoint(x: 4, y: 2)] {
+                XCTAssertEqual(corner.applying(actual).x, corner.applying(expected).x, accuracy: 0.0001, style)
+                XCTAssertEqual(corner.applying(actual).y, corner.applying(expected).y, accuracy: 0.0001, style)
+            }
+        }
+    }
+
+    func testInlineTransformUnitsApplyInNestedViewportsAndClipPaths() throws {
+        let (content, warnings) = try vector("""
+        <svg viewBox="0 0 40 20">
+          <clipPath id="corner"><rect width="4" height="4" style="transform: translate(3px, 4px)"/></clipPath>
+          <svg width="20" height="20" viewBox="0 0 10 10">
+            <rect width="4" height="4" style="transform: translate(50%, 10%)" clip-path="url(#corner)"/>
+          </svg>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        let shape = try XCTUnwrap(content.nodes.first)
+        let clip = try XCTUnwrap(content.clipNodes.first)
+        XCTAssertEqual(content.transform(shape.transform), CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 10, ty: 2))
+        XCTAssertEqual(content.transform(clip.transform), CGAffineTransform(translationX: 3, y: 4))
+    }
+
     func testPreserveAspectRatioAcceptsXMLWhitespace() throws {
         for separator in [" ", "\t", "\n", "\r", "\r\n", "&#x9;", "&#xA;", "&#xD;", "&#xD;&#xA;"] {
             let (content, _) = try vector("<svg preserveAspectRatio='xMinYMax\(separator)slice'><rect width='1' height='1'/></svg>")
