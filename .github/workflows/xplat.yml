@@ -1,101 +1,55 @@
-name: Recheck the six merged changes and the eighteen Opus tests
+name: Reproduce portable input truncation and test the first proposed fix
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  swift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: TelegramMessenger/Loom
-          ref: 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
           persist-credentials: false
-      - name: Walk the exact upstream revision
+      - name: Collect the two self-contained editor files and all four existing test suites
         run: |
-          test "$(git rev-parse HEAD)" = 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
-          git log --oneline -1
-      - name: Install Linux desktop build dependencies
-        timeout-minutes: 5
-        run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
-          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.2.3'
-      - uses: actions/cache/restore@v4
-        id: gpui
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
-      - name: Build native GPUI library
-        if: steps.gpui.outputs.cache-hit != 'true'
-        working-directory: Devkit/gpui
-        run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
-          else
-            link='link-arg=-Wl,-soname,libloom_gpui.so'
-          fi
-          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
-      - uses: actions/cache/save@v4
-        if: steps.gpui.outputs.cache-hit != 'true'
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: ${{ steps.gpui.outputs.cache-primary-key }}
-      - name: Verify test environment
-        working-directory: Devkit/desktop
-        run: |
+          set -eo pipefail
           swift --version
-          rustc --version
-          ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Check merged desktop code as shipped
-        working-directory: Devkit/desktop
+          mkdir -p qa/{Sources/LoomCore,Tests/LoomTests}
+          cp Sources/LoomCore/{FieldEditModel,LoomTextEdit}.swift qa/Sources/LoomCore/
+          cp Tests/LoomTests/{FieldEditModel,FieldBatchUndo,FieldUnicodeRepresentation,LoomTextEdit}Tests.swift qa/Tests/LoomTests/
+          cat > qa/Package.swift <<'SWIFT'
+          // swift-tools-version: 5.9
+          import PackageDescription
+          let package = Package(name: "FieldTests", targets: [.target(name: "LoomCore"), .testTarget(name: "LoomTests", dependencies: ["LoomCore"])])
+          SWIFT
+          cd qa
+          sha256sum Sources/LoomCore/*.swift
+          swift test
+      - name: Exercise original code with Opus tests
+        working-directory: qa
         run: |
           set -eo pipefail
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/main.log"
-      - uses: actions/checkout@v4
-        if: success() || failure()
-        with:
-          path: qa
-          ref: 0ed4555c85430ce65786c627203b7dd5f0f239ac
-          persist-credentials: false
-          sparse-checkout: Devkit/desktop/Tests/LoomDesktopTests
-      - name: Load the exact independent tests
-        if: success() || failure()
-        run: |
-          set -e
-          p=Devkit/desktop/Tests/LoomDesktopTests
-          cp qa/$p/{Independent*,LifecycleChallengeTests}.swift "$p"
-          git diff --exit-code
-      - name: Check all six fixes and the independent tests
-        if: success() || failure()
-        working-directory: Devkit/desktop
+          cp ../Verification/IndependentPreeditTests.swift Tests/LoomTests/
+          sha256sum Tests/LoomTests/IndependentPreeditTests.swift
+          if swift test --filter IndependentPreeditTests 2>&1 | tee "$RUNNER_TEMP/preedit.log"; then
+            echo "No bug reproduced"
+            exit 1
+          fi
+          grep -E 'IndependentPreeditTests.swift:.*XCTAssert.*failed' "$RUNNER_TEMP/preedit.log"
+      - name: Check the minimal change in isolation
+        working-directory: qa
         run: |
           set -eo pipefail
-          sha256sum Tests/LoomDesktopTests/{Independent*,LifecycleChallengeTests}.swift
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
-          for name in testConditionalRowsMatchPlainStack testReentrantHandlersSettleWithoutLossOrDuplicates testLostReleaseAndDrag testLostReleaseWithPendingTimer testOnlyTheChosenAlternativeAppearsOnDesktop testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw testResizingChangesTheVisibleAlternative testASecondPressStartsItsOwnDelay testNextCommitUsesTheHandlersReplacementAfterABatch testNestedBoundFieldEmitsOncePerEdit; do
-            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
-          done
-      - name: Replay input at four scales
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          cp -R demo fixtures "$bin/"
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
-          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
-          python3 Tests/ime/check.py replay "$bin"
-          python3 Tests/selection/check.py "$bin"
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("Sources/LoomCore/FieldEditModel.swift")
+          code = path.read_text()
+          code = code.replace("cursor: newCursorPosition) { edit, made, _ in", "cursor: newCursorPosition, composing: true) { edit, made, _ in",1)
+          code = code.replace("cursor: Int, _ change:", "cursor: Int, composing: Bool = false, _ change:")
+          code = code.replace("let made = edit.fitted(insert, range)", "let made = composing ? insert : edit.fitted(insert, range)")
+          path.write_text(code)
+          PY
+          diff -u ../Sources/LoomCore/FieldEditModel.swift Sources/LoomCore/FieldEditModel.swift || test "$?" = 1
+          swift test
