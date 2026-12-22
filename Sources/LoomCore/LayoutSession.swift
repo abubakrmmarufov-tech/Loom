@@ -6,6 +6,7 @@ public final class LoomLayoutSession {
     public var keptElements: [Element] = []
     public private(set) var rowGeneration = 0
     private let visibleRowsOnly: Bool
+    private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
     private var placedRows: [PlacedRow] = []
 
@@ -18,6 +19,10 @@ public final class LoomLayoutSession {
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust,
                               spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes)
         engine = LayoutEngine(measurer: measurer)
+    }
+
+    public func runAppearanceHandlers() -> Bool {
+        appearances?.update(runtime) ?? false
     }
 
     public func layout(in viewport: CGSize) -> Element {
