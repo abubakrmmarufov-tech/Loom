@@ -1,14 +1,44 @@
-name: Exercise independent Opus tests on three versions of the desktop host
+name: Verify the shared tracker with upstream keys and layout alternatives
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 env:
-  BASE: f67ef6c49233c04a08104bf45591e8a695f7dfab
-  BEFORE: 5adc35bdc9e0bab63a4ad49912b4749d0aedc2e1
-  MERGED: 88a0547cdbbecdb1d257834397f9bf97f6eec6fd
+  BASE: b078c7909a28b104b7e10f35fccbe615e860d1f8
+  CANDIDATE: 06da0cfe11e17024feb83ee82ea0a9a32b4ed92b
 jobs:
+  appkit:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 06da0cfe11e17024feb83ee82ea0a9a32b4ed92b
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Verify production changes
+        run: |
+          git rev-parse HEAD
+          git diff --check b078c7909a28b104b7e10f35fccbe615e860d1f8 HEAD
+          scripts/unsafe-diff.sh b078c7909a28b104b7e10f35fccbe615e860d1f8 HEAD
+      - name: Run AppKit appearance tests
+        run: |
+          set -eo pipefail
+          sudo xcode-select --switch /Applications/Xcode_26.6.app
+          xcodebuild -version
+          swift --version
+          cat >> Package.swift <<'SWIFT'
+
+          package.targets.removeAll { $0.type == .test && $0.name != "LoomUITests" }
+          package.targets.first { $0.name == "LoomUITests" }!.sources = ["LazyAppearanceTests.swift"]
+          SWIFT
+          git diff --exit-code -- Sources Tests
+          git diff -- Package.swift
+          swift test --filter 'LazyAppearanceTests|ViewAppearanceTests' 2>&1 | tee "$RUNNER_TEMP/appearance.log"
+          grep -E 'testAConditionalViewAppearsAndDisappearsOncePerCreation.*passed' "$RUNNER_TEMP/appearance.log"
+          grep -E 'testAConditionalViewInsideARealizedRowAppearsAndDisappearsWithIt.*passed' "$RUNNER_TEMP/appearance.log"
+
   desktop:
     strategy:
       fail-fast: false
@@ -19,7 +49,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 128
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 10
           persist-credentials: false
       - name: Check candidate and safety
         run: |
@@ -64,39 +95,36 @@ jobs:
           swift --version
           rustc --version
           ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Restore upstream and undo the two accepted host fixes
-        run: |
-          set -euo pipefail
-          git restore --source="$BASE" -- Sources Devkit/desktop/Sources
-          file=Devkit/desktop/Sources/LoomDesktop/Screen.swift
-          git diff "$BEFORE" "$MERGED" -- "$file" | git apply -R -C1
-          test "$(git hash-object "$file")" = 9ad408b591a16132599ecb41245967977577884c
-          git diff --stat "$BASE" -- Sources Devkit/desktop/Sources
-          sha256sum Devkit/desktop/Tests/LoomDesktopTests/IndependentHostTests.swift
-      - name: Host with all five fixes absent
+      - name: Reproduce with original Screen and new tests
         working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          if swift test --filter IndependentHostTests 2>&1 | tee "$RUNNER_TEMP/absent.log"; then exit 1; fi
-          grep -E 'IndependentHostTests.test[A-Za-z]+ : XCTAssert.* failed' "$RUNNER_TEMP/absent.log"
-      - name: Unmodified upstream with the two accepted fixes
+          git restore --source="$BASE" -- Sources/LoomDesktop/Screen.swift ../../Sources/LoomCore/AppearanceTracker.swift ../../Sources/LoomCore/LayoutSession.swift ../../Sources/LoomUI/LazyAppearance.swift
+          trap 'git restore --source=HEAD -- Sources/LoomDesktop/Screen.swift ../../Sources/LoomCore/AppearanceTracker.swift ../../Sources/LoomCore/LayoutSession.swift ../../Sources/LoomUI/LazyAppearance.swift' EXIT
+          if swift test --filter 'AppearanceTests' 2>&1 | tee "$RUNNER_TEMP/before.log"; then
+            echo "Expected the original implementation to fail"
+            exit 1
+          fi
+          for test in RootAppearsOnceAndCanCreateAnotherView RemovalRunsBeforeTheReplacementAppears LazyRowsReportOnlyRemovedAndAddedKeys ResizingChangesTheVisibleAlternative; do
+            grep -E "test${test}.*XCTAssert(Equal|True) failed" "$RUNNER_TEMP/before.log"
+          done
+      - name: Test the exact candidate
         if: success() || failure()
+        working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          git restore --source="$BASE" -- Sources Devkit/desktop/Sources
-          git diff --exit-code "$BASE" -- Sources Devkit/desktop/Sources
-          cd Devkit/desktop
-          if swift test --filter IndependentHostTests 2>&1 | tee "$RUNNER_TEMP/upstream.log"; then exit 1; fi
-          grep -E 'IndependentHostTests.test[A-Za-z]+ : XCTAssert.* failed' "$RUNNER_TEMP/upstream.log"
-      - name: All five fixes with exactly the same tests
+          git diff --exit-code -- Sources/LoomDesktop/Screen.swift ../../Sources/LoomCore/AppearanceTracker.swift ../../Sources/LoomCore/LayoutSession.swift ../../Sources/LoomUI/LazyAppearance.swift
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/after.log"
+          grep -E 'testLazyRowsReportOnlyRemovedAndAddedKeys.*passed' "$RUNNER_TEMP/after.log"
+      - name: Replay input at four scales
         if: success() || failure()
+        working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          git restore --source=HEAD -- Sources Devkit/desktop/Sources
-          git diff --exit-code 2ed17724d351cca6fd8f53db3bc3470d59a8bb48 -- Sources Devkit/desktop/Sources
-          git diff --exit-code -- Devkit/desktop/Tests
-          cd Devkit/desktop
-          sha256sum Tests/LoomDesktopTests/IndependentHostTests.swift
-          swift test --filter IndependentHostTests 2>&1 | tee "$RUNNER_TEMP/fixed.log"
-          grep -E "Test Suite 'IndependentHostTests' passed" "$RUNNER_TEMP/fixed.log"
-          swift test --filter LoomDesktopTests
+          bin=$(swift build --show-bin-path)
+          cp -R demo fixtures "$bin/"
+          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
+          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
+          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
+          python3 Tests/ime/check.py replay "$bin"
+          python3 Tests/selection/check.py "$bin"
