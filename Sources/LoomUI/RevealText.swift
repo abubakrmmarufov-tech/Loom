@@ -47,8 +47,16 @@ extension TextBox {
                     }
                 } else {
                     if count > range.location {
-                        let width = origin.x + origins[i].x + CTLineGetOffsetForStringIndex(lines[i], count, nil)
-                        path.addRect(CGRect(x: rect.origin.x, y: rect.origin.y, width: max(0, width), height: rect.height))
+                        let x = origin.x + origins[i].x
+                        if TextSystem.attributedLineContainsRightToLeftRuns(lines[i]) {
+                            let shown = NSRange(location: range.location, length: count - range.location)
+                            for span in runSpans(shown, in: lines[i], runs: CTLineGetGlyphRuns(lines[i]) as! [CTRun]) {
+                                path.addRect(CGRect(x: x + span.lowerBound, y: rect.origin.y, width: span.upperBound - span.lowerBound, height: rect.height))
+                            }
+                        } else {
+                            let width = x + CTLineGetOffsetForStringIndex(lines[i], count, nil)
+                            path.addRect(CGRect(x: rect.origin.x, y: rect.origin.y, width: max(0, width), height: rect.height))
+                        }
                     }
                     break
                 }

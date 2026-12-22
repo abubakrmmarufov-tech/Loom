@@ -45,6 +45,26 @@ final class MarkdownMarkerTests: XCTestCase {
         XCTAssertEqual(LoomSpans.parse(spans("a **b** ", "[c](d)"), markdown: LoomMarkdown.linksOnly, boldInk: nil).string, "a **b** c")
     }
 
+    func testMarkersInsideCodeAndLinksDoNotCloseOuterFormatting() {
+        for marker in ["*", "**", "~~", "||"] {
+            let code = LoomRichMarkdown.parse("a \(marker)b `\(marker)` c")
+            XCTAssertEqual(code.string, "a \(marker)b \(marker) c")
+            XCTAssertEqual(code.runs.filter(\.code).map(\.range), [NSRange(location: 4 + marker.count, length: marker.count)])
+            XCTAssertTrue(code.runs.allSatisfy { $0.weight == nil && !$0.italic && !$0.strike && !$0.spoiler }, marker)
+
+            let link = LoomRichMarkdown.parse("a \(marker)b [c](u/\(marker)) d")
+            XCTAssertEqual(link.string, "a \(marker)b c d")
+            XCTAssertEqual(link.links.map(\.target), ["u/\(marker)"])
+            XCTAssertTrue(link.runs.allSatisfy { $0.weight == nil && !$0.italic && !$0.strike && !$0.spoiler }, marker)
+
+            let closed = LoomRichMarkdown.parse("\(marker)b `\(marker)` [c](u/\(marker)) d\(marker) e")
+            XCTAssertEqual(closed.string, "b \(marker) c d e")
+            let styled = closed.runs.filter { $0.weight == "bold" || $0.italic || $0.strike || $0.spoiler }
+            XCTAssertEqual(styled.map(\.length).reduce(0, +), 6 + marker.count)
+            XCTAssertEqual(styled.first?.location, 0)
+        }
+    }
+
     func testUnmatchedBracketsKeepLaterSpoilersHidden() {
         for marker in ["[", "[a](", "`", "]", ")"] {
             for count in [1, 9, 2_000] {

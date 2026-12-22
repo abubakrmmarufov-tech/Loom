@@ -810,7 +810,7 @@ final class LoomMetalGlassBatch {
         let done = completions
         cb.addCompletedHandler { cb in
             let ok = cb.error == nil
-            let seconds = (cb.gpuEndTime - cb.gpuStartTime) / Double(max(1, done.count))
+            let seconds = cb.loomGPUSeconds / Double(max(1, done.count))
             DispatchQueue.main.async {
                 CATransaction.begin()
                 for completion in done { completion(ok, seconds) }

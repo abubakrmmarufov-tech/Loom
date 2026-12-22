@@ -70,9 +70,13 @@ struct Options {
         var screen: String?
         var rest = arguments[...]
         func numbers(_ text: String, _ count: Int, _ name: String) throws -> [Double] {
-            let values = text.split(whereSeparator: { $0 == "," || $0 == "x" }).compactMap { Double($0) }
-            guard values.count == count, values.allSatisfy(\.isFinite) else { throw Failure("\(name) needs \(count) numbers") }
-            return values
+            let parts = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == "x" })
+            let invalid = Failure("\(name) needs \(count) numbers")
+            guard parts.count == count else { throw invalid }
+            return try parts.map {
+                guard let value = Double($0), value.isFinite else { throw invalid }
+                return value
+            }
         }
         while let argument = rest.popFirst() {
             guard argument.hasPrefix("--") else {
@@ -118,13 +122,15 @@ struct Options {
             case "--preedit":
                 steps.append(Self.preedit(value))
             case "--drag", "--drop":
-                let parts = value.split(separator: ",", maxSplits: 2).map(String.init)
-                guard parts.count == 3 else { throw Failure("\(argument) needs x,y,path") }
+                let parts = value.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+                guard parts.count == 3, !parts[2].isEmpty else { throw Failure("\(argument) needs x,y,path") }
                 let v = try numbers(parts[0] + "," + parts[1], 2, argument)
                 steps.append(.files(v[0], v[1], parts[2].split(separator: ",").map(String.init), released: argument == "--drop"))
             case "--bench": bench = value
             case "--json": report = URL(fileURLWithPath: value)
-            case "--frames": frames = max(1, Int(value) ?? 240)
+            case "--frames":
+                guard let count = Int(value), count > 0 else { throw Failure("--frames needs a positive integer") }
+                frames = count
             case "--wait": steps.append(.wait(try numbers(value, 1, argument)[0]))
             default: throw Failure("unknown option \(argument)\n" + Self.usage)
             }
@@ -150,8 +156,10 @@ struct Options {
         let shared = folder.appendingPathComponent("desktop.json")
         if let own = try Self.defaults(shared)[self.screen.deletingPathExtension().lastPathComponent] {
             title = own.title
-            if mock == nil, let name = own.mock, scenario == nil { mock = folder.appendingPathComponent(name) }
-            scenario = scenario ?? own.scenario
+            if mock == nil {
+                if let name = own.mock, scenario == nil { mock = folder.appendingPathComponent(name) }
+                scenario = scenario ?? own.scenario
+            }
             background = own.background
             if let theme = own.theme, !arguments.contains("--theme") { themeName = theme }
             if size == nil, let width = own.width, let height = own.height { size = CGSize(width: width, height: height) }

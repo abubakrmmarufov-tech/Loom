@@ -74,4 +74,22 @@ final class CompletionCacheTests: XCTestCase {
         XCTAssertEqual(updated.signature, "state picked: string")
         withExtendedLifetime(session) {}
     }
+
+    func testCompletionRespectsBlockCommentsAndRawStrings() {
+        let data = LoomCompletionData()
+        let blockInline = "/* VSt"
+        XCTAssertTrue(LoomCompletion.complete(blockInline, cursor: blockInline.utf16.count, data: data).items.isEmpty)
+        let blockMultiline = "/*\nVSt"
+        XCTAssertTrue(LoomCompletion.complete(blockMultiline, cursor: blockMultiline.utf16.count, data: data).items.isEmpty)
+        let afterBlockWithQuote = "/* \" */ VSt"
+        let afterBlockItems = LoomCompletion.complete(afterBlockWithQuote, cursor: afterBlockWithQuote.utf16.count, data: data).items
+        XCTAssertTrue(afterBlockItems.contains { $0.label == "VStack" })
+        let lineCommentAfterBlockQuote = "/* \" */ // VSt"
+        XCTAssertTrue(LoomCompletion.complete(lineCommentAfterBlockQuote, cursor: lineCommentAfterBlockQuote.utf16.count, data: data).items.isEmpty)
+        let insideRawString = "Text(\"\"\"\nVSt"
+        XCTAssertTrue(LoomCompletion.isInsideString(insideRawString as NSString, insideRawString.utf16.count))
+        XCTAssertTrue(LoomCompletion.complete(insideRawString, cursor: insideRawString.utf16.count, data: data).items.isEmpty)
+        let afterRawString = "Text(\"\"\"\n\"\"\" )\nVSt"
+        XCTAssertTrue(LoomCompletion.complete(afterRawString, cursor: afterRawString.utf16.count, data: data).items.contains { $0.label == "VStack" })
+    }
 }

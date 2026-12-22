@@ -48,6 +48,18 @@ final class FuzzTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
     }
 
+    func testRunReportsAChildThatFailsAfterFinishingItsBatch() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-fuzz-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let executable = folder.appendingPathComponent("child")
+        try "#!/bin/sh\necho \"$4\"\necho done\nkill -ABRT $$\n".write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let failures = LoomFuzzDriver.run(executable: executable, targets: [.json], seconds: 0.5, seed: 7, out: folder.appendingPathComponent("out"), log: { _ in })
+        XCTAssertEqual(failures.first?.kind, "crash")
+        XCTAssertEqual(failures.first?.iteration, 0)
+    }
+
     func testFoundCasesStayFixed() {
         for (target, seed, iteration) in [(LoomFuzz.Target.vm, UInt64(1), 16720), (.vm, 1, 17233), (.vm, 4269, 496), (.vm, 99, 47794), (.runtime, 2, 75), (.runtime, 2, 437), (.runtime, 2, 978), (.runtime, 7, 989)] {
             let start = Date()

@@ -833,7 +833,7 @@ final class Renderer {
         }
         l.removeAllAnimations()
         l.mayMove = false
-        if l.zPosition != 0 { l.zPosition = 0 }
+        if l.modelZPosition != 0 { l.zPosition = 0 }
         if !CATransform3DIsIdentity(l.transform) { l.transform = CATransform3DIdentity }
         l.pressTransform = nil
         if l.modelOpacity != 1 { l.opacity = 1 }
@@ -2122,7 +2122,7 @@ final class Renderer {
     private func applyZIndex(_ s: ElementStyle, _ l: LoomLayer) {
         let z = CGFloat(s.zIndex)
         l.zIndexed = z != 0
-        if l.zPosition != z { l.zPosition = z }
+        if l.modelZPosition != z { l.zPosition = z }
     }
 
     private func setPinnedZ(_ e: Element, _ z: CGFloat) {
@@ -2613,7 +2613,7 @@ final class Renderer {
             let slide = structural && slideCurve != nil
             let compensating = compensateShifts && !suppressesLayoutAnimations && animation == 0 && rowLevel && moved && !created && !(pinning && navigating) && (shift != 0 || contentMoving || Renderer.moving(l))
             let rowMotion = structural && !slide && rowLevel && !animatesEverything
-            let implicit = rowMotion && shift == 0 && !compensating && !walkingPin && l.zPosition == 0 && !Renderer.moving(l)
+            let implicit = rowMotion && shift == 0 && !compensating && !walkingPin && l.modelZPosition == 0 && !Renderer.moving(l)
             let additive = (rowMotion && !implicit) || compensating
             if implicit { l.mayMove = true } else if !animate && l.mayMove { Renderer.convertImplicit(l) }
             l.curve = animate ? (s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: min(s.animation, limits.duration), delay: 0)) : (structural && !slide && !additive && !implicit ? structuralCurve : nil)
@@ -3061,7 +3061,7 @@ final class Renderer {
         }
         let structural = moved && animation > 0 && !tracking && !still && !holdsRowContent
         let compensating = compensateShifts && !suppressesLayoutAnimations && animation == 0 && rowLevel && moved && !(pinning && navigating) && (shift != 0 || contentMoving || Renderer.moving(l))
-        let implicit = structural && rowLevel && shift == 0 && !compensating && !walkingPin && l.zPosition == 0 && !Renderer.moving(l)
+        let implicit = structural && rowLevel && shift == 0 && !compensating && !walkingPin && l.modelZPosition == 0 && !Renderer.moving(l)
         let additive = (structural && rowLevel && !implicit) || compensating
         if implicit { l.mayMove = true } else if l.mayMove { Renderer.convertImplicit(l) }
         l.curve = structural && !additive && !implicit ? structuralCurve : nil

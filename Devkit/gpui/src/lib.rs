@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod budget;
 #[cfg(feature = "desktop")]
 mod desktop;
 #[cfg(all(feature = "desktop", feature = "capture"))]

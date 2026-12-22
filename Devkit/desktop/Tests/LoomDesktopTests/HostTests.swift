@@ -118,6 +118,38 @@ final class HostTests: XCTestCase {
         screen.change(0) { XCTAssertEqual($0.userActions, 2) }
     }
 
+    func testRepeatedInputAfterTheHandlerClearsTheField() throws {
+        let screen = try open("""
+        state name = ""
+        TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "" }
+        """)
+        var edits: [String] = []
+        screen.emitted = { _, args in edits.append(args.first?.text ?? ""); return true }
+        _ = try focus(screen)
+        screen.type("a")
+        screen.type("a")
+        screen.frame(size, scale: 1, time: 1)
+        screen.type("a")
+        XCTAssertEqual(edits, ["a", "a", "a"])
+    }
+
+    func testNextCommitUsesTheHandlersReplacementAfterABatch() throws {
+        let screen = try open("""
+        state name = ""
+        TextField("Name", text: $name).id("input").onChange { emit("edit", name); name = "x" }
+        """)
+        var edits: [String] = []
+        screen.emitted = { _, args in edits.append(args.first?.text ?? ""); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeBatch(begin: true, session: session))
+        XCTAssertTrue(screen.imeCommitText("日", cursor: 1, session: session))
+        XCTAssertTrue(screen.imeCommitText("本", cursor: 1, session: session))
+        XCTAssertTrue(edits.isEmpty)
+        XCTAssertTrue(screen.imeBatch(begin: false, session: session))
+        XCTAssertTrue(screen.imeCommitText("!", cursor: 1, session: session))
+        XCTAssertEqual(edits, ["日本", "x!"])
+    }
+
     func testBoundCodeChangeSendsOnlyTheEditRecord() throws {
         let screen = try open("""
         state code = ""
@@ -250,5 +282,23 @@ final class HostTests: XCTestCase {
         XCTAssertFalse(screen.focus(on: "name"))
         screen.key("tab", modifiers: 0)
         XCTAssertFalse(screen.editing)
+    }
+
+    func testAPictureInTextFollowsTheAlignmentOfItsLine() throws {
+        let screen = try open("""
+        VStack {
+            for side in ["start", "center", "end"] {
+                Text(spans: [["text": "A longer first line\\n"], ["image": side, "text": "*"]]).textAlign(side).fillWidth()
+            }
+        }
+        """)
+        var pictures: [String: CGRect] = [:]
+        screen.draw { name, _, rect in pictures[name] = rect; return true }
+        let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: shot) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["pictures.loom", "--shot", shot.path])))
+        XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 0)
+        XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width, accuracy: 0.01)
     }
 }

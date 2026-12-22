@@ -151,10 +151,13 @@ final class LayoutSessionTests: XCTestCase {
         scroll.scrollOffset.y = 30_000
         for _ in 0..<3 { _ = session.layout(in: size) }
         XCTAssertNotNil(kept.parent)
-        XCTAssertNil(dropped)
+        XCTAssertNotEqual(dropped?.locals.last, .int(1))
         session.keptElements = []
         for _ in 0..<3 { _ = session.layout(in: size) }
         XCTAssertNil(session.runtime.lazyForEaches.first?.lazyRows?[0])
+        session.runtime.set("messages", .list([]))
+        _ = session.layout(in: size)
+        XCTAssertNil(dropped)
     }
 
     func testVisibleGridCellsMatchAFullLayout() throws {

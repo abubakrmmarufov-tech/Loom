@@ -621,15 +621,15 @@ public enum ChartMath {
         return (left, right)
     }
 
-    private static func verticalTickComponents(_ value: Double, currency: String) -> (scaled: Double, suffix: String) {
+    private static func verticalTickComponents(_ value: Double, currency: String) -> (scaled: Double, suffix: String, decimalShift: Int) {
         if currency == "TON" {
-            return (value / 1_000_000_000, "")
+            return (value / 1_000_000_000, "", 9)
         }
         if currency.isEmpty {
-            if abs(value) >= 1_000_000 { return (value / 1_000_000, "M") }
-            if abs(value) >= 10_000 { return (value / 1_000, "K") }
+            if abs(value) >= 1_000_000 { return (value / 1_000_000, "M", 6) }
+            if abs(value) >= 10_000 { return (value / 1_000, "K", 3) }
         }
-        return (value, "")
+        return (value, "", 0)
     }
 
     private static func formatUsdAmount(_ converted: Double) -> String {
@@ -645,7 +645,17 @@ public enum ChartMath {
         let visibleSpan = displayedRange.upperBound - displayedRange.lowerBound
         guard visibleSpan > 0, scale.count > 0 else { return [] }
         let isTON = currency == "TON"
-        return ChartFormatters.withTickFormatter(isTON: isTON, fractionDigits: isTON ? 9 : scale.fractionDigits) { formatter in
+        let lastTick = scale.start + Double(scale.count - 1) * scale.step
+        let largest = max(abs(scale.start), abs(lastTick))
+        let shift = verticalTickComponents(largest, currency: currency).decimalShift
+        var fractionDigits = isTON ? 9 : scale.fractionDigits
+        if !isTON, shift > 0, scale.step > 0 {
+            let digitsForStep = Double(shift) - log10(scale.step)
+            if digitsForStep > Double(fractionDigits) {
+                fractionDigits = Int(ceil(digitsForStep)) + 1
+            }
+        }
+        return ChartFormatters.withTickFormatter(isTON: isTON, fractionDigits: fractionDigits) { formatter in
             var ticks: [ChartYTick] = []
             ticks.reserveCapacity(scale.count)
             for index in 0..<scale.count {
@@ -654,7 +664,7 @@ public enum ChartMath {
                 if let rate {
                     label = formatUsdAmount((isTON ? value / 1_000_000_000 : value) * rate)
                 } else {
-                    let (scaledValue, suffix) = verticalTickComponents(value, currency: currency)
+                    let (scaledValue, suffix, _) = verticalTickComponents(value, currency: currency)
                     label = (formatter.string(from: NSNumber(value: scaledValue)) ?? "") + suffix
                 }
                 ticks.append(ChartYTick(value: value, normalizedY: (value - displayedRange.lowerBound) / visibleSpan, label: label))

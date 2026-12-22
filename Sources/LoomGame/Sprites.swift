@@ -136,7 +136,7 @@ public struct LoomSpriteAnimator: Equatable {
         let start = (clip, index)
         var budget = 2 * LoomSpriteSheet.maxFramesPerClip
         let elapsed = dt * Double(max(0, speed))
-        guard elapsed.isFinite, (time + elapsed).isFinite else { return false }
+        guard elapsed > 0, elapsed.isFinite, (time + elapsed).isFinite else { return false }
         time += elapsed
         var clipTime = time
         var advanced = 0

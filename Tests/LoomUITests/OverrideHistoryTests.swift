@@ -41,6 +41,18 @@ final class OverrideHistoryTests: XCTestCase {
         return url
     }
 
+    func testPreviewWithoutScenarioActionsDeliversZeroDelayMocks() throws {
+        let root = tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        base = "Text(\"a\")"
+        let tools = LoomAgentTools(host: try host(root))
+        var scenario = LoomScenario()
+        scenario.libraries = ["time.now": .record(["value": 1, "publish": .list([.record(["value": 2])])])]
+        let document = try LoomCompiler.compile("import time\nstate now = 0 from time.now(1)\nText(\"at \\(now)\").id(\"now\")", libraries: tools.host.overrideLibraries)
+        let preview = try tools.preview(document, scenario, false)
+        XCTAssertTrue("\(preview.rows)".contains("at 2"), "\(preview.rows)")
+    }
+
     func testRedoByMoreStepsThanAnyHistoryStopsAtTheNewestVersion() throws {
         var history = LoomOverrideHistory(id: "s", created: Date())
         for source in ["Text(\"a\")", "Text(\"b\")"] {

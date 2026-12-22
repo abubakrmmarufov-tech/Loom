@@ -87,44 +87,40 @@ extension P3World {
         var bestT = maxF
         var bestN = V3.zero
         var hit = false
-        @inline(__always) func sphere(_ c: V3, _ r: Float) {
-            let m = a - c
-            let bq = dot3(m, d), cq = dot3(m, m) - r * r, dd = dot3(d, d)
-            guard dd > 0 else { return }
-            let disc = bq * bq - dd * cq
-            guard disc >= 0 else { return }
-            let t = (-bq - disc.squareRoot()) / dd
-            if t >= 0 && t < bestT {
-                bestT = t
-                bestN = norm3(a + t * d - c)
-                hit = true
-            }
+        func hitAt(_ t: Double, normal: V3) -> P3RayHit {
+            let start = SIMD3<Double>(p1)
+            let point = V3(start + t * (SIMD3<Double>(p2) - start))
+            return P3RayHit(shape: s, body: sh.body, point: point, normal: rotate(xf.q, normal), fraction: Float(t))
         }
         switch sh.kind {
-        case .sphere:
-            sphere(.zero, sh.radius)
-        case .capsule:
-            let r = sh.radius, hh = sh.halfHeight
-            let axisPoint = V3(0, min(hh, max(-hh, a.y)), 0)
-            if lenSq3(a - axisPoint) < r * r { return nil }
-            sphere(V3(0, hh, 0), r)
-            sphere(V3(0, -hh, 0), r)
-            let ax = V2C(a.x, a.z), dx = V2C(d.x, d.z)
-            let qa = dx.x * dx.x + dx.y * dx.y
-            if qa > 1e-12 {
-                let qb = ax.x * dx.x + ax.y * dx.y
-                let qc = ax.x * ax.x + ax.y * ax.y - r * r
-                let disc = qb * qb - qa * qc
-                if disc >= 0 {
-                    let t = (-qb - disc.squareRoot()) / qa
-                    let y = a.y + t * d.y
-                    if t >= 0 && t < bestT && abs(y) <= hh {
-                        bestT = t
-                        bestN = norm3(V3(a.x + t * d.x, 0, a.z + t * d.z))
-                        hit = true
-                    }
-                }
+        case .sphere, .capsule:
+            let origin = SIMD3<Double>(a), direction = SIMD3<Double>(b) - origin
+            let radius = Double(sh.radius)
+            var limit = Double(maxF)
+            func intersect(_ offset: SIMD3<Double>, _ motion: SIMD3<Double>, side: Bool = false) {
+                let lengthSquared = simd_length_squared(motion)
+                guard lengthSquared > 0 else { return }
+                let discriminant = radius * radius * lengthSquared - simd_length_squared(simd_cross(offset, motion))
+                guard discriminant >= 0 else { return }
+                let t = (-simd_dot(offset, motion) - discriminant.squareRoot()) / lengthSquared
+                guard t >= 0, t < limit else { return }
+                if side && abs(origin.y + t * direction.y) > Double(sh.halfHeight) { return }
+                limit = t
+                bestN = norm3(V3(offset + t * motion))
+                hit = true
             }
+            if sh.kind == .sphere {
+                intersect(origin, direction)
+            } else {
+                let height = Double(sh.halfHeight)
+                let axisPoint = SIMD3<Double>(0, min(height, max(-height, origin.y)), 0)
+                guard simd_length_squared(origin - axisPoint) >= radius * radius else { return nil }
+                intersect(origin - SIMD3(0, height, 0), direction)
+                intersect(origin + SIMD3(0, height, 0), direction)
+                intersect(SIMD3(origin.x, 0, origin.z), SIMD3(direction.x, 0, direction.z), side: true)
+            }
+            guard hit else { return nil }
+            return hitAt(limit, normal: bestN)
         case .poly:
             let p = polyView(sh.poly)
             var lower: Float = 0, upper = bestT
@@ -168,16 +164,12 @@ extension P3World {
                 patch.ray(from: ray.origin, direction: ray.direction, limit: limit, triangle)
             }
             guard hit else { return nil }
-            let start = SIMD3<Double>(p1)
-            let point = V3(start + limit * (SIMD3<Double>(p2) - start))
-            return P3RayHit(shape: s, body: sh.body, point: point, normal: rotate(xf.q, bestN), fraction: Float(limit))
+            return hitAt(limit, normal: bestN)
         }
         guard hit else { return nil }
         let point = p1 + bestT * (p2 - p1)
         return P3RayHit(shape: s, body: sh.body, point: point, normal: rotate(xf.q, bestN), fraction: bestT)
     }
-
-    @inline(__always) func V2C(_ x: Float, _ y: Float) -> SIMD2<Float> { SIMD2(x, y) }
 
     func queryProxy(_ q: P3QueryShape) -> P3Proxy {
         switch q {

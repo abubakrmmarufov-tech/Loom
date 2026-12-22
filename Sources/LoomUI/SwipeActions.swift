@@ -625,7 +625,10 @@ final class LoomSwipeSession {
 
     func replaceOptions(_ updated: [LoomSwipeOption], images: (String) -> CGImage?, animatedIcon: LoomRevealIconFactory?, animated shouldAnimate: Bool) {
         dropAnimations()
-        for button in buttons { button.slot.removeFromSuperlayer() }
+        for button in buttons {
+            button.setIconPlaying(false)
+            button.slot.removeFromSuperlayer()
+        }
         pressed = nil
         targets.removeAll()
         applied.removeAll()
@@ -817,6 +820,7 @@ final class LoomSwipeSession {
     }
 
     func detach() {
+        for button in buttons { button.setIconPlaying(false) }
         container.removeFromSuperlayer()
         surface?.removeFromSuperlayer()
         placeNativeViews(offset: 0)

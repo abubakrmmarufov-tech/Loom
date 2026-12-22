@@ -1024,6 +1024,69 @@ final class GPUIMirrorTests: XCTestCase {
         }
     }
 
+    func testTheWidestOverflowHoldsEveryPlacement() throws {
+        let gravities: [CALayerContentsGravity] = [.resize, .resizeAspect, .resizeAspectFill, .center, .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight]
+        for (width, height) in [(160, 20), (20, 160), (8, 8), (300, 300)] {
+            for scale in [0.5, 1, 3] as [CGFloat] {
+                for bounds in [CGRect(x: 0, y: 0, width: 40, height: 40), CGRect(x: -7, y: 12, width: 90, height: 11)] {
+                    let layer = CALayer()
+                    layer.contents = try image(width, height)
+                    layer.contentsScale = scale
+                    layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 0.5)
+                    let widest = try XCTUnwrap(GPUIMirror.widestOverflow(of: layer, bounds: bounds)).insetBy(dx: -1e-6, dy: -1e-6)
+                    for gravity in gravities {
+                        layer.contentsGravity = gravity
+                        XCTAssertTrue(widest.contains(GPUIMirror.overflow(of: layer, shown: layer, bounds: bounds) ?? bounds), gravity.rawValue)
+                    }
+                }
+            }
+        }
+    }
+
+    func testGravityHasTheNamesOfCoreAnimation() {
+        let names: [(CALayerContentsGravity, LoomGravity)] = [
+            (.resize, .resize), (.resizeAspect, .aspect), (.resizeAspectFill, .fill), (.center, .center), (.left, .left), (.right, .right),
+            (.top, .top), (.bottom, .bottom), (.topLeft, .topLeft), (.topRight, .topRight), (.bottomLeft, .bottomLeft), (.bottomRight, .bottomRight),
+        ]
+        for (name, gravity) in names {
+            XCTAssertEqual(LoomGravity(name), gravity, name.rawValue)
+            let layer = LoomLayer()
+            XCTAssertEqual(layer.gravity, .resize)
+            layer.contentsGravity = name
+            XCTAssertEqual(layer.gravity, gravity, name.rawValue)
+        }
+    }
+
+    func testDepthAndSublayerTransformFollowTheLayer() {
+        let back = LoomLayer(), front = LoomLayer(), inner = LoomLayer()
+        for layer in [front, back] {
+            layer.frame = CGRect(x: 0, y: 0, width: 50, height: 50)
+            root.addSublayer(layer)
+        }
+        front.backgroundColor = color(red)
+        back.backgroundColor = color(green)
+        XCTAssertEqual(GPUIMirror.ordered([front, back]), [front, back])
+        front.zPosition = 1
+        XCTAssertEqual(GPUIMirror.ordered([front, back]), [back, front])
+        front.setValue(-1, forKey: "zPosition")
+        back.zPosition = -2
+        XCTAssertEqual(GPUIMirror.ordered([front, back]), [back, front])
+        front.zPosition = 0
+        back.zPosition = 0
+        XCTAssertEqual(GPUIMirror.ordered([front, back]), [front, back])
+        inner.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+        inner.backgroundColor = color(blue)
+        front.addSublayer(inner)
+        record()
+        let still = sink.items
+        front.sublayerTransform = CATransform3DMakeTranslation(20, 0, 0)
+        record()
+        XCTAssertNotEqual(sink.items, still)
+        front.sublayerTransform = CATransform3DIdentity
+        record()
+        XCTAssertEqual(sink.items, still)
+    }
+
     func testShapesOfOffscreenGroupsMayReachIntoView() {
         mirror.hook = GPUIMirror().hook
         let row = LoomLayer(), shape = CAShapeLayer()

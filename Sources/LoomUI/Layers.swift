@@ -23,6 +23,27 @@ enum LoomMotionReach: Equatable {
     case anywhere
 }
 
+enum LoomGravity: UInt8 {
+    case resize, aspect, fill, center, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
+
+    init(_ gravity: CALayerContentsGravity) {
+        switch gravity.rawValue {
+        case "resize": self = .resize
+        case "resizeAspect": self = .aspect
+        case "resizeAspectFill": self = .fill
+        case "left": self = .left
+        case "right": self = .right
+        case "top": self = .top
+        case "bottom": self = .bottom
+        case "topLeft": self = .topLeft
+        case "topRight": self = .topRight
+        case "bottomLeft": self = .bottomLeft
+        case "bottomRight": self = .bottomRight
+        default: self = .center
+        }
+    }
+}
+
 extension CALayer {
     @objc var shownContents: AnyObject? { contents as AnyObject? }
 }
@@ -31,11 +52,13 @@ class LoomMotionLayer: CALayer {
     final var motionReach = LoomMotionReach.unknown
     final var motionKey = ""
     final private(set) var appliedGravity: CALayerContentsGravity?
-    private var gravitySpills: Bool?
+    private var knownGravity: LoomGravity?
     final private(set) var modelHasBackgroundFilters = false
     final private(set) var modelAnchorPoint = CGPoint(x: 0.5, y: 0.5)
     final private(set) var modelShadowOpacity: Float = 0
     final private(set) var modelMasksToBounds = false
+    final private(set) var modelZPosition: CGFloat = 0
+    final private(set) var modelHasSublayerTransform = false
 
     override func add(_ anim: CAAnimation, forKey key: String?) {
         super.add(anim, forKey: key)
@@ -51,7 +74,7 @@ class LoomMotionLayer: CALayer {
         set {
             super.contentsGravity = newValue
             appliedGravity = newValue
-            gravitySpills = nil
+            knownGravity = nil
         }
     }
 
@@ -90,17 +113,35 @@ class LoomMotionLayer: CALayer {
         }
     }
 
+    override var zPosition: CGFloat {
+        get { super.zPosition }
+        set {
+            super.zPosition = newValue
+            modelZPosition = newValue
+        }
+    }
+
+    override var sublayerTransform: CATransform3D {
+        get { super.sublayerTransform }
+        set {
+            super.sublayerTransform = newValue
+            modelHasSublayerTransform = !CATransform3DIsIdentity(newValue)
+            placeChanged()
+        }
+    }
+
     #if (DEBUG || LOOM_BENCH) && os(macOS)
     final var groupReach: LoomGroupReach?
     final var isWatched = false
 
-    final var contentsMaySpill: Bool {
-        guard let gravity = appliedGravity else { return false }
-        if let known = gravitySpills { return known }
-        let spills = gravity != .resize && gravity != .resizeAspect
-        gravitySpills = spills
-        return spills
+    final var gravity: LoomGravity {
+        if let known = knownGravity { return known }
+        let gravity = appliedGravity.map(LoomGravity.init) ?? .resize
+        knownGravity = gravity
+        return gravity
     }
+
+    final var contentsMaySpill: Bool { gravity != .resize && gravity != .aspect }
 
     final func placeChanged() {
         guard isWatched else { return }

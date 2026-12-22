@@ -4,7 +4,6 @@ cd "$(dirname "$0")"
 
 features=capture
 [[ "${LOOM_HOST_CAPTURE:-1}" == 0 ]] && features=desktop
-library=../gpui/target/release
 out=dist/LoomDesktop
 
 case "$(uname -s)" in
@@ -14,7 +13,12 @@ case "$(uname -s)" in
 esac
 
 (cd ../gpui && cargo rustc --release --locked --lib --crate-type cdylib --features "$features" ${link[@]+"${link[@]}"})
-[[ "$name" == *.dll ]] && cp "$library/loom_gpui.dll.lib" "$library/loom_gpui.lib"
+library=$(cd ../gpui && CDPATH='' cd -- "${CARGO_TARGET_DIR:-target}/release" && pwd -P)
+if [[ "$name" == *.dll ]]; then
+    library=$(cygpath -m "$library")
+    cp "$library/loom_gpui.dll.lib" "$library/loom_gpui.lib"
+fi
+export LOOM_HOST_LIBRARY="$library"
 
 swift build -c release ${swift[@]+"${swift[@]}"} ${LOOM_SWIFT_FLAGS:-}
 products=$(swift build -c release --show-bin-path ${swift[@]+"${swift[@]}"} ${LOOM_SWIFT_FLAGS:-})

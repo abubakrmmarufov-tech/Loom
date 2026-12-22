@@ -83,6 +83,45 @@ final class SwipeActionsTests: XCTestCase {
         XCTAssertEqual((a.values?.first as? NSNumber)?.doubleValue ?? 0, -150, accuracy: 0.001)
     }
 
+    func testAnimatedIconsStopWhenTheirButtonsGoAway() throws {
+        let source = """
+        state items = []
+        state actions = [["id": "pin", "title": "Pin"]]
+        ScrollView {
+            List(spacing: 0) {
+                for item in items key item.id {
+                    Rect().frame(height: 62).fillWidth().reveal(trailing: actions) { }
+                }
+            }
+        }
+        """
+        final class Playback { var playing = false }
+        for replaced in [false, true] {
+            let (view, window, _) = try make(source: source)
+            defer { window.close() }
+            var icons: [Playback] = []
+            view.makeRevealIcon = { _, _, side, _ in
+                let playback = Playback()
+                icons.append(playback)
+                return LoomRevealIcon(layer: CALayer(), size: CGSize(width: side, height: side), verticalOffset: 0) { playback.playing = $0 }
+            }
+            XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 30), direction: -1))
+            view.updateReveal(translation: -80, velocity: 0)
+            view.endReveal(translation: -80, velocity: 0)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            let first = try XCTUnwrap(icons.first)
+            XCTAssertTrue(first.playing)
+            if replaced {
+                view.runtime.set("actions", .list([.record(["id": .string("pin"), "title": .string("Unpin")])]))
+                view.updateNow()
+                XCTAssertEqual(icons.count, 2)
+            } else {
+                view.finishAllReveals()
+            }
+            XCTAssertFalse(first.playing)
+        }
+    }
+
     func testNativeMediaTracksSwipeAcrossRenderAndSettle() throws {
         let source = """
         state items = []

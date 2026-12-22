@@ -66,7 +66,7 @@ final class Clock {
         }
     }
 
-    var uptime: () -> Double = { ProcessInfo.processInfo.systemUptime }
+    var uptime: () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
     private var advanced = 0.0
     private var advancedAt: Double?
     var now: Double { advanced + (advancedAt.map { uptime() - $0 } ?? 0) }

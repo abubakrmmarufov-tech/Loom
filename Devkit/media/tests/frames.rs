@@ -148,3 +148,35 @@ fn gif_clock_and_caller_buffer() {
     assert_eq!(loom_media_height(id), 0);
     assert_eq!(loom_media_duration(id), 0.0);
 }
+
+fn jpeg_frame(orientation: Option<u8>) -> image::RgbaImage {
+    let jpeg = include_bytes!("../fixtures/sample.jpg");
+    let mut bytes = jpeg[..2].to_vec();
+    if let Some(orientation) = orientation {
+        bytes.extend_from_slice(b"\xff\xe1\x00\x22Exif\0\0MM\0*\0\0\0\x08\0\x01");
+        bytes.extend_from_slice(b"\x01\x12\0\x03\0\0\0\x01");
+        bytes.extend_from_slice(&[0, orientation, 0, 0, 0, 0, 0, 0]);
+    }
+    bytes.extend_from_slice(&jpeg[2..]);
+    let id = loom_media_open_bytes(bytes.as_slice().into());
+    assert_ne!(id, 0);
+    let image =
+        image::RgbaImage::from_raw(loom_media_width(id), loom_media_height(id), frame(id, 0.0))
+            .unwrap();
+    loom_media_close(id);
+    image
+}
+
+#[test]
+fn rotates_jpeg_frame_and_display_size() {
+    let image = jpeg_frame(Some(6));
+    assert_eq!(image.dimensions(), (48, 64));
+    assert!(image == image::imageops::rotate90(&jpeg_frame(None)));
+}
+
+#[test]
+fn mirrors_jpeg_frame_without_swapping_display_size() {
+    let image = jpeg_frame(Some(2));
+    assert_eq!(image.dimensions(), (64, 48));
+    assert!(image == image::imageops::flip_horizontal(&jpeg_frame(None)));
+}

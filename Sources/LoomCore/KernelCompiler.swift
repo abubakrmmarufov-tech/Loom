@@ -48,13 +48,31 @@ private indirect enum KMerge {
     case rec(Int32, [KMerge])
 }
 
+struct KConstant: Hashable {
+    let value: Value
+
+    static func == (a: KConstant, b: KConstant) -> Bool { identical(a.value, b.value) }
+
+    static func identical(_ a: Value, _ b: Value) -> Bool {
+        switch (a, b) {
+        case let (.list(x), .list(y)): return x.count == y.count && zip(x, y).allSatisfy { identical($0, $1) }
+        case let (.record(x), .record(y)):
+            let sameKeys = x.shape === y.shape || x.count == y.count && zip(x.shape.keys, y.shape.keys).allSatisfy { LoomText.identical($0, $1) }
+            return sameKeys && zip(x.values, y.values).allSatisfy { identical($0, $1) }
+        default: return LazyEdit.identical(a, b)
+        }
+    }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(value) }
+}
+
 struct KCompiler {
     let program: [Expr]
     let speculate: Bool
     var code: [KI] = []
     var prologue: [KI] = []
     var consts: [Value] = []
-    var constIndex: [Value: Int32] = [:]
+    var constIndex: [KConstant: Int32] = [:]
     var names: [String] = []
     var nameIndex: [String: Int32] = [:]
     var caches: Int32 = 0
@@ -62,7 +80,7 @@ struct KCompiler {
     var literalIndex: [ObjectIdentifier: Int32] = [:]
     var operands: [Int32] = []
     var sInit: [KS] = []
-    var scalarConsts: [Value: Int32] = [:]
+    var scalarConsts: [KConstant: Int32] = [:]
     var values: Int32 = 0
     var lists: Int32 = 0
     var memo: [[KMemo: Int32]] = [[:]]
@@ -145,10 +163,11 @@ struct KCompiler {
     }
 
     mutating func constS(_ v: Value) throws -> Int32 {
-        if let r = scalarConsts[v] { return r }
+        let key = KConstant(value: v)
+        if let r = scalarConsts[key] { return r }
         guard let k = KS(v) else { throw KFail() }
         let r = try newS(k)
-        scalarConsts[v] = r
+        scalarConsts[key] = r
         return r
     }
 
@@ -172,9 +191,10 @@ struct KCompiler {
     }
 
     mutating func constant(_ v: Value) -> Int32 {
-        if let i = constIndex[v] { return i }
+        let key = KConstant(value: v)
+        if let i = constIndex[key] { return i }
         consts.append(v)
-        constIndex[v] = Int32(consts.count - 1)
+        constIndex[key] = Int32(consts.count - 1)
         return Int32(consts.count - 1)
     }
 
@@ -743,7 +763,7 @@ struct KCompiler {
     }
 
     fileprivate mutating func plan(_ a: KV, _ b: KV) throws -> KMerge {
-        if case let .c(x) = a, case let .c(y) = b, x == y { return .same(a) }
+        if case let .c(x) = a, case let .c(y) = b, KConstant.identical(x, y) { return .same(a) }
         if scalarish(a) && scalarish(b) { return .scalar(try newS()) }
         if speculate, scalarish(a) || scalarish(b), maybeScalar(a), maybeScalar(b) { return .scalar(try newS()) }
         if case let .tuple(xs) = a, case let .tuple(ys) = b, xs.count == ys.count {

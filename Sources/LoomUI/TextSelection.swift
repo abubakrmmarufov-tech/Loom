@@ -170,6 +170,11 @@ extension TextBox {
         let rtl: (CTRun) -> Bool = { CTRunGetStatus($0).contains(.rightToLeft) }
         let firstDirection = rtl(first)
         guard runs.dropFirst().contains(where: { rtl($0) != firstDirection }) else { return [] }
+        let spans = runSpans(selection, in: line, runs: runs)
+        return spans.count > 1 ? spans : []
+    }
+
+    func runSpans(_ selection: NSRange, in line: CTLine, runs: [CTRun]) -> [ClosedRange<CGFloat>] {
         var spans: [ClosedRange<CGFloat>] = []
         for run in runs {
             let range = CTRunGetStringRange(run)
@@ -179,12 +184,12 @@ extension TextBox {
             var origin = CGPoint.zero
             CTRunGetPositions(run, CFRange(location: 0, length: 1), &origin)
             let right = origin.x + CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil))
-            let reversed = rtl(run)
+            let reversed = CTRunGetStatus(run).contains(.rightToLeft)
             let start = part.location == range.location ? (reversed ? right : origin.x) : CTLineGetOffsetForStringIndex(line, part.location, nil)
             let end = NSMaxRange(part) == range.location + range.length ? (reversed ? origin.x : right) : CTLineGetOffsetForStringIndex(line, NSMaxRange(part), nil)
             if start != end { spans.append(min(start, end)...max(start, end)) }
         }
-        guard spans.count > 1 else { return [] }
+        guard spans.count > 1 else { return spans }
         spans.sort { $0.lowerBound < $1.lowerBound }
         var last = 0
         for i in 1..<spans.count {
@@ -196,7 +201,6 @@ extension TextBox {
                 spans[last] = span
             }
         }
-        guard last > 0 else { return [] }
         spans.removeLast(spans.count - last - 1)
         return spans
     }

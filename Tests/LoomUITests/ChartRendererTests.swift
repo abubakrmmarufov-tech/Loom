@@ -425,13 +425,13 @@ final class ChartRendererTests: XCTestCase {
     }
 
     func testDragKeepsPreviousPlotAndPresentsLatestBoundRange() throws {
-        let sample = sampleData(count: 10_000)
+        let sample = sampleData(count: 10_001)
         let view = try mount("""
         state x = []
         state series = []
         state range = [0.0, 1.0]
         VStack(spacing: 0) {
-            Chart(type: .line, series: series, x: x, range: $range, animated: false).id("chart")
+            Chart(type: .line, series: series, x: x, range: $range, zoomable: true, animated: false).id("chart")
             ChartPreview(type: .line, series: series, x: x, range: $range).id("preview")
         }
         """, state: ["x": sample.x, "series": sample.series])
@@ -451,6 +451,11 @@ final class ChartRendererTests: XCTestCase {
         XCTAssertEqual(chart.plotRedraws, prior)
         XCTAssertEqual(view.layoutEngine.measureCount, measures)
         XCTAssertEqual(previewLayer.miniRedraws, miniRedraws)
+        let plot = chart.plotRect()
+        let middle = CGPoint(x: plot.midX, y: plot.midY)
+        guard case let .zoom(_, before) = chart.click(at: middle) else { return XCTFail("Expected a visible point") }
+        XCTAssertEqual(before, 5_000)
+        chart.hover(at: nil)
 
         let deadline = Date().addingTimeInterval(2)
         while chart.plotRedraws < prior + 2 && Date() < deadline {
@@ -458,6 +463,25 @@ final class ChartRendererTests: XCTestCase {
         }
         XCTAssertEqual(chart.plotRedraws, prior + 2)
         XCTAssertEqual(chart.effectiveRange, 0...0.6)
+        guard case let .zoom(_, after) = chart.click(at: middle) else { return XCTFail("Expected a visible point") }
+        XCTAssertEqual(after, 3_000)
+    }
+
+    func testHitDuringAPreviewDragUsesTheRangeOfThePlotOnScreen() throws {
+        let sample = sampleData(count: 101)
+        for type in ["step", "bars", "stackedBars"] {
+            let view = try mount("""
+            state x = []
+            state series = []
+            Chart(type: .\(type), series: series, x: x, dualAxis: \(type == "step"), zoomable: true, animated: false).id("chart")
+            """, state: ["x": sample.x, "series": sample.series])
+            let chart = try XCTUnwrap(view.element(id: "chart")?.renderObject as? ChartLayer)
+            let plot = chart.plotRect()
+            chart.applyInteractiveRange(0...0.6, dragging: true)
+            let middle = CGPoint(x: plot.midX, y: plot.midY)
+            guard case let .zoom(_, index) = chart.click(at: middle) else { return XCTFail("Expected a visible point in \(type)") }
+            XCTAssertEqual(index, type == "step" ? 50 : 29, type)
+        }
     }
 
     func testLegendPressCannotToggleAReplacementSeries() throws {

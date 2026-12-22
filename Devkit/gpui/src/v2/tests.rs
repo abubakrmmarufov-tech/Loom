@@ -1014,6 +1014,33 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
 }
 
 #[test]
+fn overflowing_short_groups_keep_short_scratch_pages() {
+    let frame = |step: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 2048., 420.], WHITE);
+        for i in 0..2 {
+            list.push(9, &[F(0.45 + step as f32 * 0.01)]);
+            list.quad([0., i as f32 * 210., 2000., 200.], RED);
+            list.quad([step as f32, i as f32 * 210., 24., 24.], BLUE);
+            list.push(10, &[]);
+        }
+        list.finish()
+    };
+    let mut warm = surface(2048, 420);
+    for step in 0..4 {
+        let pixels = warm.read(&frame(step)).unwrap();
+        assert!(pixels == surface(2048, 420).read(&frame(step)).unwrap());
+        assert_eq!(warm.cache.pooled_pages(256), 2);
+        assert_eq!(warm.cache.pooled_pages(1024), 0);
+        assert_eq!(warm.cache.pooled_pages(2048), 0);
+        assert_eq!(
+            warm.cache.target_bytes().1,
+            crate::budget::scratch_page_bytes(256) * 2
+        );
+    }
+}
+
+#[test]
 fn tall_group_after_short_group_keeps_its_bottom_edge() {
     let mut surface = surface(128, 600);
     for step in 0..6 {
