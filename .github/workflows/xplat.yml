@@ -1,4 +1,4 @@
-name: Check native caret positions against the pinned GPUI shaper
+name: Establish clean upstream native and desktop test results and live bidi input traces
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -17,17 +17,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: TelegramMessenger/Loom
-          ref: 606158d5870c7dac0894561d721a7d0d8c684993
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          path: qa
-          sparse-checkout: Verification
+          ref: 7f4beb3fb3f03eba0b38fe3131d116cf85a8be27
           persist-credentials: false
       - name: Install Linux desktop libraries and fonts
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb xauth fonts-noto-core
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
           fc-match :lang=he
           fc-match :lang=ar
           rustc --version
@@ -41,36 +37,52 @@ jobs:
             ~/.cargo/git
             Devkit/gpui/target/debug
           key: bidi-test-v2-${{ runner.os }}-${{ env.toolchain }}-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
-      - name: Compile the native desktop tests without changes
-        working-directory: Devkit/gpui
-        run: cargo test -q --locked --features capture --lib --no-run
-      - uses: actions/cache/save@v4
-        if: steps.rust.outputs.cache-hit != 'true'
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            Devkit/gpui/target/debug
-          key: ${{ steps.rust.outputs.cache-primary-key }}
-      - name: Measure glyphs and require a real baseline regression with correct shaping
+          swift-version: '6.2.3'
+      - name: Native GPUI host tests with a real platform text system
+        working-directory: Devkit/gpui
         run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          t = Path("Devkit/gpui/src/desktop/text.rs")
-          before = t.read_text()
-          assert before.count("    fn shown(") == 1
-          t.write_text(before.replace("    fn shown(", Path("qa/Verification/DirectionProbe.rs").read_text()+"\n    fn shown("))
-          PY
-          git diff --check
-          cd Devkit/gpui
-          xvfb-run -a cargo test --locked -q --features capture --lib -- shaping_controls_keep_latin_order_and_reverse_hebrew --nocapture --test-threads=1 | tee /tmp/controls
-          grep -F '1 passed; 0 failed' /tmp/controls
-          result=0
-          xvfb-run -a cargo test --locked -q --features capture --lib -- hebrew_hit_uses_caret_edges hebrew_caret_moves_left mixed_line_caret_follows --nocapture --test-threads=1 2>&1 | tee /tmp/measure || result=$?
-          test "$result" = 101
-          grep -F "hebrew byte 0:" /tmp/measure
-          grep -F 'mixed: width' /tmp/measure
-          grep -E 'test result: FAILED\. [01] passed; [23] failed;' /tmp/measure
-          grep -F 'desktop::text::tests::hebrew_caret_moves_left_as_the_offset_grows' /tmp/measure
-          grep -F 'desktop::text::tests::mixed_line_caret_follows_each_direction' /tmp/measure
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a cargo test --locked --features capture -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/native.log"
+          grep -E 'test result: ok\. [1-9][0-9]+ passed;' "$RUNNER_TEMP/native.log"
+      - name: Build the native capture library for Swift
+        id: build
+        if: success() || failure()
+        working-directory: Devkit/gpui
+        run: |
+          set -eo pipefail
+          cargo rustc --locked --lib --crate-type cdylib --features capture -- -C 'link-arg=-Wl,-soname,libloom_gpui.so'
+          ls -l target/debug/libloom_gpui.so
+          echo "LOOM_HOST_LIBRARY=$PWD/target/debug" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/target/debug:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+      - name: Check every Swift package test in Devkit desktop
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a swift test 2>&1 | tee "$RUNNER_TEMP/desktop.log"
+          grep -E "Test Suite 'All tests' passed" "$RUNNER_TEMP/desktop.log"
+          grep -E "Test Suite 'FieldTests' passed" "$RUNNER_TEMP/desktop.log"
+      - name: Replay input at four scales
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          bin=$(swift build --show-bin-path)
+          cp -R demo fixtures "$bin/"
+          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
+          python3 Tests/ime/check.py replay "$bin"
+          python3 Tests/selection/check.py "$bin"
+      - name: Trace field coordinates through the live desktop executable
+        working-directory: Devkit/desktop
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        run: |
+          set -eo pipefail
+          bin=$(swift build --show-bin-path)
+          for word in abc שלום abcשלוםdef مرحبا; do
+            "$bin/LoomDesktop" "$bin/demo/input.loom" --verbose --size 420x560 --scale 1 --click 200,133 --commit "$word" --key home --key right --key right --key left --key end --key left --key right --key right --key shift-right --shot "$RUNNER_TEMP/sample.png" 2>&1 | grep -E 'LoomDesktop: (step|field)'
+          done
