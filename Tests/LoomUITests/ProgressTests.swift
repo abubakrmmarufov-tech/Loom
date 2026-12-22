@@ -12,6 +12,19 @@ final class ProgressTests: XCTestCase {
         return view
     }
 
+    func testSliderPlaybackIgnoresASeekOutsideTheIntegerRange() throws {
+        let v = try view("""
+        state seek = 1.0
+        ZStack { Slider(0.5, lineWidth: 4).linear([:]).playback(["duration": 10, "seek": seek]).frame(width: 80, height: 20) }
+        """)
+        for seek in [1e300, -1e300, Double.infinity, Double.nan] {
+            v.runtime.set("seek", .double(seek))
+            v.updateNow()
+            XCTAssertNil(LoomLinearOptions.playback(.record(["duration": .int(10), "seek": .double(seek)]))?.seek)
+        }
+        XCTAssertEqual(LoomLinearOptions.playback(.record(["duration": .int(10), "seek": .double(2.9)]))?.seek, 2)
+    }
+
     func testRadialProgressSchedulesTransitionsOnCoreAnimation() throws {
         let v = try view("""
         state s = "remote"

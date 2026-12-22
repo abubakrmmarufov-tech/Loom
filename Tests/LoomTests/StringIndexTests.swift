@@ -51,6 +51,15 @@ final class StringIndexTests: XCTestCase {
         }
     }
 
+    func testSearchHighlightOffsetsAfterMultibytePrefixes() {
+        for prefix in ["", "👩🏽‍💻", "東京\r\n", "a\u{301}🇯🇵", String(repeating: "я", count: 256)] {
+            let text = prefix + "station привет"
+            XCTAssertEqual(VM.characterIndex(of: "station", in: text, from: 0), prefix.count)
+            XCTAssertEqual(VM.characterIndex(of: "привет", in: text, from: 0), prefix.count + 8)
+            XCTAssertEqual(VM.characterIndex(of: "stations", in: text, from: 0), -1)
+        }
+    }
+
     func testSearchAfterManyOverlappingPrefixes() {
         let text = "🎉" + String(repeating: "a", count: 2048) + "b"
         let query = String(repeating: "a", count: 128) + "b"

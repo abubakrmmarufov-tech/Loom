@@ -284,7 +284,7 @@ extension Codegen {
         var built: [(name: String, width: Int, height: Int, gids: [UInt32])] = []
         var objects: [LoomMapObject] = []
         for (name, text) in sources {
-            var rows = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            var rows = text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }.map(String.init)
             while let f = rows.first, f.trimmingCharacters(in: .whitespaces).isEmpty { rows.removeFirst() }
             while let l = rows.last, l.trimmingCharacters(in: .whitespaces).isEmpty { rows.removeLast() }
             if !markers.isEmpty {

@@ -811,6 +811,21 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(sensorEnds, 1)
     }
 
+    func testStaticShapeAddedOverASleepingBodyTouchesIt() {
+        for sensor in [false, true] {
+            let w = world()
+            P3Scenes.ground(w)
+            let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 0.5, 0)))
+            w.addShape(b, .sphere(radius: 0.5))
+            run(w, 240)
+            XCTAssertFalse(w.isAwake(b))
+            let area = w.createBody(P3BodyDef(type: .static, position: V3(0, 0.5, 0)))
+            w.addShape(area, .box(halfExtents: V3(0.25, 0.25, 0.25)), P3ShapeDef(isSensor: sensor, enableEvents: true))
+            w.step(1 / 60.0)
+            XCTAssertEqual(sensor ? w.sensorBeginEventsList.count : w.beginContactEvents.count, 1, "sensor \(sensor)")
+        }
+    }
+
     func testContactAndSensorEndEventsRespectThePerStepLimit() {
         let w = world()
         w.def.gravity = .zero

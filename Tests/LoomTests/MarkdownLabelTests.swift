@@ -24,6 +24,12 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(linksOnly.links.map(\.range), [NSRange(location: 0, length: 16)])
     }
 
+    func testBackslashesBeforeLettersSurviveInLabelsAndTargets() {
+        let parsed = LoomMarkdown.parse(#"[C:\Users\me](file:\\server\share\)x)"#)
+        XCTAssertEqual(parsed.string, #"C:\Users\me"#)
+        XCTAssertEqual(parsed.links.map(\.target), [#"file:\server\share)x"#])
+    }
+
     func testInnerLinkWinsWithoutCapturingSurroundingText() {
         let source = "[broken [outer [ok](a[b]) tail](b) [end](c)"
         for keep in [true, false] {

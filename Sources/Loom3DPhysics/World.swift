@@ -780,9 +780,17 @@ public final class P3World {
             wakeHeightfieldOverlaps(in: box)
         } else {
             markMoved(index)
+            if isStatic || d.isSensor { wakeOverlaps(of: index, in: box) }
         }
         if kind != .triangle && kind != .heightfield { updateMass(body) }
         return index
+    }
+
+    private func wakeOverlaps(of shape: Int32, in box: P3AABB) {
+        dynamicTree.visit(box) { id in
+            guard shouldCollide(shape, id), box.overlaps(shapes[id].tight) else { return }
+            wake(shapes[id].body)
+        }
     }
 
     @inline(__always) func clampF(_ x: Float, _ lo: Float, _ hi: Float) -> Float { x.isFinite ? min(max(x, lo), hi) : lo }

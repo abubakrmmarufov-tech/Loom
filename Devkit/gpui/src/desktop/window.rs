@@ -277,6 +277,7 @@ impl Render for Screen {
 }
 
 fn listen(window: &mut Window) {
+    super::pinch::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && !cx.has_active_drag() {
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
@@ -554,6 +555,18 @@ pub fn loom_host_send_scroll(x: f32, y: f32, dx: f32, dy: f32) {
         ..Default::default()
     };
     QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::Scroll(event))));
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_send_pinch(x: f32, y: f32, scale: f32) {
+    let position = gpui::point(px(x), px(y));
+    let steps = [(gpui::TouchPhase::Started, 0.), (gpui::TouchPhase::Moved, scale - 1.), (gpui::TouchPhase::Ended, 0.)];
+    QUEUE.with_borrow_mut(|q| {
+        for (phase, delta) in steps {
+            q.push(Step::Input(gpui::PlatformInput::Pinch(gpui::PinchEvent { position, delta, phase, ..Default::default() })));
+        }
+    });
 }
 
 #[cfg(all(feature = "capture", target_os = "macos"))]

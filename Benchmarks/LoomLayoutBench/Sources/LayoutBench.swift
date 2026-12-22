@@ -52,8 +52,12 @@ public final class LayoutBench {
     private func run(_ scenario: Scenario, _ document: Document, probes: Bool = false, snapshots: URL? = nil, dark: Bool = false) -> RunRecord {
         CommitMeter.shared.probes = probes
         LoomCaches.purge()
+        let replay = snapshots != nil
+        if replay { SnapshotReplay.begin(UInt64(scenario.seed)) }
+        defer { if replay { SnapshotReplay.end() } }
         var start = CACurrentMediaTime()
         let stage = Stage(document: document, scenario: scenario, start: start)
+        if replay { stage.replayTick = 0 }
         if dark { stage.switchTheme(dark: true) }
         defer {
             stage.close()

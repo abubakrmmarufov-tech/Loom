@@ -404,7 +404,14 @@ extension VM {
         let bytes = text.utf8
         let pattern = part.utf8
         if start == 0, LoomText.hasOneSpelling(pattern) {
-            guard let at = LoomText.find(bytes, pattern) else { return -1 }
+            let at: String.Index
+            if #available(macOS 26, *) {
+                guard let offset = LoomText.find(bytes.span, pattern.span) else { return -1 }
+                at = bytes.index(bytes.startIndex, offsetBy: offset)
+            } else {
+                guard let index = LoomText.find(bytes, pattern) else { return -1 }
+                at = index
+            }
             if LoomText.wholeMatch(in: text, at: at, length: pattern.count) {
                 return text.distance(from: text.startIndex, to: at)
             }

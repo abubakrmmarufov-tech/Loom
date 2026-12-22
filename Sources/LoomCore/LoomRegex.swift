@@ -440,7 +440,7 @@ package enum LoomRegex {
             if scratch.current.isEmpty && best != nil { break }
             position += 1
         }
-        return best
+        return workRemaining > 0 ? best : nil
     }
 
     private static func compile(_ node: PatternNode, next: Int, program: inout [Instruction], captures: Bool) -> Int {

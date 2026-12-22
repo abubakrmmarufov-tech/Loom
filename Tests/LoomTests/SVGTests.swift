@@ -414,6 +414,12 @@ final class SVGTests: XCTestCase {
         XCTAssertThrowsError(try vector("   "))
     }
 
+    func testTransformFunctionsSplitByCRLF() {
+        let expected = SVGBuilder.transform("translate(10 0) scale(2)")
+        XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\nscale(2)"), expected)
+        XCTAssertEqual(SVGBuilder.transform("translate(10 0)\r\n  scale(2)\r\n"), expected)
+    }
+
     func testColorLengthAspectTransformAndShapeEdgeCases() throws {
         XCTAssertEqual(SVGBuilder.color(" #f0a ", current: nil), 0xff00_aaff)
         XCTAssertEqual(SVGBuilder.color("#1234", current: nil), 0x1122_3344)

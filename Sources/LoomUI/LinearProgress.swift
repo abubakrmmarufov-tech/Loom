@@ -63,7 +63,7 @@ struct LoomLinearOptions: Equatable {
 
     static func playback(_ v: Value) -> Playback? {
         guard case let .record(p) = v, let duration = durationField.read(p).asDouble else { return nil }
-        return Playback(duration: duration, begin: beginField.read(p).asDouble, offset: offsetField.read(p).asDouble ?? 0, speed: Float(speedField.read(p).asDouble ?? 1), seek: seekField.read(p).asDouble.map { Int($0) })
+        return Playback(duration: duration, begin: beginField.read(p).asDouble, offset: offsetField.read(p).asDouble ?? 0, speed: Float(speedField.read(p).asDouble ?? 1), seek: seekField.read(p).asDouble.flatMap { Int(exactly: $0.rounded(.towardZero)) })
     }
 
 }

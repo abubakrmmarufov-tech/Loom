@@ -213,6 +213,12 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(mid, .zero)
     }
 
+    func testPixelColorRefusesASignInPlaceOfAHexDigit() {
+        XCTAssertNil(LoomPixelArt.color("#+fffff"))
+        XCTAssertNil(LoomPixelArt.color("+fffffff"))
+        XCTAssertEqual(LoomPixelArt.color("#fff"), 0xFFFF_FFFF)
+    }
+
     func sheet() -> LoomSpriteSheet {
         LoomSpriteSheet(image: "hero", frameWidth: 16, frameHeight: 16, columns: 4, margin: 1, spacing: 2, clips: [
             LoomSpriteClip(name: "idle", frames: [0, 1], fps: 2),

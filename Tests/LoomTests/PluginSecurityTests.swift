@@ -70,6 +70,14 @@ final class PluginSecurityTests: XCTestCase {
         XCTAssertTrue(view.exceeded == nil || view.exceeded?.contains("limit") == true)
     }
 
+    func testRegexWorkBudgetNeverReturnsACutOffMatch() {
+        let input = String(repeating: "a", count: 3000)
+        let pattern = String(repeating: "a*", count: 8)
+        XCTAssertNil(LoomRegex.extract(input, pattern: pattern))
+        XCTAssertEqual(LoomRegex.findAll(input, pattern: pattern), [])
+        XCTAssertEqual(LoomRegex.extract("aaaa", pattern: pattern), "aaaa")
+    }
+
     func testRegexWorstCasesAreLinear() {
         let input = String(repeating: "a", count: 4000) + "!"
         let started = Date()

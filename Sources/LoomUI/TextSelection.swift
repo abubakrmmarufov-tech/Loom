@@ -50,7 +50,7 @@ extension TextBox {
         enabled && point.x < floor(origins[line].x) && (selectionGeometry?.constrainsLeadingEdge(line) ?? (key.align != .center))
     }
 
-    func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false, underPoint: Bool = false) -> Int {
+    func findCharacterIndex(_ point: CGPoint, nativeParagraph: Bool = false, underPoint: Bool = false, allowsEnd: Bool = false) -> Int {
         let i = findIndex(point)
         guard i != -1 else { return -1 }
         let line = lines[i]
@@ -64,7 +64,7 @@ extension TextBox {
             let end = CTLineGetOffsetForStringIndex(line, index, nil)
             if x >= min(start, end), x < max(start, end) { return previous }
         }
-        return index == string.length ? index - 1 : index
+        return index == string.length && !allowsEnd ? index - 1 : index
     }
 
     func selectedRange(start: CGPoint, current: CGPoint, byWord: Bool) -> NSRange {
@@ -127,7 +127,13 @@ extension TextBox {
             if nextValid && next < string.length - 1 { next += 1 }
             range.location = prevValid ? prev : prev + 1
             range.length = next - range.location
-            if prev == 0 { prevValid = false }
+            if prev == 0 {
+                prevValid = false
+                if range.location == 0, !valid(string.substring(with: NSRange(location: 0, length: 1))) {
+                    range.location = 1
+                    range.length -= 1
+                }
+            }
             if next == string.length - 1 {
                 nextValid = false
                 if valid(string.substring(with: NSRange(location: next, length: 1))) { range.length += 1 }
@@ -445,6 +451,7 @@ extension LoomView {
         }
         let p = convert(event.locationInWindow, from: nil)
         let anchored = textSelection.anchorElement
+        let pressed = textSelection.anchor
         textSelection.anchor = nil
         textSelection.anchorElement = nil
         textSelection.downLocation = nil
@@ -452,6 +459,10 @@ extension LoomView {
            let e = anchored ?? (usesNativeParagraphTextInteraction ? selectableText(at: p)?.0 : nil),
            let box = textBox(e) {
             let local = textPoint(e, box, root: p)
+            if event.clickCount == 2, let pressed, textSelection.element === e, textSelection.range.length > 0,
+               box.wordRange(at: pressed, nativeParagraph: usesNativeParagraphTextInteraction) != box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) {
+                return true
+            }
             let range = event.clickCount == 3 ? box.paragraphRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) :
                 (e.style.selectWhole ? NSRange(location: 0, length: box.string.length) : box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction))
             if let range = range { setTextSelection(e, range) }
@@ -462,7 +473,7 @@ extension LoomView {
                 return false
             }
             var range = textSelection.range
-            let index = box.findCharacterIndex(textPoint(e, box, root: p), nativeParagraph: usesNativeParagraphTextInteraction)
+            let index = box.findCharacterIndex(textPoint(e, box, root: p), nativeParagraph: usesNativeParagraphTextInteraction, allowsEnd: true)
             if index >= 0, index < range.location {
                 range.length += range.location - index
                 range.location = index

@@ -691,7 +691,7 @@ struct SVGBuilder {
         var start = raw.startIndex
         var end = raw.endIndex
         func isSeparator(_ c: Character) -> Bool {
-            c == " " || c == "," || c == "\t" || c == "\n" || c == "\r"
+            c == " " || c == "," || c == "\t" || c == "\n" || c == "\r" || c == "\r\n"
         }
         while start < end && isSeparator(raw[start]) { raw.formIndex(after: &start) }
         while end > start {

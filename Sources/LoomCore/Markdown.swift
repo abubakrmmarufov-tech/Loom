@@ -157,10 +157,15 @@ public struct LoomMarkdown {
         var result = ""
         var escape = false
         for character in x {
-            if escape { result.append(character); escape = false }
+            if escape {
+                if !(character.isASCII && (character.isPunctuation || character.isSymbol)) { result.append("\\") }
+                result.append(character)
+                escape = false
+            }
             else if character == "\\" { escape = true }
             else { result.append(character) }
         }
+        if escape { result.append("\\") }
         return result
     }
 }

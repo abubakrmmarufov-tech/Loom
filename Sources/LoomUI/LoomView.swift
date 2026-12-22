@@ -953,7 +953,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var spareWalkedControls = Set<ObjectIdentifier>()
     private var nativeExits: [ObjectIdentifier: LoomNativeMotion] = [:]
     private var hostSlots: [ObjectIdentifier: CGRect] = [:]
-    private let releasedNatives = NSHashTable<Element>.weakObjects()
+    let releasedNatives = NSHashTable<Element>.weakObjects()
     var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:]
     var adoptedNatives: [String: LoomNativeControl] = [:]
     var adoptedNativeIds = Set<ObjectIdentifier>()
@@ -2615,12 +2615,21 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             live.insert(id)
             let field: NSTextField
             let created: Bool
-            if let f = fields[id] {
+            var selection: NSRange?
+            let previous = fields[id]
+            if let f = previous, !e.style.secure || f is NSSecureTextField {
                 field = f
                 created = false
             } else {
-                guard trust == .app || fields.count < LoomRuntimeLimits.nativeViews else { continue }
-                field = NSTextField()
+                guard previous != nil || trust == .app || fields.count < LoomRuntimeLimits.nativeViews else { continue }
+                field = e.style.secure ? NSSecureTextField() : NSTextField()
+                if let previous {
+                    field.stringValue = previous.stringValue
+                    selection = previous.currentEditor()?.selectedRange
+                    if selection != nil { _ = previous.abortEditing() }
+                    previous.removeFromSuperview()
+                    multilineFields.remove(id)
+                }
                 field.isBordered = false
                 field.drawsBackground = false
                 field.focusRingType = .none
@@ -2630,6 +2639,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 retire(fields.updateValue(field, forKey: id))
                 created = true
                 attachFallbackSecret(e, field, id: id)
+            }
+            if let cell = field.cell, (cell is NSSecureTextFieldCell) != e.style.secure {
+                if let editor = field.currentEditor() {
+                    selection = editor.selectedRange
+                    field.stringValue = editor.string
+                    _ = field.abortEditing()
+                }
+                LoomSecureField.configure(field, secure: e.style.secure)
+                nativeStamps[id] = nil
             }
             let multiline = LoomMultilineField.applies(e)
             if multiline != multilineFields.contains(id) {
@@ -2667,6 +2685,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 r = CGRect(x: rect.minX + 8, y: rect.minY + (rect.height - h) / 2, width: max(0, rect.width - 16), height: h)
             }
             if field.frame != r { field.frame = r }
+            if let selection {
+                field.selectText(nil)
+                field.currentEditor()?.selectedRange = selection
+                applyCaretColor(e, field)
+            }
         }
         for (id, f) in fields where !live.contains(id) {
             f.removeFromSuperview()
@@ -3340,6 +3363,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func controlTextDidChange(_ obj: Notification) {
         guard let f = obj.object as? NSTextField, let (id, _) = fields.first(where: { $0.value === f }), let e = renderer.controls[id] else { return }
+        guard enforceLimit(e, f) else { return }
         if !e.style.secretField.isEmpty {
             performSecretEdit(e, .string(f.stringValue))
             return
@@ -3347,6 +3371,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let source = runtime
         source.writeBinding(e, .string(f.stringValue))
         if runtime === source, fields[id] === f { boundFieldTexts[id] = boundText(e) }
+    }
+
+    private func enforceLimit(_ e: Element, _ field: NSTextField) -> Bool {
+        let limit = e.style.limit, text = field.stringValue
+        guard limit > 0, text.count > limit, let editor = field.currentEditor() as? NSTextView else { return true }
+        guard !editor.hasMarkedText() else { return false }
+        let excess = text.count - max(limit, e.style.secretField.isEmpty ? e.style.text.count : 0)
+        guard excess > 0 else { return true }
+        let caret = editor.selectedRange().location
+        let head = String((text as NSString).substring(to: caret).dropLast(excess))
+        field.stringValue = head + (text as NSString).substring(from: caret)
+        editor.setSelectedRange(NSRange(location: head.utf16.count, length: 0))
+        return true
     }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -5082,7 +5119,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         prefetchScheduled = true
         let pass: () -> Void = { [weak self] in self?.prefetchPass() }
         if LoomFrameCommit.deferWork(pass) { return }
-        RunLoop.main.perform(inModes: [.common], block: pass)
+        RunLoop.main.perform(inModes: [.common]) {
+            if LoomFrameCommit.deferWork(pass) { return }
+            pass()
+        }
     }
 
     private func prefetchPass() {

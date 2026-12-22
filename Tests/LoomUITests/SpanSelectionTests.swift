@@ -74,4 +74,25 @@ final class SpanSelectionTests: XCTestCase {
         view.permitsTextSelection = { false }
         XCTAssertNil(view.selectedSpans)
     }
+
+    func testDoubleClickDragKeepsTheDraggedWordsOnMouseUp() throws {
+        let document = try LoomCompiler.compile("""
+        Text("alpha bravo gamma").font(size: 14).selectable().id("body")
+        """)
+        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 300, height: 40))
+        view.updateNow()
+        let element = try XCTUnwrap(view.element(id: "body"))
+        let box = try XCTUnwrap(view.textBox(element))
+        let frame = view.rect(of: element)
+        func mouse(_ type: NSEvent.EventType, at index: Int) throws -> NSEvent {
+            let x = frame.minX + box.origins[0].x + CTLineGetOffsetForStringIndex(box.lines[0], index, nil) + 1
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: x, y: frame.midY), to: nil), modifierFlags: [], timestamp: 0,
+                                                    windowNumber: 0, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+        }
+        view.mouseDown(with: try mouse(.leftMouseDown, at: 1))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, at: 14))
+        XCTAssertEqual(view.selectedText, "alpha bravo gamma")
+        view.mouseUp(with: try mouse(.leftMouseUp, at: 14))
+        XCTAssertEqual(view.selectedText, "alpha bravo gamma")
+    }
 }

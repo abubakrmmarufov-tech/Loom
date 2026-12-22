@@ -60,6 +60,21 @@ final class ChildDocumentTests: XCTestCase {
         XCTAssertEqual(try makeParent(trust: .user, childTrust: .app).childView(id: "card")?.trust, .user)
     }
 
+    func testReplacingAChildDocumentShowsTheNewOne() throws {
+        let view = try makeParent()
+        let old = try XCTUnwrap(view.childView(id: "card"))
+        view.childDocuments["wallet.card"] = LoomChildDocument(document: try LoomCompiler.compile("""
+        state title = ""
+        state version = 2
+        Text(title)
+        """))
+        view.updateNow()
+        let child = try XCTUnwrap(view.childView(id: "card"))
+        XCTAssertFalse(child === old)
+        XCTAssertFalse(old.isDescendant(of: view))
+        XCTAssertEqual(child.runtime.value(of: "version"), .int(2))
+    }
+
     func testTheChildIsRemovedWithItsElement() throws {
         let view = try makeParent()
         let child = try XCTUnwrap(view.childView(id: "card"))

@@ -109,6 +109,12 @@ final class ModuleOverrideTests: XCTestCase {
         tools.call("loom_edit_screen", ["id": id, "edits": [["old": old, "new": new]], "request": "remove the avatar"])
     }
 
+    func testSourcesWithCRLFLineEndingsKeepTheirImportsAndSensitivity() {
+        XCTAssertEqual(LoomSourceCatalog.localImports(in: "import \"./a.loom\"\r\nimport \"./b.loom\"\r\nText(\"x\")"), ["a", "b"])
+        XCTAssertEqual(LoomSourceCatalog.localImports(in: "state x = 1\r\nimport \"./a.loom\""), ["a"])
+        XCTAssertTrue(LoomSourceCatalog.isSensitive("import \"./a.loom\"\r\nmeta sensitive = true\r\nText(\"x\")"))
+    }
+
     func testTheCatalogFindsModulesAndTheirImporters() throws {
         _ = try makeHost()
         let catalog = try XCTUnwrap(LoomScreenResolver.sources)

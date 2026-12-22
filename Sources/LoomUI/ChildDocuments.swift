@@ -109,10 +109,16 @@ extension LoomView {
     func childDocumentsChanged(from old: [String: LoomChildDocument]) {
         if !childDocuments.isEmpty { renderer.nativeKinds.insert(.media) } else if media == nil { renderer.nativeKinds.remove(.media) }
         textSystem.measureChildDocument = childDocuments.isEmpty ? nil : { [weak self] element, maxWidth in self?.measureChildDocument(element, maxWidth: maxWidth) }
-        let names = Set(old.keys).symmetricDifference(childDocuments.keys)
+        let replaced = old.keys.filter { name in childDocuments[name].map { $0 !== old[name] } == true }
+        let names = Set(old.keys).symmetricDifference(childDocuments.keys).union(replaced)
         var affected = false
         runtime.root.forEachDescendant { e in
             guard e.kind == .media, names.contains(e.style.image) else { return }
+            pendingChildViews[ObjectIdentifier(e)] = nil
+            if replaced.contains(e.style.image), let control = releaseNativeControl(for: e) {
+                control.view.removeFromSuperview()
+                releasedNatives.remove(e)
+            }
             e.invalidateLayout()
             affected = true
         }

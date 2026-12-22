@@ -79,6 +79,7 @@ void loom_host_field(uint32_t session, const char *_Nonnull text, bool secure, u
 void loom_host_send_text(uint32_t kind, const char *_Nonnull text, uint32_t start, uint32_t end);
 void loom_host_send_mouse(uint32_t kind, float x, float y, bool secondary, uint32_t clicks);
 void loom_host_send_scroll(float x, float y, float dx, float dy);
+void loom_host_send_pinch(float x, float y, float scale);
 void loom_host_send_files(float x, float y, const char *_Nonnull paths, bool released);
 bool loom_host_send_key(const char *_Nonnull text, bool typed);
 void loom_host_access(void (*_Nonnull perform)(uint64_t id, uint32_t part, uint32_t action, double value, const char *_Nonnull text));
@@ -132,6 +133,7 @@ bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnul
 void loom_notifications_close(uint32_t id);
 #endif
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
+void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_paste(void (*_Nonnull paste)(void));
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_open_url(const char *_Nonnull url);

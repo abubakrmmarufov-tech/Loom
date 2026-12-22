@@ -23,6 +23,31 @@ final class StandardLibraryTests: XCTestCase {
         return runtime.value(of: "out") ?? .null
     }
 
+    func testNestedColorBlendsRemainUsableAsColors() throws {
+        let nested = try eval("mixColors(mixColors(.background, .text, 0.25), mixColors(.accent, .text, 0.5, \"hsb\"), 0.75)")
+        let expected = ColorRef.mixColors(.mixColors(.token("background"), .token("text"), 0.25), .mixHSB(.token("accent"), .token("text"), 0.5), 0.75)
+        XCTAssertEqual(ColorRef(nested), expected)
+        let faded = try eval("color(mixColors(.text, mixColors(.background, .accent, 0.5), 0.25), opacity: 0.5)")
+        XCTAssertEqual(ColorRef(faded), .alpha(.mixColors(.token("text"), .mixColors(.token("background"), .token("accent"), 0.5), 0.25), 0.5))
+    }
+
+    func testNestedColorBlendsRespectBoundsAndDelimiters() {
+        let light = ColorRef.mixColors(.token("foreground"), .mixHSB(.token("accent"), .token("text"), 0.5), 0.25)
+        let themed = ColorRef.themed(light, .token("dark"))
+        XCTAssertEqual(ColorRef(string: themed.string), themed)
+        for invalid in [
+            "mix(mix(a,b,0.5),c,0.25",
+            "mix(mix(a,b,0.5,c,0.25)",
+            "mix(a,b,c,0.25)",
+            "mix(a,b,0.25)junk",
+            "mix(a,b,0.25)|c|d",
+            String(repeating: "x", count: ColorRef.maxLength + 1),
+            "mix(" + String(repeating: "x", count: ColorRef.maxMixedLength) + ",b,0.25)"
+        ] {
+            XCTAssertNil(ColorRef(string: invalid), invalid)
+        }
+    }
+
     func testCallLabelsPreserveOrdinaryArgumentsAndOrderColorChannels() throws {
         XCTAssertEqual(try eval(#"substring("abcd", from: 1, to: 3,)"#), .string("bc"))
         for name in ["color", "colour"] {

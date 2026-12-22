@@ -3,6 +3,26 @@ import LoomCompiler
 import LoomCore
 
 final class FormatterTests: XCTestCase {
+    func testSpreadLinesKeepTheIndentOfTheirBrackets() {
+        let source = """
+        action add(item) {
+        items = [
+        ...items,
+        item
+        ]
+        }
+        """
+        let expected = """
+        action add(item) {
+            items = [
+                ...items,
+                item
+            ]
+        }
+        """
+        XCTAssertEqual(LoomFormatter.format(source), expected)
+    }
+
     func testFormattingPreservesOrdinaryMultilineStringValues() throws {
         let source = #"""
         VStack {

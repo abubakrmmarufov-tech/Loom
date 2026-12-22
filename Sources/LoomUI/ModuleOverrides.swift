@@ -117,7 +117,7 @@ public final class LoomSourceCatalog {
 
     public static func localImports(in source: String) -> [String] {
         var found: [String] = []
-        for line in source.split(separator: "\n", omittingEmptySubsequences: true) {
+        for line in source.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("import "), let open = trimmed.range(of: "\"./") else { continue }
             let rest = trimmed[open.upperBound...]
@@ -214,7 +214,7 @@ public final class LoomSourceCatalog {
     }
 
     public static func isSensitive(_ source: String) -> Bool {
-        source.split(separator: "\n").contains { line in
+        source.split(whereSeparator: \.isNewline).contains { line in
             let compact = line.replacingOccurrences(of: " ", with: "")
             return compact.hasPrefix("metasensitive=") && !compact.hasPrefix("metasensitive=false")
         }

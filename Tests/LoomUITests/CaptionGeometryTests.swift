@@ -153,6 +153,20 @@ final class CaptionGeometryTests: XCTestCase {
         XCTAssertEqual(mirrored.wordRange(at: left), NSRange(location: 0, length: 4))
     }
 
+    func testDoubleClickedWordAtTextStartLeavesTheOpeningMarkOut() throws {
+        for (value, expected) in [("(hello", NSRange(location: 1, length: 5)), ("\"hello world", NSRange(location: 1, length: 5)),
+                                  ("(hello.", NSRange(location: 1, length: 5)), ("(a", NSRange(location: 1, length: 1)),
+                                  ("(a)", NSRange(location: 1, length: 1)), ("hello)", NSRange(location: 0, length: 5))] {
+            let text = NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: 14)])
+            let key = TextKey(text: value, font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
+            let box = TextBox(key: key, width: 200, lines: [CTLineCreateWithAttributedString(text)], origins: [CGPoint(x: 8, y: 14)], size: CGSize(width: 200, height: 17))
+            box.string = value as NSString
+            box.lineHeight = 17
+            let point = CGPoint(x: 8 + CTLineGetOffsetForStringIndex(box.lines[0], expected.location, nil) + 1, y: 7)
+            XCTAssertEqual(box.wordRange(at: point), expected, value)
+        }
+    }
+
     func testRightToLeftSelectionEndKeepsLeftToRightText() throws {
         let latin = rightToLeftBox("hello\n")
         let latinRect = try XCTUnwrap(latin.selectionRects(NSRange(location: 0, length: 6)).first).standardized
