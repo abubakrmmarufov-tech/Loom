@@ -557,7 +557,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private func change(_ e: Element, _ value: Value) {
-        if e.style.binding != nil { runtime.writeBinding(e, value) }
+        if let slot = e.style.binding { runtime.set(slot: Int(slot), value) }
         if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [value], directInput: true) }
         loom_host_redraw()
     }
@@ -762,14 +762,14 @@ final class Screen: LoomRuntimeDelegate {
             typed?(key, text, field.edit.caret)
             return
         }
-        if e.style.binding != nil { runtime.writeBinding(e, .string(text)) }
+        if let slot = e.style.binding { runtime.set(slot: Int(slot), .string(text)) }
         if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(text)], directInput: true) }
     }
 
     private func keep(_ e: Element, _ text: String, deleting: Bool) {
         let kind = Value.string(deleting ? "delete" : "type")
         if let key = FieldTexts.key(e) { painter.texts[key] = text }
-        if e.style.binding != nil { runtime.writeBinding(e, .string(text)) }
+        if let slot = e.style.binding { runtime.set(slot: Int(slot), .string(text)) }
         if let action = e.style.onChange {
             let change: [String: Value] = e.style.secretField.isEmpty ? ["code": .string(text), "kind": kind] : ["kind": kind, "length": .int(text.utf16.count)]
             runtime.perform(action: action, on: e, arguments: [.record(LoomRecord(change))])
