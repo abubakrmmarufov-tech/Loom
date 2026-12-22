@@ -1,58 +1,73 @@
-name: Verify the portable editor across drafts, mapped selections and undo
+name: Run independent preedit vectors through the Android input module
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 jobs:
-  swift:
+  android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Collect the two self-contained editor files and all four existing test suites
+      - name: Apply the proposed change and choose Android NDK
         run: |
           set -eo pipefail
-          swift --version
-          mkdir -p qa/{Sources/LoomCore,Tests/LoomTests}
-          cp Sources/LoomCore/{FieldEditModel,LoomTextEdit}.swift qa/Sources/LoomCore/
-          cp Tests/LoomTests/{FieldEditModel,FieldBatchUndo,FieldUnicodeRepresentation,LoomTextEdit}Tests.swift qa/Tests/LoomTests/
-          cat > qa/Package.swift <<'SWIFT'
-          // swift-tools-version: 5.9
-          import PackageDescription
-          let package = Package(name: "FieldTests", targets: [.target(name: "LoomCore"), .testTarget(name: "LoomTests", dependencies: ["LoomCore"])])
-          SWIFT
-          cd qa
-          sha256sum Sources/LoomCore/*.swift
-          swift test
-      - name: Exercise original code with Opus tests
-        working-directory: qa
+          git apply Verification/Android.patch
+          git diff --check
+          rustc --version
+          rustup target add x86_64-linux-android
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          if [[ ! -d "$ndk" ]]; then ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1); fi
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$bin/x86_64-linux-android28-clang"
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$bin/x86_64-linux-android28-clang" >> "$GITHUB_ENV"
+          echo "CC_x86_64_linux_android=$bin/x86_64-linux-android28-clang" >> "$GITHUB_ENV"
+          echo "AR_x86_64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
+          ls -l /dev/kvm || true
+      - name: Build the actual JNI module as a standalone Android test target
+        working-directory: Devkit/android
         run: |
           set -eo pipefail
-          cp ../Verification/IndependentPreeditTests.swift Tests/LoomTests/
-          sha256sum Tests/LoomTests/IndependentPreeditTests.swift
-          if swift test --filter IndependentPreeditTests 2>&1 | tee "$RUNNER_TEMP/preedit.log"; then
-            echo "No bug reproduced"
-            exit 1
-          fi
-          grep -E 'IndependentPreeditTests.swift:.*XCTAssert.*failed' "$RUNNER_TEMP/preedit.log"
-      - name: Reproduce the region move after just bypassing the composition limit
-        working-directory: qa
+          mkdir -p "$RUNNER_TEMP/shadow/src"
+          cp src/ime.rs "$RUNNER_TEMP/shadow/src/lib.rs"
+          cp Cargo.lock "$RUNNER_TEMP/shadow/"
+          sed -E '/^crate-type/d; /^\[dependencies\]/,$ { /^\[dependencies\]/b; /^(android-activity|jni|safer-ffi|log|unicode-segmentation) = /!d; }' Cargo.toml > "$RUNNER_TEMP/shadow/Cargo.toml"
+          cat "$RUNNER_TEMP/shadow/Cargo.toml"
+          cd "$RUNNER_TEMP/shadow"
+          cargo test --lib --target x86_64-linux-android --no-run --message-format=json > "$RUNNER_TEMP/report.json" || { jq -r 'select(.reason=="compiler-message")|.message.rendered' "$RUNNER_TEMP/report.json" | tail -90; exit 1; }
+          exe=$(jq -r 'select(.profile.test == true and .executable!=null) | .executable' "$RUNNER_TEMP/report.json" | tail -1)
+          file "$exe"
+          cp "$exe" "$RUNNER_TEMP/shadow-tests"
+      - name: Run the JNI module tests on an Android API 35 emulator
+        timeout-minutes: 8
         run: |
           set -eo pipefail
-          git -C .. apply Verification/Field.patch
-          cp ../Tests/LoomTests/FieldEditModelTests.swift Tests/LoomTests/
-          cp ../Sources/LoomCore/FieldEditModel.swift Sources/LoomCore/
-          if swift test --filter testMovingTheMarkedRegionCannotLeaveAnOverLimitDraft 2>&1 | tee "$RUNNER_TEMP/moved.log"; then
-            exit 1
-          fi
-          grep -E 'FieldEditModelTests.swift:.*XCTAssert.*failed' "$RUNNER_TEMP/moved.log"
-      - name: Validate the complete Swift change
-        working-directory: qa
-        run: |
-          set -eo pipefail
-          cp ../Sources/LoomCore/LoomTextEdit.swift Sources/LoomCore/
-          swift test 2>&1 | tee "$RUNNER_TEMP/verified.log"
-          grep -E 'Executed 58 tests, with 0 failures' "$RUNNER_TEMP/verified.log"
+          test -e /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then sudo chown "$(id -u)" /dev/kvm; fi
+          api="system-images;android-35;google_apis;x86_64"
+          sdkmanager --install "$api" > "$RUNNER_TEMP/sdk.log"
+          echo no | avdmanager create avd --name loom_ime --package "$api" --force
+          adb start-server
+          emulator -avd loom_ime -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'tail -30 "$RUNNER_TEMP/emulator.log"; adb emu kill || true' EXIT
+          timeout 160 adb wait-for-device
+          for i in $(seq 1 90); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abi
+          adb push "$RUNNER_TEMP/shadow-tests" /data/local/tmp/shadow-tests
+          adb shell chmod 755 /data/local/tmp/shadow-tests
+          adb shell /data/local/tmp/shadow-tests --nocapture | tee "$RUNNER_TEMP/shadow.log"
+          grep -E 'test result: ok. [1-9][0-9]* passed' "$RUNNER_TEMP/shadow.log"
+      - name: Check the complete Rust Android crate with the locked graph
+        if: success() || failure()
+        working-directory: Devkit/android
+        run: cargo check --locked --lib --tests --target x86_64-linux-android

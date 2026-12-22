@@ -1,0 +1,373 @@
+diff --git a/Devkit/android/Cargo.lock b/Devkit/android/Cargo.lock
+index 9bc5c37..823cd7b 100644
+--- a/Devkit/android/Cargo.lock
++++ b/Devkit/android/Cargo.lock
+@@ -706,6 +706,7 @@ dependencies = [
+  "safer-ffi",
+  "tar",
+  "tiny-skia",
++ "unicode-segmentation",
+  "wgpu",
+ ]
+ 
+diff --git a/Devkit/android/Cargo.toml b/Devkit/android/Cargo.toml
+index 3c37cea..fda10a3 100644
+--- a/Devkit/android/Cargo.toml
++++ b/Devkit/android/Cargo.toml
+@@ -17,6 +17,7 @@ log = "0.4"
+ pollster = "0.4"
+ raw-window-handle = "0.6"
+ tiny-skia = "0.12"
++unicode-segmentation = "1"
+ wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "gles", "wgsl"] }
+ ndk = "0.9"
+ safer-ffi = { version = "0.1", default-features = false, features = ["std"] }
+diff --git a/Devkit/android/src/ime.rs b/Devkit/android/src/ime.rs
+index 2f3385a..451efaf 100644
+--- a/Devkit/android/src/ime.rs
++++ b/Devkit/android/src/ime.rs
+@@ -6,6 +6,7 @@ use jni::{
+     sys::{jboolean, jint, jlong},
+ };
+ use safer_ffi::prelude::*;
++use unicode_segmentation::UnicodeSegmentation;
+ use std::{
+     cell::RefCell,
+     collections::VecDeque,
+@@ -161,61 +162,12 @@ fn utf16_len(text: &str) -> usize {
+     text.encode_utf16().count()
+ }
+ 
+-fn is_cluster_extender(c: char) -> bool {
+-    let u = c as u32;
+-    matches!(
+-        u,
+-        0x0300..=0x036F
+-            | 0x1AB0..=0x1AFF
+-            | 0x1DC0..=0x1DFF
+-            | 0x20D0..=0x20FF
+-            | 0xFE00..=0xFE0F
+-            | 0xFE20..=0xFE2F
+-            | 0x1F3FB..=0x1F3FF
+-            | 0xE0100..=0xE01EF
+-            | 0x200D
+-    )
+-}
+-
+-fn is_regional_indicator(c: char) -> bool {
+-    matches!(c as u32, 0x1F1E6..=0x1F1FF)
+-}
+-
+ fn cluster_boundaries(text: &str) -> Vec<(usize, usize)> {
+     let mut out = vec![(0, 0)];
+-    let chars: Vec<(usize, char)> = text.char_indices().collect();
+-    let mut i = 0;
+-    let mut u16_pos = 0;
+-    while i < chars.len() {
+-        let (_, first) = chars[i];
+-        u16_pos += first.len_utf16();
+-        i += 1;
+-        if is_regional_indicator(first) && i < chars.len() && is_regional_indicator(chars[i].1) {
+-            u16_pos += chars[i].1.len_utf16();
+-            i += 1;
+-        }
+-        while i < chars.len() {
+-            let next = chars[i].1;
+-            if next == '\u{200D}' {
+-                u16_pos += next.len_utf16();
+-                i += 1;
+-                if i < chars.len() {
+-                    u16_pos += chars[i].1.len_utf16();
+-                    i += 1;
+-                }
+-            } else if is_cluster_extender(next) {
+-                u16_pos += next.len_utf16();
+-                i += 1;
+-            } else {
+-                break;
+-            }
+-        }
+-        let byte_end = if i < chars.len() {
+-            chars[i].0
+-        } else {
+-            text.len()
+-        };
+-        out.push((byte_end, u16_pos));
++    let mut units = 0;
++    for (byte, cluster) in text.grapheme_indices(true) {
++        units += utf16_len(cluster);
++        out.push((byte + cluster.len(), units));
+     }
+     out
+ }
+@@ -235,39 +187,88 @@ fn snap_cluster_byte(text: &str, target_u16: usize, round_up: bool) -> (usize, u
+     *bounds.last().unwrap_or(&(0, 0))
+ }
+ 
+-fn sanitize_text(raw: &str, multiline: bool, limit: usize, existing: &str, replacing_clusters: usize) -> String {
+-    let clean: String = raw
+-        .chars()
+-        .filter(|&c| c != '\r' && (c != '\n' || multiline))
+-        .collect();
+-    if limit == 0 {
+-        return clean;
++fn scalar_byte(text: &str, offset: usize) -> usize {
++    let mut units = 0;
++    for (byte, ch) in text.char_indices() {
++        units += ch.len_utf16();
++        if units > offset {
++            return byte;
++        }
+     }
+-    let existing_clusters = cluster_boundaries(existing).len().saturating_sub(1);
+-    let room = limit.saturating_sub(existing_clusters.saturating_sub(replacing_clusters));
+-    let bounds = cluster_boundaries(&clean);
+-    let clean_clusters = bounds.len().saturating_sub(1);
+-    if clean_clusters <= room {
+-        clean
+-    } else {
+-        let cut = bounds[room].0;
+-        clean[..cut].to_owned()
++    text.len()
++}
++
++fn fitted_bytes(shared: &ImeShared, start: usize, end: usize, insert: &str) -> usize {
++    if shared.limit == 0 {
++        return insert.len();
++    }
++    let head = &shared.text[..start];
++    let tail = &shared.text[end..];
++    let kept = [head, tail].concat().graphemes(true).count();
++    let room = shared.limit.saturating_sub(kept);
++    if room >= insert.len() {
++        return insert.len();
++    }
++    let extra = 2 * (usize::from(!head.is_empty()) + usize::from(!tail.is_empty()));
++    let mut cut = insert.graphemes(true).take(room + extra).map(str::len).sum();
++    while cut > 0 {
++        let combined = [head, &insert[..cut], tail].concat();
++        if combined.graphemes(true).count() <= shared.limit {
++            break;
++        }
++        cut = insert[..cut].grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
++    }
++    cut
++}
++
++fn set_region_shadow(shared: &mut ImeShared, start: usize, end: usize) {
++    let mut lo = snap_cluster_byte(&shared.text, start.min(end), false).1;
++    let mut hi = if start == end { lo } else { snap_cluster_byte(&shared.text, start.max(end), true).1 };
++    if shared.limit > 0 && shared.comp_start >= 0 && shared.comp_end > shared.comp_start {
++        let from = shared.comp_start as usize;
++        let to = shared.comp_end as usize;
++        if lo > from || hi < to {
++            let a = scalar_byte(&shared.text, from);
++            let b = scalar_byte(&shared.text, to);
++            let keep = fitted_bytes(shared, a, b, &shared.text[a..b]);
++            if a + keep < b {
++                let cut = from + utf16_len(&shared.text[a..a + keep]);
++                shared.text.replace_range(a + keep..b, "");
++                let moved = |offset: usize| offset.min(cut) + offset.saturating_sub(to);
++                shared.sel_start = moved(shared.sel_start);
++                shared.sel_end = moved(shared.sel_end);
++                lo = moved(lo);
++                hi = moved(hi);
++            }
++        }
++    }
++    shared.comp_start = if lo < hi { lo as i32 } else { -1 };
++    shared.comp_end = if lo < hi { hi as i32 } else { -1 };
++}
++
++fn finish_shadow(shared: &mut ImeShared) {
++    if shared.comp_start >= 0 {
++        set_region_shadow(shared, 0, 0);
+     }
+ }
+ 
+ fn replace_range_shadow(shared: &mut ImeShared, start_u16: usize, end_u16: usize, raw: &str, cursor: i32, composing: bool) {
+     let lo_u16 = start_u16.min(end_u16);
+     let hi_u16 = start_u16.max(end_u16);
+-    let (start_b, start_aligned_u16) = snap_cluster_byte(&shared.text, lo_u16, false);
+-    let (end_b, _) = if lo_u16 == hi_u16 {
+-        (start_b, start_aligned_u16)
++    let (start_b, start_aligned_u16, end_b) = if shared.comp_start >= 0
++        && lo_u16 == shared.comp_start as usize && hi_u16 == shared.comp_end as usize
++    {
++        (scalar_byte(&shared.text, lo_u16), lo_u16, scalar_byte(&shared.text, hi_u16))
+     } else {
+-        let (eb, eu) = snap_cluster_byte(&shared.text, hi_u16, true);
+-        (eb.max(start_b), eu.max(start_aligned_u16))
++        let (start, aligned) = snap_cluster_byte(&shared.text, lo_u16, false);
++        let end = if lo_u16 == hi_u16 { start } else { snap_cluster_byte(&shared.text, hi_u16, true).0 };
++        (start, aligned, end)
+     };
+-    let replacing_clusters = cluster_boundaries(&shared.text[start_b..end_b]).len().saturating_sub(1);
+     let multiline = (shared.flags & 1) != 0;
+-    let insert = sanitize_text(raw, multiline, shared.limit, &shared.text, replacing_clusters);
++    let mut insert: String = raw.chars().filter(|&c| c != '\r' && (c != '\n' || multiline)).collect();
++    if !composing {
++        insert.truncate(fitted_bytes(shared, start_b, end_b, &insert));
++    }
+     let insert_u16 = utf16_len(&insert);
+     shared.text.replace_range(start_b..end_b, &insert);
+     if composing && insert_u16 > 0 {
+@@ -282,9 +283,9 @@ fn replace_range_shadow(shared: &mut ImeShared, start_u16: usize, end_u16: usize
+     let desired = if cursor > 0 {
+         end_actual_u16.saturating_add((cursor - 1) as usize).min(total_u16)
+     } else {
+-        start_aligned_u16.saturating_sub((-cursor) as usize)
++        start_aligned_u16.saturating_sub(cursor.unsigned_abs() as usize)
+     };
+-    let (_, pos_u16) = snap_cluster_byte(&shared.text, desired, cursor > 1);
++    let pos_u16 = if cursor == 1 { desired } else { snap_cluster_byte(&shared.text, desired, cursor > 1).1 };
+     shared.sel_start = pos_u16;
+     shared.sel_end = pos_u16;
+ }
+@@ -507,20 +508,7 @@ extern "system" fn native_set_composing_region<'local>(
+ ) -> jboolean {
+     let outcome = env.with_env(|_env| -> jni::errors::Result<bool> {
+         Ok(enqueue_command(session, |shared, sid, seq, at| {
+-            let total = utf16_len(&shared.text);
+-            let a = start.max(0).min(total as i32) as usize;
+-            let b = end.max(0).min(total as i32) as usize;
+-            let lo = a.min(b);
+-            let hi = a.max(b);
+-            if lo == hi {
+-                shared.comp_start = -1;
+-                shared.comp_end = -1;
+-            } else {
+-                let (_, s) = snap_cluster_byte(&shared.text, lo, false);
+-                let (_, e) = snap_cluster_byte(&shared.text, hi, true);
+-                shared.comp_start = s as i32;
+-                shared.comp_end = e.max(s) as i32;
+-            }
++            set_region_shadow(shared, start.max(0) as usize, end.max(0) as usize);
+             Some(ImeCommand::ComposeRegion {
+                 session: sid,
+                 start,
+@@ -540,8 +528,7 @@ extern "system" fn native_finish_composing_text<'local>(
+ ) -> jboolean {
+     let outcome = env.with_env(|_env| -> jni::errors::Result<bool> {
+         Ok(enqueue_command(session, |shared, sid, seq, at| {
+-            shared.comp_start = -1;
+-            shared.comp_end = -1;
++            finish_shadow(shared);
+             Some(ImeCommand::FinishCompose {
+                 session: sid,
+                 seq,
+@@ -603,6 +590,7 @@ extern "system" fn native_replace_text<'local>(
+     let outcome = env.with_env(|_env| -> jni::errors::Result<bool> {
+         let value = text.to_string();
+         Ok(enqueue_command(session, |shared, sid, seq, at| {
++            finish_shadow(shared);
+             let total = utf16_len(&shared.text);
+             let s = start.max(0).min(total as i32) as usize;
+             let e = end.max(0).min(total as i32) as usize;
+@@ -673,16 +661,11 @@ extern "system" fn native_perform_action<'local>(
+                 } else {
+                     apply_shadow_delete(shared, 0, 1, false);
+                 }
+-            } else if code == 100 && (shared.flags & 1) != 0 && (shared.flags & 8) == 0 {
+-                let (s, e) = if shared.comp_start >= 0 && shared.comp_end >= shared.comp_start {
+-                    (shared.comp_start as usize, shared.comp_end as usize)
+-                } else {
+-                    (shared.sel_start.min(shared.sel_end), shared.sel_start.max(shared.sel_end))
+-                };
+-                replace_range_shadow(shared, s, e, "\n", 1, false);
+-            } else {
+-                shared.comp_start = -1;
+-                shared.comp_end = -1;
++            } else if matches!(code, 2 | 3 | 4 | 5 | 6 | 7 | 100 | 107 | 108) {
++                finish_shadow(shared);
++                if code == 100 && (shared.flags & 1) != 0 && (shared.flags & 8) == 0 {
++                    replace_range_shadow(shared, shared.sel_start, shared.sel_end, "\n", 1, false);
++                }
+             }
+             Some(ImeCommand::Action {
+                 session: sid,
+@@ -1071,3 +1054,84 @@ pub fn loom_android_ime_state(
+         );
+     }
+ }
++
++#[cfg(test)]
++mod preedit_tests {
++    use super::*;
++
++    fn field(text: &str, limit: usize) -> ImeShared {
++        ImeShared { text: text.to_owned(), limit, ..ImeShared::default() }
++    }
++
++    #[test]
++    fn composing_and_committing_use_different_limits() {
++        let mut state = field("ab", 3);
++        replace_range_shadow(&mut state, 2, 2, "zhong", 1, true);
++        assert_eq!(state.text, "abzhong");
++        assert_eq!((state.comp_start, state.comp_end, state.sel_end), (2, 7, 7));
++        replace_range_shadow(&mut state, 2, 7, "中国", 1, false);
++        assert_eq!(state.text, "ab中");
++        assert_eq!((state.comp_start, state.comp_end, state.sel_end), (-1, -1, 3));
++    }
++
++    #[test]
++    fn finishing_at_capacity_removes_only_preedit() {
++        let mut state = field("a", 1);
++        replace_range_shadow(&mut state, 1, 1, "ni", 1, true);
++        assert_eq!(state.text, "ani");
++        finish_shadow(&mut state);
++        assert_eq!(state.text, "a");
++        assert_eq!((state.sel_start, state.sel_end), (1, 1));
++    }
++
++    #[test]
++    fn finish_relocates_each_selection_endpoint() {
++        let mapped = [0, 1, 2, 3, 3, 3, 4];
++        for start in 0..7 {
++            for end in 0..7 {
++                let mut state = field("AZ", 4);
++                replace_range_shadow(&mut state, 1, 1, "wxyz", 1, true);
++                state.sel_start = start;
++                state.sel_end = end;
++                finish_shadow(&mut state);
++                assert_eq!(state.text, "AwxZ");
++                assert_eq!((state.sel_start, state.sel_end), (mapped[start], mapped[end]));
++            }
++        }
++    }
++
++    #[test]
++    fn region_moves_without_losing_its_suffix() {
++        let mut state = field("ab", 3);
++        replace_range_shadow(&mut state, 1, 1, "zhong", 1, true);
++        set_region_shadow(&mut state, 6, 7);
++        assert_eq!(state.text, "azb");
++        assert_eq!((state.comp_start, state.comp_end, state.sel_end), (2, 3, 2));
++        replace_range_shadow(&mut state, 2, 3, "B", 1, false);
++        assert_eq!(state.text, "azB");
++    }
++
++    #[test]
++    fn fitting_counts_clusters_without_replacing_joined_text() {
++        let mut state = field("👍🏽Z", 4);
++        replace_range_shadow(&mut state, 4, 4, "e\u{301}🇺🇳👨‍👩‍👧k", 1, true);
++        assert_eq!((state.comp_start, state.comp_end), (4, 19));
++        finish_shadow(&mut state);
++        assert_eq!(state.text, "👍🏽e\u{301}🇺🇳Z");
++        assert_eq!((state.sel_start, state.sel_end), (10, 10));
++
++        let mut state = field("🇸🇩", 1);
++        replace_range_shadow(&mut state, 0, 0, "\u{1F1FA}", 1, true);
++        finish_shadow(&mut state);
++        assert_eq!(state.text, "🇸🇩");
++        let mut state = field("🇸🇩", 2);
++        replace_range_shadow(&mut state, 0, 0, "\u{1F1FA}", 1, true);
++        replace_range_shadow(&mut state, 0, 2, "x", 1, false);
++        assert_eq!(state.text, "x🇸🇩");
++
++        let mut state = field("e", 1);
++        replace_range_shadow(&mut state, 1, 1, "\u{301}x", 1, true);
++        finish_shadow(&mut state);
++        assert_eq!(state.text, "e\u{301}");
++    }
++}
