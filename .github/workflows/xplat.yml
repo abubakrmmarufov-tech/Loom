@@ -1,63 +1,84 @@
-name: Compare the resampling fixture and run the independent Opus signal checks
+name: Run the resampling test, revert only the fixture, and restore it in Swift 6.2
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 jobs:
-  control:
-    timeout-minutes: 14
+  resample:
+    runs-on: macos-26-intel
+    timeout-minutes: 47
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26-intel]
-    runs-on: ${{ matrix.os }}
+        xcode: ["26.2"]
+    env:
+      XCODE: ${{ matrix.xcode }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: e39ee73281605101be849cdf12fce4724b11d33d
           fetch-depth: 6
           persist-credentials: false
-      - name: Import Swift signing keys
-        if: runner.os == 'Linux'
-        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.3.3'
-      - name: Extract the exact fixture from both commits using Foundation
+      - name: Verify the isolated test change
+        run: |
+          set -eo pipefail
+          test "$(git rev-parse HEAD^2)" = 42f6a9ae5352457fc854c39713323cf8184aa813
+          git diff --check HEAD^2^ HEAD^2
+          scripts/unsafe-diff.sh HEAD^2^ HEAD^2
+          git diff HEAD^2^ HEAD^2
+          sudo xcode-select --switch "/Applications/Xcode_${XCODE}.app"
+          xcodebuild -version
+          swift --version
+          git restore --source=HEAD^2 --staged --worktree -- .
+          git diff --exit-code HEAD^2
+      - name: Select only the existing audio target and run the actual test
+        run: |
+          set -eo pipefail
+          git diff --exit-code HEAD^2
+          if [[ "$XCODE" == "26.2" ]]; then
+            git restore --source=HEAD --staged --worktree -- Sources/LoomUI
+            git diff --stat HEAD^2
+          fi
+          git diff --exit-code HEAD^2 -- Tests
+          cat >> Package.swift <<'SWIFT'
+
+          package.targets.removeAll { $0.type == .test && $0.name != "LoomAudioTests" }
+          package.targets.first { $0.name == "LoomAudioTests" }!.sources = ["AudioMemoryTests.swift"]
+          SWIFT
+          git diff HEAD^2 -- Package.swift
+          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'AudioMemoryTests.testResampledClipStreamsAtEngineRate' 2>&1 | tee "$RUNNER_TEMP/fixture.log"
+          grep -E 'testResampledClipStreamsAtEngineRate.*passed' "$RUNNER_TEMP/fixture.log"
+      - name: Confirm the original compiler failure on the same Swift 6.2 runner
+        if: success() && matrix.xcode == '26.2'
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD^2^ --staged --worktree -- Tests/LoomAudioTests/AudioMemoryTests.swift
+          if swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'AudioMemoryTests.testResampledClipStreamsAtEngineRate' >"$RUNNER_TEMP/upstream.log" 2>&1; then
+            echo "Unexpected success on original code"
+            exit 1
+          fi
+          grep -F "AudioMemoryTests.swift:124:13: error: the compiler is unable to type-check" "$RUNNER_TEMP/upstream.log"
+          git restore --source=HEAD^2 --staged --worktree -- Tests/LoomAudioTests/AudioMemoryTests.swift
+          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'AudioMemoryTests.testResampledClipStreamsAtEngineRate'
+      - name: Measure the sensitivity of the existing assertions to incorrect phase math
         run: |
           set -eo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import subprocess
-          code = "import Foundation\n"
-          for label, rev in [("original","72c14a5897251f448372ae3b55e3c9f2df949a49"),("patched","42f6a9ae5352457fc854c39713323cf8184aa813")]:
-              source = subprocess.check_output(["git", "show", rev+":Tests/LoomAudioTests/AudioMemoryTests.swift"],text=True)
-              section = source.split("func testResampledClipStreamsAtEngineRate()",1)[1]
-              expr = section[section.index("        let samples ="):section.index("        let clip =")]
-              fn = "func "+label+"(_ frames: Int, _ rate: Int) -> [Float] {\n"+expr+"    return samples\n}\n"
-              print(fn)
-              code += fn
-              if label == "patched":
-                  Path("Candidate.swift").write_text("import Foundation\n"+fn.replace("func patched(","func candidate("))
-          code += "let old = original(44100, 22050)\nlet new = patched(44100, 22050)\n"
-          code += "precondition(old.count == 44100 && old.map(\\.bitPattern) == new.map(\\.bitPattern))\n"
-          code += 'print("44100 samples are bit-identical")\n'
-          Path("Compare.swift").write_text(code)
+          p = Path("Tests/LoomAudioTests/AudioMemoryTests.swift")
+          s = p.read_text()
+          old = "Double.pi * 441 / Double(rate)"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, "Double.pi * 441 / Double(rate - 1)"))
           PY
-      - name: Verify original and patched on Swift 6.3.3
-        run: |
-          set -eo pipefail
-          if [[ "$RUNNER_OS" == macOS ]]; then export DEVELOPER_DIR=/Applications/Xcode_26.6.app; fi
-          swiftc --version
-          swiftc -swift-version 5 Compare.swift -o "$RUNNER_TEMP/compare"
-          "$RUNNER_TEMP/compare"
-      - name: Check independently on both platforms and Xcode 26.2
-        if: success() || failure()
-        run: |
-          set -eo pipefail
-          if [[ "$RUNNER_OS" == macOS ]]; then export DEVELOPER_DIR=/Applications/Xcode_26.2.app; fi
-          swiftc --version
-          cat Candidate.swift Verification/OpusAudio.swift > main.swift
-          swiftc -swift-version 5 main.swift -o "$RUNNER_TEMP/signal"
-          "$RUNNER_TEMP/signal"
+          git diff HEAD^2 -- Tests/LoomAudioTests
+          if swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'AudioMemoryTests.testResampledClipStreamsAtEngineRate' >"$RUNNER_TEMP/mutation.log" 2>&1; then
+            grep -E 'testResampledClipStreamsAtEngineRate.*passed' "$RUNNER_TEMP/mutation.log"
+            echo "The original audio assertions missed the altered sample rate"
+          else
+            grep -E 'AudioMemoryTests.swift:.*XCTAssert.*failed' "$RUNNER_TEMP/mutation.log"
+            echo "The original audio assertions caught the altered sample rate"
+          fi
+          git restore --source=HEAD^2 --staged --worktree -- Tests/LoomAudioTests/AudioMemoryTests.swift
+          git diff --exit-code HEAD^2 -- Tests
