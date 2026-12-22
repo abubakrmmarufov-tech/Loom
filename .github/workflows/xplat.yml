@@ -1,4 +1,4 @@
-name: Verify merged desktop code, all eighteen Opus cases and the separate resize test
+name: Prove both Unicode regressions, run the desktop suite, and execute independent input cases
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -15,13 +15,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: TelegramMessenger/Loom
-          ref: 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
+          fetch-depth: 4
           persist-credentials: false
-      - name: Walk the exact upstream revision
+      - name: Load the exact candidate without fork-only checks
         run: |
-          test "$(git rev-parse HEAD)" = 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
-          git log --oneline -1
+          set -eo pipefail
+          test "$(git rev-parse HEAD^2)" = 11059d4297aec8f4a6df7b74ea31460d6749513c
+          cp Verification/ExactRepresentationChallengeTests.swift "$RUNNER_TEMP/"
+          git restore --source=HEAD^2 --worktree --staged -- .
+          git diff --exit-code HEAD^2
+          git diff --check HEAD^2^ HEAD^2
+          scripts/unsafe-diff.sh HEAD^2^ HEAD^2
+          git diff --stat HEAD^2^ HEAD^2
       - name: Install Linux desktop build dependencies
         timeout-minutes: 5
         run: |
@@ -58,37 +63,41 @@ jobs:
           swift --version
           rustc --version
           ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Check merged desktop code as shipped
+      - name: Prove both new regressions against the unmodified parent
         working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/main.log"
-      - uses: actions/checkout@v4
-        if: success() || failure()
-        with:
-          path: qa
-          ref: 0ed4555c85430ce65786c627203b7dd5f0f239ac
-          persist-credentials: false
-          sparse-checkout: Devkit/desktop/Tests/LoomDesktopTests
-      - name: Load the exact independent tests
-        if: success() || failure()
-        run: |
-          set -e
-          p=Devkit/desktop/Tests/LoomDesktopTests
-          cp qa/$p/{Independent*,LifecycleChallengeTests}.swift "$p"
-          git diff --exit-code
-          cp qa/$p/AppearanceTests.swift "$p/"
-          git diff -- "$p/AppearanceTests.swift"
-      - name: Check all six fixes and the independent tests
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          sha256sum Tests/LoomDesktopTests/{Independent*,LifecycleChallengeTests}.swift
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
-          for name in testConditionalRowsMatchPlainStack testReentrantHandlersSettleWithoutLossOrDuplicates testLostReleaseAndDrag testLostReleaseWithPendingTimer testOnlyTheChosenAlternativeAppearsOnDesktop testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw testResizingChangesTheVisibleAlternative testASecondPressStartsItsOwnDelay testNextCommitUsesTheHandlersReplacementAfterABatch testNestedBoundFieldEmitsOncePerEdit; do
-            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
+          git restore --source=HEAD^2^ -- Sources/LoomDesktop/Field.swift
+          git diff --exit-code HEAD^2^ -- Sources
+          cp "$RUNNER_TEMP/ExactRepresentationChallengeTests.swift" Tests/LoomDesktopTests/
+          sha256sum Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift
+          if swift test --filter 'FieldTests.testHostReplacementUsesTheNewUTF16Caret|FieldTests.testEquivalentReplacementReachesTheHostOnce|ExactRepresentationChallengeTests' 2>&1 | tee "$RUNNER_TEMP/old.log"; then
+            exit 1
+          fi
+          for name in testHostReplacementUsesTheNewUTF16Caret testEquivalentReplacementReachesTheHostOnce; do
+            grep -E "FieldTests.$name.*failed" "$RUNNER_TEMP/old.log"
           done
+      - name: Test the candidate with no added suite
+        if: success() || failure()
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD^2 -- Sources/LoomDesktop/Field.swift
+          mv Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift "$RUNNER_TEMP/"
+          git diff --exit-code HEAD^2 -- .
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/all.log"
+          for name in testHostReplacementUsesTheNewUTF16Caret testEquivalentReplacementReachesTheHostOnce; do
+            grep -E "FieldTests.$name.*passed" "$RUNNER_TEMP/all.log"
+          done
+      - name: Run the exact same independent Opus tests
+        if: success() || failure()
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          cp "$RUNNER_TEMP/ExactRepresentationChallengeTests.swift" Tests/LoomDesktopTests/
+          sha256sum Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift
+          swift test --filter 'ExactRepresentationChallengeTests|FieldTests|testBoundTextChangeRunsOnceAfterEachCommit|testRepeatedInputAfterTheHandlerClearsTheField' 2>&1 | tee "$RUNNER_TEMP/opus.log"
+          grep -F "Test Suite 'ExactRepresentationChallengeTests' passed" "$RUNNER_TEMP/opus.log"
       - name: Replay input at four scales
         if: success() || failure()
         working-directory: Devkit/desktop
