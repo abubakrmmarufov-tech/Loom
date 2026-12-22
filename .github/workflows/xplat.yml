@@ -1,4 +1,4 @@
-name: Check Opus native field geometry and Android ABI
+name: Check unchanged shaper and Swift suites through the integrated desktop fields
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -21,7 +21,7 @@ jobs:
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 19d4aec74c20fa8a76e2a289197561146a9cc429
+          test "$(git rev-parse HEAD^2)" = 9c0dabe5add1ca9a6b5cfd233ee8577f6ddec1b9
           cp Verification/DirectionProbe.rs "$RUNNER_TEMP/DirectionProbe.rs"
           git restore --source=HEAD^2 --worktree --staged -- .
           git diff --exit-code HEAD^2
@@ -32,6 +32,7 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb xauth fonts-noto-core
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
           fc-match :lang=he
           fc-match :lang=ar
           rustc --version
@@ -45,6 +46,10 @@ jobs:
             ~/.cargo/git
             Devkit/gpui/target/debug
           key: bidi-test-v2-${{ runner.os }}-${{ env.toolchain }}-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
       - name: Native GPUI host tests with a real platform text system
         working-directory: Devkit/gpui
         run: |
@@ -52,37 +57,41 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           xvfb-run -a cargo test --locked --features capture -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/native.log"
           grep -E 'test result: ok\. [1-9][0-9]+ passed;' "$RUNNER_TEMP/native.log"
-      - name: Require all original shaper controls and independent Hebrew and mixed geometry assertions
+      - name: Build the native capture library for Swift
+        id: build
+        if: success() || failure()
+        working-directory: Devkit/gpui
         run: |
           set -eo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          check = (Path(os.environ["RUNNER_TEMP"]) / "DirectionProbe.rs").read_text()
-          check = check.replace("let segment = Segment { x: 0.", "let bidi = right_to_left(text).then(|| Bidi { text: SharedString::from(text.to_owned()), cells: OnceCell::new() });\n        let segment = Segment { bidi, x: 0.")
-          check = check.replace("Line { range: 0..text.len(),", "Line { runs: OnceCell::new(), range: 0..text.len(),")
-          t = Path("Devkit/gpui/src/desktop/text.rs")
-          before = t.read_text()
-          assert before.count("    fn shown(") == 1
-          t.write_text(before.replace("    fn shown(", check+"\n    fn shown("))
-          PY
-          cd Devkit/gpui
-          xvfb-run -a cargo test --locked -q --features capture --lib -- shaping_controls_keep_latin_order_and_reverse_hebrew hebrew_hit_uses_caret_edges hebrew_caret_moves_left mixed_line_caret_follows --nocapture --test-threads=1 | tee "$RUNNER_TEMP/probe.log"
-          grep -F '4 passed; 0 failed' "$RUNNER_TEMP/probe.log"
-  android:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 4
-          persist-credentials: false
-      - name: Check the shared Android backend against the same commit
+          cargo rustc --locked --lib --crate-type cdylib --features capture -- -C 'link-arg=-Wl,-soname,libloom_gpui.so'
+          ls -l target/debug/libloom_gpui.so
+          echo "LOOM_HOST_LIBRARY=$PWD/target/debug" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/target/debug:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+      - name: Check every Swift package test in Devkit desktop
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 19d4aec74c20fa8a76e2a289197561146a9cc429
-          git restore --source=HEAD^2 --worktree --staged -- .
-          git diff --exit-code HEAD^2
-          rustup target add x86_64-linux-android
-          cd Devkit/android
-          cargo check --locked --lib --tests --target x86_64-linux-android
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a swift test 2>&1 | tee "$RUNNER_TEMP/desktop.log"
+          grep -E "Test Suite 'All tests' passed" "$RUNNER_TEMP/desktop.log"
+          grep -E "Test Suite 'FieldTests' passed" "$RUNNER_TEMP/desktop.log"
+      - name: Replay input at four scales
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          bin=$(swift build --show-bin-path)
+          cp -R demo fixtures "$bin/"
+          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
+          python3 Tests/ime/check.py replay "$bin"
+          python3 Tests/selection/check.py "$bin"
+      - name: Trace field coordinates through the live desktop executable
+        working-directory: Devkit/desktop
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        run: |
+          set -eo pipefail
+          bin=$(swift build --show-bin-path)
+          for word in abc שלום abcשלוםdef مرحبا; do
+            "$bin/LoomDesktop" "$bin/demo/input.loom" --verbose --size 420x560 --scale 1 --click 200,133 --commit "$word" --key home --key right --key right --key left --key end --key left --key right --key right --key shift-right --shot "$RUNNER_TEMP/sample.png" 2>&1 | grep -E 'LoomDesktop: (step|field)'
+          done
