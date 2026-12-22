@@ -283,7 +283,7 @@ final class GLTFImportTests: XCTestCase {
         let closeSteps = [sampler([0, 1, late], .step)]
         let lateStart = [sampler([0, 3], .linear), sampler([1, late], .step)]
         XCTAssertEqual(GLTFAnimationSet.unionTimes(chained, maxKeys: 8), [0, step - 1e-4, step, next, 3])
-        XCTAssertEqual(GLTFAnimationSet.unionTimes(closeSteps, maxKeys: 8), [0, 1 - 1e-4, late])
+        XCTAssertEqual(GLTFAnimationSet.unionTimes(closeSteps, maxKeys: 8), [0, Float(1) - 1e-4, late])
         XCTAssertEqual(GLTFAnimationSet.unionTimes(lateStart, maxKeys: 8), [0, 1, 3])
     }
 

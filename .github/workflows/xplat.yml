@@ -22,7 +22,7 @@ jobs:
         run: |
           set -euo pipefail
           candidate="$(git show -s --format=%P HEAD | awk '{print $NF}')"
-          test "$candidate" = ecb42f59b3081a4e6c720a1139a9715e4c0989eb
+          test "$candidate" = 6835d5cfd1bf8dc0a4f766bf2eca5cf8e94e1439
           echo "CANDIDATE=$candidate" >> "$GITHUB_ENV"
           git log -2 --oneline "$candidate"
           git diff --check "$candidate^" "$candidate"
