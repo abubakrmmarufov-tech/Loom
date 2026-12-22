@@ -91,6 +91,15 @@ enum LoomFrameCommit {
         return true
     }
 
+    static func inNextFrame(_ work: @escaping () -> Void) -> Bool {
+        guard frames > 0 else { return false }
+        let now = CACurrentMediaTime()
+        var index = timedWork.endIndex
+        while index > timedWork.startIndex, timedWork[index - 1].due > now { index -= 1 }
+        timedWork.insert((now, work), at: index)
+        return true
+    }
+
     static func runDueWork() {
         guard !timedWork.isEmpty else { return }
         let now = CACurrentMediaTime()

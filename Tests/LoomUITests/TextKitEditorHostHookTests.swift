@@ -192,4 +192,20 @@ final class TextKitEditorHostHookTests: XCTestCase {
         XCTAssertEqual(editor.string, "plain")
         _ = view
     }
+
+    func testAPasteboardHandlerKeepsPasteEnabledForContentThatIsNotText() {
+        let (editor, view, _) = makeEditor()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        editor.pasteboard = pasteboard
+        let paste = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        pasteboard.clearContents()
+        editor.pasteboardHandler = { _ in true }
+        XCTAssertFalse(view.validateUserInterfaceItem(paste))
+        pasteboard.setData(Data([0]), forType: .png)
+        XCTAssertTrue(view.validateUserInterfaceItem(paste))
+        XCTAssertEqual(editor.allowsCommand(NSSelectorFromString("pasteAsPlainText:")), true)
+        editor.pasteboardHandler = nil
+        XCTAssertFalse(view.validateUserInterfaceItem(paste))
+    }
 }

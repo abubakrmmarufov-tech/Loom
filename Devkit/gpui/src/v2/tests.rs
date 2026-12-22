@@ -1040,11 +1040,53 @@ fn tall_group_after_short_group_keeps_its_bottom_edge() {
         check(&pixels, 128, 88, 582, [255, 255, 255, 255]);
         if step == 0 {
             assert_eq!(surface.cache.pooled_pages(256), 1);
-            assert_eq!(surface.cache.pooled_pages(2048), 2);
+            assert_eq!(surface.cache.pooled_pages(1024), 2);
         }
     }
-    assert_eq!(surface.cache.pooled_pages(2048), 2);
-    assert_eq!(surface.cache.target_bytes().1, 32 * 1024 * 1024);
+    assert_eq!(surface.cache.pooled_pages(1024), 2);
+    assert_eq!(surface.cache.target_bytes().1, 16 * 1024 * 1024);
+}
+
+#[test]
+fn scratch_page_height_includes_both_gutters() {
+    for (height, page) in [(1020, 1024), (1021, 2048)] {
+        let mut surface = surface(64, 1040);
+        let mut list = List::new();
+        list.quad([0., 0., 64., 1040.], WHITE);
+        list.push(9, &[F(0.5)]);
+        list.quad([0., 0., 48., height as f32], BLUE);
+        list.quad([0., 0., 12., 12.], RED);
+        list.push(10, &[]);
+        let pixels = surface.read(&list.finish()).unwrap();
+        check(&pixels, 64, 24, height - 1, [128, 128, 255, 255]);
+        check(&pixels, 64, 24, height, [255, 255, 255, 255]);
+        assert_eq!(surface.cache.pooled_pages(page), 1);
+    }
+}
+
+#[test]
+fn large_groups_keep_spares_for_recurring_sizes() {
+    let mut s = surface(64, 2100);
+    let bytes = |h: usize| (64 + 4) * (h + 4) * 4;
+    for step in 0..9 {
+        let height = 2050 + step % 3;
+        let mut list = List::new();
+        list.push(9, &[F(0.5)]);
+        list.quad([0., 0., 64., height as f32], RED);
+        list.quad([step as f32, 0., 8., 8.], BLUE);
+        list.push(10, &[]);
+        let frame = list.finish();
+        let pixels = s.read(&frame).unwrap();
+        assert!(pixels == surface(64, 2100).read(&frame).unwrap());
+        check(&pixels, 64, 32, height - 1, [255, 0, 0, 128]);
+        check(&pixels, 64, 32, height, [0; 4]);
+        let expected = match step {
+            0 => 0,
+            1..=4 => bytes(2050 + (step - 1) % 3),
+            _ => bytes(2050) + bytes(2051) + bytes(2052) - bytes(height),
+        };
+        assert_eq!(s.cache.target_bytes().1, expected);
+    }
 }
 
 #[test]

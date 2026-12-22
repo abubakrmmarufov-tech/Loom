@@ -1115,6 +1115,23 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         for id in arrivals { _ = view.handle("arrive", [.string(id)]) }
     }
 
+    @discardableResult
+    func endGlide(_ i: Int) -> Bool {
+        guard bodies[i].drive != nil else { return false }
+        bodies[i].drive = nil
+        driveCount -= 1
+        return true
+    }
+
+    @discardableResult
+    func endSteering(_ i: Int) -> Bool {
+        guard bodies[i].steering != nil else { return false }
+        bodies[i].steering = nil
+        bodies[i].walking = false
+        steerCount -= 1
+        return true
+    }
+
     func stepDrives() {
         for i in bodies.indices {
             guard var drive = bodies[i].drive else { continue }
@@ -1127,8 +1144,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
                 if world.position(body) != drive.destination {
                     world.setTransform(body, position: drive.destination, angle: world.angle(body))
                 }
-                bodies[i].drive = nil
-                driveCount -= 1
+                endGlide(i)
                 if handlers.contains("arrive") { arrivals.append(bodies[i].element.style.id) }
             }
         }
@@ -1147,9 +1163,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             let distance = length(delta)
             if distance <= arrival {
                 world.setLinearVelocity(b, V2(0, horizontal ? v.y : 0))
-                bodies[i].steering = nil
-                bodies[i].walking = false
-                steerCount -= 1
+                endSteering(i)
                 if handlers.contains("arrive") { arrivals.append(bodies[i].element.style.id) }
                 continue
             }
@@ -1440,6 +1454,10 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             if let k = letterSet(id) { return letterSets[k].snap == nil ? letterSets[k].ids : [] }
             return target().map { [$0] } ?? []
         }
+        func takenOver() -> [Int32] {
+            if let i = args.first?.asString.flatMap({ body(named: $0) }) { endGlide(i) }
+            return targets()
+        }
         switch name {
         case "p2d.force":
             guard let b = target(), let fx = num(1), let fy = num(2) else { return }
@@ -1452,10 +1470,10 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             startIfNeeded()
         case "p2d.push":
             guard let dx = num(1), let dy = num(2) else { return }
-            for b in targets() { world.setLinearVelocity(b, world.linearVelocity(b) + V2(dx, dy) / s) }
+            for b in takenOver() { world.setLinearVelocity(b, world.linearVelocity(b) + V2(dx, dy) / s) }
         case "p2d.velocity":
             guard let vx = num(1), let vy = num(2) else { return }
-            for b in targets() { world.setLinearVelocity(b, V2(vx, vy) / s) }
+            for b in takenOver() { world.setLinearVelocity(b, V2(vx, vy) / s) }
         case "p2d.glide":
             guard let id = args.first?.asString, let i = body(named: id),
                   case let .record(spec) = bodies[i].spec, spec["type"]?.asString == "kinematic",
@@ -1467,6 +1485,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             let duration = max(min(seconds, 60), length(delta) * s / 20_000)
             guard let count = Int(exactly: (duration * config.hz).rounded(.up)) else { return }
             let steps = max(1, count)
+            endSteering(i)
             if bodies[i].drive == nil { driveCount += 1 }
             bodies[i].drive = Drive(destination: destination, steps: steps)
             world.setLinearVelocity(b, delta * (config.hz / Float(steps)))
@@ -1474,11 +1493,9 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             guard let id = args.first?.asString, let i = body(named: id), world.bodyType(bodies[i].id) != .static, let x = num(1), abs(x) <= 100_000 else { return }
             let y = num(2).map { min(max($0, -100_000), 100_000) }
             let speed = min(max(num(3) ?? 0, 0), 2000)
+            if endGlide(i) { world.setLinearVelocity(bodies[i].id, .zero) }
             guard speed > 0 else {
-                if bodies[i].steering != nil {
-                    bodies[i].steering = nil
-                    steerCount -= 1
-                    bodies[i].walking = false
+                if endSteering(i) {
                     let v = world.linearVelocity(bodies[i].id)
                     world.setLinearVelocity(bodies[i].id, V2(0, y == nil ? v.y : 0))
                 }
@@ -1494,7 +1511,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             for b in targets() { world.setAngularVelocity(b, world.angularVelocity(b) + w * .pi / 180) }
         case "p2d.jump":
             let power = max(0, min(num(1) ?? 520, 5000)), spin = max(0, min(num(2) ?? 540, 7200))
-            for b in targets() {
+            for b in takenOver() {
                 world.setLinearVelocity(b, world.linearVelocity(b) + V2((random() - 0.5) * 0.4 * power, -(0.55 + 0.45 * random()) * power) / s)
                 world.setAngularVelocity(b, world.angularVelocity(b) + (random() - 0.5) * 2 * spin * .pi / 180)
             }
@@ -1503,7 +1520,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
             let a = num(3).map { $0 * .pi / 180 } ?? world.angle(b)
             world.setTransform(b, position: V2(x, y) / s, angle: a)
         case "p2d.toss":
-            for b in targets() {
+            for b in takenOver() {
                 world.setLinearVelocity(b, V2((random() - 0.5) * 600, -700 - random() * 400) / s)
                 world.setAngularVelocity(b, (random() - 0.5) * 12)
             }

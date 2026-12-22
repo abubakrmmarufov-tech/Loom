@@ -305,6 +305,24 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(view.renderedTextSnapshot().matches("Section").count, visible)
     }
 
+    func testChangedTextDropsItsSelection() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state content = "First answer"
+        Text(content).selectable().id("body")
+        """, window: window)
+        let element = try XCTUnwrap(view.element(id: "body"))
+        view.setTextSelection(element, NSRange(location: 0, length: 5))
+        XCTAssertEqual(view.selectedText, "First")
+
+        view.runtime.set("content", .string("Other answer"))
+        view.updateNow()
+
+        XCTAssertNil(view.selectedText)
+        XCTAssertNil(view.selectedTextRange)
+    }
+
     func testSelectionSwitchesAtThePaddedBitmapLimit() throws {
         let window = window()
         defer { window.close() }

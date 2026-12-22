@@ -1,7 +1,7 @@
 use super::window::settle;
 use gpui::{App, DragMoveEvent, ExternalPaths, FileDropEvent, InteractiveElement, Pixels, Point, Window};
 use safer_ffi::prelude::*;
-use std::cell::Cell;
+use std::{cell::Cell, path::PathBuf};
 
 #[derive(Clone, Copy)]
 struct Hooks {
@@ -18,15 +18,23 @@ thread_local! {
     static INSIDE: Cell<bool> = const { Cell::new(false) };
 }
 
-fn enter(paths: &ExternalPaths, hooks: Hooks) {
+fn enter_paths(paths: &[PathBuf], hooks: Hooks) {
     if INSIDE.replace(true) {
         return;
     }
-    for path in paths.paths().iter().filter_map(|p| p.to_str()) {
+    for path in paths.iter().filter_map(|p| p.to_str()) {
         if let Ok(path) = char_p::Box::try_from(path.to_owned()) {
             (hooks.path)(path.as_ref().into());
         }
     }
+}
+
+fn enter(paths: &ExternalPaths, hooks: Hooks) {
+    enter_paths(paths.paths(), hooks);
+}
+
+pub fn reset() {
+    INSIDE.set(false);
 }
 
 fn change(kind: u32, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
@@ -70,4 +78,35 @@ pub fn listen(window: &mut Window) {
 #[ffi_export]
 pub fn loom_host_on_drop(path: extern "C" fn(char_p::Raw), change: extern "C" fn(u32, f32, f32)) {
     HOOKS.set(Some(Hooks { path, change }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop::surface;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static PATH_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn record_path(_: char_p::Raw) {
+        PATH_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    extern "C" fn ignore_change(_: u32, _: f32, _: f32) {}
+
+    #[test]
+    fn surface_recycle_clears_active_drop_state() {
+        PATH_CALLS.store(0, Ordering::Relaxed);
+        let hooks = Hooks { path: record_path, change: ignore_change };
+        let paths = [PathBuf::from("/tmp/photo.png")];
+        surface::recycle();
+        enter_paths(&paths, hooks);
+        assert_eq!(PATH_CALLS.load(Ordering::Relaxed), 1);
+        enter_paths(&paths, hooks);
+        assert_eq!(PATH_CALLS.load(Ordering::Relaxed), 1);
+        surface::recycle();
+        enter_paths(&paths, hooks);
+        assert_eq!(PATH_CALLS.load(Ordering::Relaxed), 2);
+        surface::recycle();
+    }
 }

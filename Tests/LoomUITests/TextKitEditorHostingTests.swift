@@ -98,7 +98,7 @@ final class TextKitEditorHostingTests: XCTestCase {
         }
     }
 
-    func testHostStorageEditsLeaveTheTypingGroupOpen() {
+    func testHostStorageEditsDuringTypingKeepTheCaretInPlace() {
         let (editor, view, _) = makeEditor()
         view.insertText("abc", replacementRange: notFound)
         editor.textStorage.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 0, length: 1))
@@ -106,6 +106,28 @@ final class TextKitEditorHostingTests: XCTestCase {
         XCTAssertEqual(editor.selection, NSRange(location: 4, length: 0))
         flushMainQueue()
         XCTAssertEqual(editor.caretRect(at: 4), editor.caretRect(at: editor.selection.location))
+    }
+
+    func testHostCharacterEditsDropTheUndoStepsTheyInvalidate() throws {
+        let (editor, view, _) = makeEditor()
+        let undo = try XCTUnwrap(editor.undoManager)
+        view.insertText("abc", replacementRange: notFound)
+        editor.textStorage.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 0, length: 3))
+        XCTAssertTrue(undo.canUndo)
+        editor.textStorage.setAttributedString(NSAttributedString())
+        XCTAssertFalse(undo.canUndo)
+        undo.undo()
+        XCTAssertEqual(editor.string, "")
+
+        view.insertText("abc", replacementRange: notFound)
+        editor.onTextChange = { [unowned editor] in
+            if editor.string.isEmpty { editor.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: ">") }
+        }
+        undo.undo()
+        XCTAssertEqual(editor.string, ">")
+        XCTAssertFalse(undo.canUndo)
+        XCTAssertFalse(undo.canRedo)
+        flushMainQueue()
     }
 
     func testBreakingUndoCoalescingClosesTheTypingGroup() {
@@ -121,6 +143,19 @@ final class TextKitEditorHostingTests: XCTestCase {
         XCTAssertEqual(editor.string, "ab")
         editor.undoManager?.undo()
         XCTAssertEqual(editor.string, "")
+    }
+
+    func testCancellingACompositionKeepsHostEditsAroundIt() {
+        let (editor, view, _) = makeEditor()
+        view.insertText("ab", replacementRange: notFound)
+        view.setMarkedText("k", selectedRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+        editor.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "> ")
+        editor.textStorage.replaceCharacters(in: NSRange(location: 5, length: 0), with: "!")
+        XCTAssertEqual(view.markedRange(), NSRange(location: 4, length: 1))
+        view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+        XCTAssertEqual(editor.string, "> ab!")
+        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 0))
+        flushMainQueue()
     }
 
     func testAHostContainerKeepsItsSizeWhenItDoesNotTrackTheView() {

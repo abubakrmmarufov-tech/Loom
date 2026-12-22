@@ -80,6 +80,18 @@ final class ChildDocumentTests: XCTestCase {
         XCTAssertEqual(child.theme.isDark, true)
     }
 
+    func testAContextUpdateKeepsTheChildAndItsStateAndReachesIt() throws {
+        let view = try makeParent()
+        let child = try XCTUnwrap(view.childView(id: "card"))
+        XCTAssertTrue(child.runtime.handle("bump", [.int(2)]))
+        view.update(context: LoomUIContext(theme: .dark, localize: { $0 }))
+        view.updateNow()
+        XCTAssertTrue(view.childView(id: "card") === child)
+        XCTAssertTrue(child.isDescendant(of: view))
+        XCTAssertEqual(child.runtime.value(of: "taps"), .int(2))
+        XCTAssertEqual(child.theme.isDark, true)
+    }
+
     func testAChildWithoutAHeightTakesItsDocumentsHeight() throws {
         let doc = try LoomCompiler.compile("""
         VStack(spacing: 0) { Media("wallet.card", state: ["title": "A"]).fillWidth().id("card"); Text("below").id("below") }

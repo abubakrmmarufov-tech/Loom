@@ -85,6 +85,61 @@ final class DemoReplayScrollTests: XCTestCase {
         }
     }
 
+    func testMouseWheelIsReplayedByTheDistanceTheViewMoved() throws {
+        for (horizontal, dx, dy) in [(false, Int32(0), Int32(-5)), (true, -5, 0), (true, 0, -5)] {
+            let view = try makeView("""
+            ScrollView\(horizontal ? "(.horizontal)" : "") {
+                Rect().frame(width: \(horizontal ? 1500 : 400), height: \(horizontal ? 220 : 1500))
+            }.frame(width: 400, height: 220).id("scroller")
+            """)
+            let scroll = try XCTUnwrap(view.element(id: "scroller"))
+            let event = try wheel(dx: dx, dy: dy)
+            let replay = DemoReplay()
+            replay.start(view)
+            replay.record(event)
+            view.scrollWheel(with: event)
+            replay.stop()
+            let live = offset(scroll, horizontal: horizontal)
+            XCTAssertGreaterThan(live, 5)
+
+            try replay.play(view)
+            XCTAssertEqual(offset(scroll, horizontal: horizontal), live)
+        }
+    }
+
+    func testMouseWheelOverAStripThatCannotScrollRecordsTheOuterScroll() throws {
+        let view = try makeView("""
+        ScrollView {
+            VStack(spacing: 0) {
+                ScrollView(.horizontal) {
+                    Rect().frame(width: 400, height: 220)
+                }.frame(width: 400, height: 220).id("strip")
+                Rect().frame(width: 400, height: 1500)
+            }
+        }.frame(width: 400, height: 220).id("page")
+        """)
+        let page = try XCTUnwrap(view.element(id: "page"))
+        let event = try wheel(dx: 0, dy: -5)
+        let replay = DemoReplay()
+        replay.start(view)
+        replay.record(event)
+        view.scrollWheel(with: event)
+        replay.stop()
+        let live = page.scrollOffset.y
+        XCTAssertGreaterThan(live, 5)
+
+        try replay.play(view)
+        XCTAssertEqual(page.scrollOffset.y, live)
+    }
+
+    private func wheel(dx: Int32, dy: Int32) throws -> NSEvent {
+        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0))
+        cg.location = CGPoint(x: 100, y: 0)
+        let top = try XCTUnwrap(NSEvent(cgEvent: cg)).locationInWindow.y
+        cg.location = CGPoint(x: 100, y: top - 100)
+        return try XCTUnwrap(NSEvent(cgEvent: cg))
+    }
+
     private func makeView(_ source: String) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 220))
         view.updateNow()

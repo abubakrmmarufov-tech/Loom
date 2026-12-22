@@ -704,7 +704,7 @@ final class PieChartLayer: LoomLayer {
                 }
                 section.updateParticles(item.particle, imageScale: model.particleScale, frozen: particlesFrozen || PieChartLayer.reduceMotion())
                 let (fontSize, labelCenter) = label(middle, r)
-                let text = fraction >= 0.04 && fraction != 1 ? "\(Int(fraction * 100))%" : nil
+                let text = fraction >= 0.04 && fraction != 1 ? "\(Int(CGFloat(shown(item)) * 100 / total))%" : nil
                 section.updateLabel(text, fontSize: fontSize, color: labelColor, center: labelCenter, scale: scale, space: rasterSpace)
                 start = end
             }

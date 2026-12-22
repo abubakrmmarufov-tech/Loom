@@ -345,6 +345,32 @@ final class FormatBuiltinTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("Text(str(formatCompactNumber()))"))
     }
 
+    #if !canImport(ObjectiveC)
+    func testTemperatureUsesTheLoomLocale() {
+        let previous = ProcessInfo.processInfo.environment["LOOM_LOCALE"]
+        defer {
+            if let previous {
+                setenv("LOOM_LOCALE", previous, 1)
+            } else {
+                unsetenv("LOOM_LOCALE")
+            }
+        }
+
+        let cases = [
+            ("en_US", "68°F"), ("en_GB", "20°C"), ("es_US", "68°F"), ("en", "68°F"),
+            ("en_US@measure=metric", "20°C"), ("en-GB-u-ms-ussystem", "68°F"),
+            ("en-US-u-ms-uksystem", "68°F"), ("en-GB-u-ms-uksystem", "20°C"),
+            ("en-GB-u-rg-uszzzz", "68°F"), ("en_LR", "20°C"), ("en_BS", "20°C"),
+            ("fa_IR", "\u{6F2}\u{6F0}°C"),
+        ]
+        for (identifier, expected) in cases {
+            XCTAssertEqual(setenv("LOOM_LOCALE", identifier, 1), 0)
+            XCTAssertEqual(LoomLocaleFormatters.temperature(20), expected, identifier)
+        }
+        XCTAssertFalse(LoomLocaleFormatters.usesFahrenheit(Locale(identifier: "")))
+    }
+    #endif
+
     func testTemperatureConvertsAndKeepsTheLocaleSign() {
         let cases: [(String, Bool, Double, String)] = [
             ("en_US", true, 20, "68°F"),

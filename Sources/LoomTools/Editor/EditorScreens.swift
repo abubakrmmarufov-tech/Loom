@@ -25,10 +25,12 @@ extension LoomEditorConfiguration {
         guard let bundled else { return nil }
         let overrideURL = resolver.overrideURL(id: id)
         let overridden = overrideURL.flatMap { $0.pathExtension == "loom" ? try? String(contentsOf: $0, encoding: .utf8) : nil }
-        let save: ((String) -> Void)? = resolver.directory.flatMap { _ in
+        let save: ((String) throws -> Void)? = resolver.directory.flatMap { _ in
             guard bundled.meta["sensitive"]?.isTruthy != true else { return nil }
             return { text in
-                do { try resolver.writeOverride(id: id, source: text, baseSource: bundledSource) } catch { NSLog("Loom editor could not save %@: %@", id, "\(error)") }
+                let candidate = try resolver.compileOverride(id: id, data: Data(text.utf8))
+                if let problem = resolver.overrideLibraries.violation(candidate, trust: resolver.documentTrust) { throw LoomOverrideError(problem) }
+                try resolver.writeOverride(id: id, source: text, baseSource: bundledSource)
             }
         }
         let origin = overrideURL.map { resolver.signature(of: $0) == .signed ? " (override)" : " (unsigned override)" } ?? ""

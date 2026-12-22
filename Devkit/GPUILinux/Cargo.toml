@@ -1,0 +1,17 @@
+[package]
+name = "gpui-linux"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Standalone Linux GPUI surface lifecycle example"
+
+[[bin]]
+name = "gpui-linux"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "f3f671a3e7f5fdc413e15b774c61fc55a22ffb1b", default-features = false }
+gpui_platform = { git = "https://github.com/TelegramMessenger/gpui", rev = "f3f671a3e7f5fdc413e15b774c61fc55a22ffb1b", default-features = false, features = ["x11"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_renderer_metal = { git = "https://github.com/TelegramMessenger/gpui", rev = "f3f671a3e7f5fdc413e15b774c61fc55a22ffb1b", features = ["runtime_shaders"] }

@@ -90,6 +90,21 @@ final class VectorTests: XCTestCase {
         }
     }
 
+    func testLayeredSvgRefitsWhenLogicalSizeChangesAtTheSamePixelSize() throws {
+        let svg = ##"<svg viewBox="0 0 2 1"><rect width="2" height="1" fill="#ff0000"/></svg>"##
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("Svg(\"\"\"\(svg)\"\"\")"))
+        let renderer = Renderer(theme: .light, root: CALayer())
+        let layer = LoomLayer()
+        for scale: CGFloat in [1, 2, 1] {
+            renderer.scale = scale
+            layer.bounds = CGRect(x: 0, y: 0, width: 100 / scale, height: 50 / scale)
+            renderer.applyVector(layer, runtime.root)
+            let host = try XCTUnwrap(layer.sublayers?.first as? LoomVectorLayer)
+            let shape = try XCTUnwrap(host.sublayers?.first as? CAShapeLayer)
+            XCTAssertEqual(try XCTUnwrap(shape.path).boundingBoxOfPath, layer.bounds)
+        }
+    }
+
     func testSmallIconsAreShapeLayersThatFollowTheForeground() throws {
         let (view, window) = try render("VStack { Svg(\"\"\"\(VectorTests.icon)\"\"\").frame(width: 48, height: 48).color(.accent).id(\"icon\") }")
         let h = try host(view, id: "icon")
@@ -208,6 +223,22 @@ final class VectorTests: XCTestCase {
         let dark = try XCTUnwrap(try host(view, id: "t").contents as! CGImage?)
         XCTAssertFalse(dark === image)
         _ = window
+    }
+
+    func testTintKeepsTheAlphaOfEveryPaintInBothRenderingModes() throws {
+        let svg = ##"<svg viewBox="0 0 40 10"><defs><linearGradient id="g"><stop stop-color="#000000" stop-opacity="0.6"/><stop offset="1" stop-color="#000000" stop-opacity="0.6"/></linearGradient></defs><rect width="10" height="10" fill="transparent"/><rect x="10" width="10" height="10" fill="#0000004D"/><rect x="20" width="10" height="10" fill="url(#g)"/><rect x="30" width="10" height="10" fill="#000000"/></svg>"##
+        for rasterize in [false, true] {
+            let (view, window) = try render("VStack { Svg(\"\"\"\(svg)\"\"\").frame(width: 40, height: 10).tint(.red).rasterize(\(rasterize)).id(\"icon\") }")
+            let icon = try host(view, id: "icon")
+            XCTAssertEqual(icon.builtLayers, !rasterize)
+            let context = try XCTUnwrap(LoomRasterSpace.context(width: 40, height: 10))
+            icon.render(in: context)
+            let image = try XCTUnwrap(context.makeImage())
+            for (x, alpha) in [(5, 0), (15, 77), (25, 153), (35, 255)] {
+                XCTAssertEqual(Int(pixel(image, x, 5)[3]), alpha, accuracy: 3, "rasterize \(rasterize) at \(x)")
+            }
+            _ = window
+        }
     }
 
     func testSvgInAFlattenedRowDrawsIntoTheRowBitmap() throws {

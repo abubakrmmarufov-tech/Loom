@@ -1922,7 +1922,7 @@ public final class TextSystem: TextMeasurer {
         return e.effectiveForeground ?? .token("text")
     }
 
-    static func hasMarkup(_ e: Element) -> Bool { !e.style.markdown.isEmpty || !e.style.spans.isNull }
+    static func hasMarkup(_ e: Element) -> Bool { e.style.hasMarkup }
 
     static func markup(_ e: Element) -> (string: String, links: [(range: NSRange, target: String)]) {
         if !e.style.spans.isNull { let r = spanText(e.style.spans, markdown: e.style.markdown, boldInk: e.style.markdownInk, linkWeight: e.style.markdownLink); return (r.string, r.links) }

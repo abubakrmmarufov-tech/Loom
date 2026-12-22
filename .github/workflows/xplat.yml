@@ -1,31 +1,117 @@
-name: Verify AppKit on Intel with Xcode 26
+name: Verify rapid pointer and accessibility input
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
+env:
+  BASE: e8780b94705ed19aabcdeeb14588464749373488
+  CANDIDATE: 8b48199e5b600f31e555624e6ab69b35a0ae4b72
 jobs:
-  appkit:
-    runs-on: macos-15-intel
-    timeout-minutes: 45
+  portable:
+    name: Full Linux Swift tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 05e24adf8a320bb35de5d9f9fa8b756dd82c333e
-          fetch-depth: 5
+          ref: ${{ env.CANDIDATE }}
           persist-credentials: false
-      - name: Verify production changes
+      - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - run: swift test
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 10
+          persist-credentials: false
+      - name: Check candidate and safety
         run: |
           git rev-parse HEAD
-          git diff --check a938272f5c6c479d124161352bab07faf88d9acf HEAD
-          scripts/unsafe-diff.sh a938272f5c6c479d124161352bab07faf88d9acf HEAD
-          git diff --exit-code c4c12ef68f09f8de7618fe29c39737b9d7cd1944 HEAD -- Sources Devkit/desktop/Sources
-      - name: Run AppKit appearance tests
+          git diff --stat "$BASE" HEAD
+          git log --oneline -1 HEAD
+          git diff --check "$BASE" HEAD
+          scripts/unsafe-diff.sh "$BASE" HEAD
+      - uses: ./.github/actions/setup-ffmpeg
+      - if: runner.os == 'macOS'
+        run: |
+          xcodebuild -version
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - uses: actions/cache/restore@v4
+        id: gpui
+        with:
+          path: Devkit/gpui/target/release/libloom_gpui.*
+          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
+      - name: Build native GPUI library
+        if: steps.gpui.outputs.cache-hit != 'true'
+        working-directory: Devkit/gpui
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
+          else
+            link='link-arg=-Wl,-soname,libloom_gpui.so'
+          fi
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
+      - uses: actions/cache/save@v4
+        if: steps.gpui.outputs.cache-hit != 'true'
+        with:
+          path: Devkit/gpui/target/release/libloom_gpui.*
+          key: ${{ steps.gpui.outputs.cache-primary-key }}
+      - name: Verify test environment
+        working-directory: Devkit/desktop
+        run: |
+          swift --version
+          rustc --version
+          ls -lh ../gpui/target/release/libloom_gpui.*
+      - name: Reproduce with original Screen and new tests
+        working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          sudo xcode-select --switch /Applications/Xcode_26.3.app
-          xcodebuild -version
-          swift --version
-          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'LazyAppearanceTests|ViewAppearanceTests' 2>&1 | tee "$RUNNER_TEMP/appearance.log"
-          grep -E 'testAConditionalViewAppearsAndDisappearsOncePerCreation.*passed' "$RUNNER_TEMP/appearance.log"
-          grep -E 'testAConditionalViewInsideARealizedRowAppearsAndDisappearsWithIt.*passed' "$RUNNER_TEMP/appearance.log"
+          git restore --source="$BASE" -- Sources/LoomDesktop/Screen.swift
+          trap 'git restore --source=HEAD -- Sources/LoomDesktop/Screen.swift' EXIT
+          if swift test --filter 'HostTests.testBound|AccessTests.testSliderAdjustments' 2>&1 | tee "$RUNNER_TEMP/before.log"; then
+            echo "Expected the original implementation to fail"
+            exit 1
+          fi
+          for test in BoundSliderChangeRunsOncePerStep BoundSegmentChangeRunsOnceBeforeTap BoundToggleTakesBothClicksBeforeRedraw SliderAdjustmentsAccumulateBeforeRedraw; do
+            grep -E "test${test}.*XCTAssert(Equal|True) failed" "$RUNNER_TEMP/before.log"
+          done
+      - name: Test the exact candidate
+        if: success() || failure()
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          git diff --exit-code -- Sources/LoomDesktop/Screen.swift
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/after.log"
+          grep -E 'testSliderAdjustmentsAccumulateBeforeRedraw.*passed' "$RUNNER_TEMP/after.log"
+      - name: Replay input at four scales
+        if: success() || failure()
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          bin=$(swift build --show-bin-path)
+          cp -R demo fixtures "$bin/"
+          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
+          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
+          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
+          python3 Tests/ime/check.py replay "$bin"
+          python3 Tests/selection/check.py "$bin"

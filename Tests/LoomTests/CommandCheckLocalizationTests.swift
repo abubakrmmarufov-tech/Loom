@@ -32,6 +32,13 @@ final class CommandCheckLocalizationTests: XCTestCase {
 
         try #""Fixture.Title" = "Title";"#.write(to: strings, atomically: true, encoding: .utf8)
         XCTAssertTrue(command.run(arguments).ok)
+
+        try #"export component FixtureTitle() { Text(l10n("Fixture.Module")) }"#.write(
+            to: folder.appendingPathComponent("lib.loom"), atomically: true, encoding: .utf8
+        )
+        let module = command.run(["check", "lib.loom", "--repo", folder.path])
+        XCTAssertFalse(module.ok)
+        XCTAssertTrue(module.message.contains("lib.loom:1 unknown localization key Fixture.Module"))
     }
 }
 #endif

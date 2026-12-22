@@ -349,7 +349,10 @@ final class CodeFieldLayer: LoomLayer, LoomKeyFieldLayer {
     private static let digitKeys: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 82: 0, 83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9]
 
     func keyDown(_ event: NSEvent) -> Bool {
-        guard !locked else { return true }
+        guard !locked else {
+            if event.keyCode == 48 { view?.moveFocus(from: self, forward: !event.modifierFlags.contains(.shift)) }
+            return true
+        }
         if isBusy, event.keyCode != 48 { return true }
         if !event.modifierFlags.intersection([.command, .control]).isEmpty { return false }
         if let d = CodeFieldLayer.digitKeys[event.keyCode] {

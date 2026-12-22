@@ -434,12 +434,16 @@ struct VectorLayerBuilder {
         return l
     }
 
+    func tinted(_ color: CGColor) -> CGColor {
+        guard let tint = tint else { return color }
+        return tint.copy(alpha: tint.alpha * color.alpha) ?? tint
+    }
+
     func paintColor(_ paint: VectorPaint, alpha: CGFloat) -> CGColor? {
-        if let tint = tint, !paint.isNone { return tint.copy(alpha: tint.alpha * alpha) }
         switch paint {
         case .none, .gradient: return nil
-        case let .color(c): return LoomVectorRender.color(c, alpha: alpha)
-        case .current: return current.copy(alpha: current.alpha * alpha)
+        case let .color(c): return tinted(LoomVectorRender.color(c, alpha: alpha))
+        case .current: return current.copy(alpha: current.alpha * alpha).map(tinted)
         }
     }
 
@@ -575,12 +579,8 @@ struct VectorLayerBuilder {
         layer.setAffineTransform(CGAffineTransform(scaleX: 1 / k, y: 1 / k).concatenating(CGAffineTransform(translationX: region.minX, y: region.minY)).concatenating(space))
         let co = g.coords.map { CGFloat($0) }
         func unit(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (x - region.minX) / side, y: (y - region.minY) / side) }
-        if let tint = tint {
-            layer.colors = [tint, tint]
-        } else {
-            layer.colors = g.colors.map { LoomVectorRender.color($0) }
-            layer.locations = g.offsets.map { NSNumber(value: $0) }
-        }
+        layer.colors = g.colors.map { tinted(LoomVectorRender.color($0)) }
+        layer.locations = g.offsets.map { NSNumber(value: $0) }
         if g.radial {
             layer.type = .radial
             layer.startPoint = unit(co[0], co[1])
@@ -609,6 +609,7 @@ extension Renderer {
         }
         let host = existing ?? LoomVectorLayer()
         if existing == nil { l.addSublayer(host) }
+        let sizeChanged = host.bounds.size != l.bounds.size
         if host.frame != l.bounds { host.frame = l.bounds }
         let edges: CAEdgeAntialiasingMask = s.hardEdges ? [] : [.layerLeftEdge, .layerRightEdge, .layerBottomEdge, .layerTopEdge]
         if host.edgeAntialiasingMask != edges { host.edgeAntialiasingMask = edges }
@@ -621,7 +622,7 @@ extension Renderer {
         let key = VectorRasterKey(digest: v.digest, width: Int((l.bounds.width * scale).rounded(.up)), height: Int((l.bounds.height * scale).rounded(.up)), current: LoomVectorRender.rgba(current), tint: tint.map(LoomVectorRender.rgba) ?? 1)
         let style = animated ? "\(s.lineCap)|\(s.lineJoin)|\(s.dash)" : ""
         if layers {
-            if host.builtKey != key || !host.builtLayers || host.builtStyle != style {
+            if sizeChanged || host.builtKey != key || !host.builtLayers || host.builtStyle != style {
                 host.clear()
                 host.contents = nil
                 var b = VectorLayerBuilder(c: v.content, p: prepared, bounds: host.bounds, current: current, tint: tint, lineCap: s.lineCap, lineJoin: s.lineJoin, dash: s.dash)

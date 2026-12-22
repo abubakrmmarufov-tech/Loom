@@ -67,6 +67,18 @@ final class AccessTests: XCTestCase {
         XCTAssertFalse(nodes[2].allowed.contains(.edit))
     }
 
+    func testSliderAdjustmentsAccumulateBeforeRedraw() throws {
+        let screen = try open("""
+        state volume = 0
+        Slider(value: $volume, min: 0, max: 2, step: 1).accessibilityLabel("Volume")
+            .onChange { emit("changed", volume) }
+        """)
+        let node = try XCTUnwrap(screen.accessNodes().first { $0.label == "Volume" })
+        for _ in 0..<3 { screen.perform(node, .increment, value: .nan, text: "") }
+        screen.perform(node, .decrement, value: .nan, text: "")
+        XCTAssertEqual(events, ["changed 1", "changed 2", "changed 1"])
+    }
+
     func testDisabledAndRemovedViewsRefuseActions() throws {
         let screen = try open("""
         state shown = true

@@ -52,6 +52,21 @@ final class TimeSourceTests: XCTestCase {
         XCTAssertNil(gone)
         XCTAssertTrue(clock.entries.allSatisfy(\.cancelled))
     }
+
+    #if canImport(Darwin)
+    func testAlignedClockFiresWhenTheSystemClockChangesUntilCancelled() {
+        var fired = 0
+        let cancel = LoomStandardLibrary.clock(intervalMs: 3_600_000, aligned: true) {
+            fired += 1
+            return true
+        }
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        XCTAssertEqual(fired, 1)
+        cancel()
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        XCTAssertEqual(fired, 1)
+    }
+    #endif
 }
 
 final class SourceRestartTests: XCTestCase {

@@ -45,14 +45,14 @@ final class LoomAudioStream {
         if offline { work() } else { Self.queue.sync(execute: work) }
     }
 
-    func start(_ clip: LoomAudioClip, loop: Bool) {
+    func start(_ clip: LoomAudioClip, loop: Bool, from offset: Double = 0) {
         serial { generation += 1 }
         player.stop()
         serial {
             prepare(for: clip)
             self.clip = clip
             self.loop = loop
-            cursor = 0
+            cursor = min(clip.sourceFrames, max(0, Int(offset * Double(clip.sourceRate))))
             ended = false
             scheduledEnd = 0
             for slot in 0..<ring.count {

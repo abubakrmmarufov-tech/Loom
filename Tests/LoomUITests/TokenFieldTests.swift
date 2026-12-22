@@ -128,6 +128,20 @@ final class TokenFieldTests: XCTestCase {
         XCTAssertEqual(f.query, "abc")
     }
 
+    func testATokenAddedByTheScreenClearsTheBoundQuery() throws {
+        let (_, view, f) = try make(TokenFieldTests.source)
+        f.setString("abc")
+        view.updateNow()
+        view.runtime.set("toks", .list([.record(["id": .int(4), "title": .string("Dana")])]))
+        view.updateNow()
+        XCTAssertEqual(f.query, "")
+        let reported = expectation(description: "query reported")
+        DispatchQueue.main.async { reported.fulfill() }
+        wait(for: [reported], timeout: 1)
+        XCTAssertEqual(view.runtime.value(of: "q"), .string(""))
+        XCTAssertEqual(view.runtime.value(of: "seen"), .string(""))
+    }
+
     func testUpdatingTokenTitlesAndOrderMovesTheSelectionWithItsID() throws {
         let (_, view, field) = try make(TokenFieldTests.source)
         let selected = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomTokenAccessibility }.last)

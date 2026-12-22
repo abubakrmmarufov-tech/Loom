@@ -223,6 +223,23 @@ final class CodeFieldTests: XCTestCase {
         w.close()
     }
 
+    func testTabLeavesALockedField() throws {
+        let doc = try LoomCompiler.compile("""
+        VStack { CodeField(count: 4).disabled(true).frame(width: 204, height: 40).id("code"); Button("After") { } }.padding(20)
+        """)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
+        w.contentView = view
+        view.updateNow()
+        let f = try field(view)
+        f.focus(0)
+        XCTAssertTrue(w.firstResponder === f.responder)
+        key(48, f)
+        XCTAssertFalse(w.firstResponder === f.responder)
+        w.close()
+    }
+
     func testPasteFillsAndSubmitsOnce() throws {
         let (w, view) = try make(count: 5)
         let f = try field(view)

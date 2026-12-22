@@ -365,7 +365,13 @@ public struct LoomRichText: Hashable {
     }
 
     public var links: [(range: NSRange, target: String)] {
-        runs.compactMap { r in r.link.map { (r.range, $0) } }
+        let length = string.utf16.count
+        var links: [(range: NSRange, target: String)] = []
+        for run in runs {
+            guard let target = run.link, run.location >= 0, run.length > 0, run.length <= length - run.location else { continue }
+            LoomMarkdown.appendLink(target, range: run.range, to: &links)
+        }
+        return links
     }
 
     public var emojis: [(range: NSRange, id: String)] {
@@ -770,11 +776,11 @@ public enum LoomRichMarkdown {
             return false
         }
 
-        var targets = LinkTargets()
+        let links = Dictionary(uniqueKeysWithValues: LoomMarkdown.links(in: s).map { ($0.open, $0) })
         var i = 0
         while i < s.count {
             let c = s[i]
-            if c == backslash, i + 1 < s.count, [star, tilde, tick, open, backslash, UInt16(95), pipe].contains(s[i + 1]) {
+            if c == backslash, i + 1 < s.count, [star, tilde, tick, open, UInt16(93), backslash, UInt16(95), pipe].contains(s[i + 1]) {
                 emit(s[(i + 1)...(i + 1)], style())
                 i += 2
                 continue
@@ -808,14 +814,20 @@ public enum LoomRichMarkdown {
                 i += 1
                 continue
             }
-            if c == open, let close = next(93, from: i + 1),
-               close + 1 < s.count, s[close + 1] == 40,
-               let first = next(41, from: close + 2) {
-                let end = targets.end(in: s, open: close + 1, firstClose: first)
-                var r = style()
-                r.link = String(decoding: s[(close + 2)..<end], as: UTF16.self)
-                emit(s[(i + 1)..<close], r)
-                i = end + 1
+            if let link = links[i] {
+                let target = LoomMarkdown.unescape(String(decoding: s[(link.close + 2)..<link.end], as: UTF16.self))
+                let label = parse(String(decoding: s[(i + 1)..<link.close], as: UTF16.self))
+                let units = Array(label.string.utf16)
+                for inner in label.runs {
+                    var r = inner
+                    if bold { r.weight = "bold" }
+                    r.strike = r.strike || strike
+                    r.italic = r.italic || italic
+                    r.spoiler = r.spoiler || spoiler
+                    r.link = target
+                    emit(units[inner.location..<(inner.location + inner.length)], r)
+                }
+                i = link.end + 1
                 continue
             }
             var j = i + 1

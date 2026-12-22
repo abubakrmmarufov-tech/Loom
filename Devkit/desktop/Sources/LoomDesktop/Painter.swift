@@ -272,7 +272,7 @@ final class Painter {
         if let selection, selection.element === e {
             for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
         }
-        c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign)
+        c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign, tint: content.tint)
         for mark in content.marks {
             guard let name = mark.image, let rect = block.rects(mark.start, mark.end).first else { continue }
             let side = min(rect.width, rect.height * 1.25)

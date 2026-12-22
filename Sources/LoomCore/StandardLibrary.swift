@@ -569,8 +569,10 @@ extension VM {
             if #available(macOS 10.15, *) {
                 return string(LoomFormatters.formatRelativeDate(Date(timeIntervalSince1970: value), relativeTo: Date(timeIntervalSince1970: reference), locale: locale, timeZone: timeZone))
             }
-            #endif
             return duration(abs(value - reference), locale: locale)
+            #else
+            return string(LoomFormatters.formatRelativeDate(Date(timeIntervalSince1970: value), relativeTo: Date(timeIntervalSince1970: reference), locale: locale, timeZone: timeZone))
+            #endif
         case .formatFileSize:
             guard value >= 0 else { return .null }
             #if canImport(Darwin)
@@ -848,6 +850,20 @@ enum LoomFormatters {
         return formatter.string(from: seconds)
     }
     #else
+    static func formatRelativeDate(_ date: Date, relativeTo reference: Date, locale: Locale, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let elapsed = calendar.dateComponents([.year, .month, .weekOfMonth, .day, .hour, .minute, .second], from: reference, to: date)
+        let units: [(component: Calendar.Component, field: Date.RelativeFormatStyle.Field)] = [
+            (.year, .year), (.month, .month), (.weekOfMonth, .week), (.day, .day), (.hour, .hour), (.minute, .minute), (.second, .second),
+        ]
+        let largest = units.first { (elapsed.value(for: $0.component) ?? 0) != 0 } ?? (.second, .second)
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        calendar.timeZone = LoomDate.utc
+        let whole = calendar.date(byAdding: largest.component, value: elapsed.value(for: largest.component) ?? 0, to: start) ?? start
+        return Date.AnchoredRelativeFormatStyle(anchor: whole, allowedFields: [largest.field], presentation: .numeric, unitsStyle: .wide, locale: locale, calendar: calendar).format(start)
+    }
+
     static func formatFullDuration(_ seconds: Double, locale: Locale) -> String? {
         Duration.seconds(Int64(seconds)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(locale))
     }

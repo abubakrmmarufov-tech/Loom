@@ -99,9 +99,6 @@ public struct LoomMarkdown {
         func piece(_ range: Range<Int>) -> String {
             String(decoding: bytes[range], as: UTF8.self)
         }
-        func isEscaped(_ i: Int) -> Bool {
-            i > 0 && bytes[i - 1] == UInt8(ascii: "\\")
-        }
         func plain(_ range: Range<Int>) {
             var start = range.lowerBound
             if !keepUnmatchedBrackets {
@@ -115,27 +112,39 @@ public struct LoomMarkdown {
             }
         }
         var start = 0
-        var opens: [Int] = []
-        var targets = LinkTargets()
-        for i in bytes.indices where i >= start {
-            if bytes[i] == UInt8(ascii: "["), opens.isEmpty || !isEscaped(i) {
-                opens.append(i)
-                continue
-            }
-            guard bytes[i] == UInt8(ascii: "]"), !isEscaped(i), let open = opens.popLast() else { continue }
-            guard i + 1 < bytes.count, bytes[i + 1] == UInt8(ascii: "(") else { continue }
-            let targetStart = i + 2
-            guard let first = (targetStart..<bytes.count).first(where: { bytes[$0] == UInt8(ascii: ")") && !isEscaped($0) }) else { break }
-            let end = targets.end(in: bytes, open: i + 1, firstClose: first)
-            plain(start..<open)
-            append(unescape(piece(open + 1 ..< i)), unescape(piece(targetStart..<end)))
-            opens.removeAll(keepingCapacity: true)
-            start = end + 1
+        for link in links(in: bytes) {
+            plain(start..<link.open)
+            append(unescape(piece(link.open + 1 ..< link.close)), unescape(piece(link.close + 2 ..< link.end)))
+            start = link.end + 1
         }
         plain(start..<bytes.count)
     }
 
-    private static func appendLink(_ target: String, range: NSRange, to links: inout [(range: NSRange, target: String)]) {
+    static func links<Unit: BinaryInteger>(in units: [Unit]) -> [(open: Int, close: Int, end: Int)] {
+        func isEscaped(_ i: Int) -> Bool {
+            i > 0 && units[i - 1] == 92
+        }
+        var links: [(open: Int, close: Int, end: Int)] = []
+        var start = 0
+        var opens: [Int] = []
+        var targets = LinkTargets()
+        for i in units.indices where i >= start {
+            if units[i] == 91, opens.isEmpty || !isEscaped(i) {
+                opens.append(i)
+                continue
+            }
+            guard units[i] == 93, !isEscaped(i), let open = opens.popLast() else { continue }
+            guard i + 1 < units.count, units[i + 1] == 40 else { continue }
+            guard let first = (i + 2..<units.count).first(where: { units[$0] == 41 && !isEscaped($0) }) else { break }
+            let end = targets.end(in: units, open: i + 1, firstClose: first)
+            links.append((open, i, end))
+            opens.removeAll(keepingCapacity: true)
+            start = end + 1
+        }
+        return links
+    }
+
+    package static func appendLink(_ target: String, range: NSRange, to links: inout [(range: NSRange, target: String)]) {
         guard range.length > 0 else { return }
         if let last = links.last, last.range.upperBound == range.location, last.target == target {
             links[links.count - 1].range.length += range.length
@@ -144,7 +153,7 @@ public struct LoomMarkdown {
         }
     }
 
-    private static func unescape(_ x: String) -> String {
+    static func unescape(_ x: String) -> String {
         var result = ""
         var escape = false
         for character in x {

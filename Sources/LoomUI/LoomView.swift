@@ -141,6 +141,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
     public var onSegmentPick: ((Element, Int) -> Void)?
+    @_spi(LoomTools) public var onFieldSubmit: ((Element) -> Void)?
     public weak var segmentAccessibilityParent: NSView?
     public var hostedAccessibilityList: LoomHostedAccessibilityList?
     public var structuralAnimation: Double = 0
@@ -472,6 +473,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var frameClock: LoomFrameClock?
     private(set) var fields: [ObjectIdentifier: NSTextField] = [:]
     private var multilineFields: Set<ObjectIdentifier> = []
+    private var boundFieldTexts: [ObjectIdentifier: String] = [:]
     private(set) var pressed: Element?
     public internal(set) var focused: Element?
     let focusRing: CALayer = {
@@ -1312,7 +1314,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         textMenu = context.textMenu
         copyText = context.copyText
         copyAttributedText = context.copyAttributedText
-        renderer.nativeKinds = (context.makeNativeControl != nil ? context.nativeControls : []).union(media != nil ? [.media, .searchField, .tokenField] : [.searchField, .tokenField])
+        installNativeKinds(context)
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
         makeNative = context.makeNativeControl
@@ -1346,16 +1348,24 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         updateNow()
     }
 
-    private func recycleNatives() {
+    private func installNativeKinds(_ context: LoomUIContext) {
+        let hasMedia = media != nil || !childDocuments.isEmpty
+        renderer.nativeKinds = (context.makeNativeControl != nil ? context.nativeControls : []).union(hasMedia ? [.media, .searchField, .tokenField] : [.searchField, .tokenField])
+    }
+
+    private func recycleNatives(keepingChildDocuments: Bool = false) {
+        var kept: [ObjectIdentifier: LoomNativeControl] = [:]
         for (id, n) in natives {
-            if n.view.superview === self, let e = renderer.controls[id], e.kind == .media {
+            if keepingChildDocuments, n is LoomChildDocumentControl {
+                kept[id] = n
+            } else if n.view.superview === self, let e = renderer.controls[id], e.kind == .media {
                 reusableMedia[e.style.image, default: []].append(n)
             } else {
                 n.view.removeFromSuperview()
                 retire(n)
             }
         }
-        natives = [:]
+        natives = kept
         clipOwners = [:]
         nativeStamps = [:]
         mediaRects = [:]
@@ -1366,8 +1376,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func refresh(context: LoomUIContext) {
         let restored = focused.flatMap { holdsFirstResponder(for: $0) ? $0 : nil }
         if let r = reorder, r.landing { landReorder(r, emit: true) } else { cancelReorder(revert: true) }
-        recycleNatives()
-        renderer.nativeKinds = (context.makeNativeControl != nil ? context.nativeControls : []).union(media != nil ? [.media, .searchField, .tokenField] : [.searchField, .tokenField])
+        recycleNatives(keepingChildDocuments: true)
+        installNativeKinds(context)
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
         makeNative = context.makeNativeControl
@@ -2646,7 +2656,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 field.textColor = NSColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
                 let alignment: NSTextAlignment = !e.rightToLeft ? .natural : (e.style.textAlign == .center ? .center : (e.style.textAlign == .start ? .left : .right))
                 if field.alignment != alignment { field.alignment = alignment }
-                if e.style.secretField.isEmpty && field.stringValue != e.style.text && field.currentEditor() == nil { field.stringValue = e.style.text }
+                if e.style.secretField.isEmpty { showBoundText(boundText(e), in: field, id: id) }
                 applyCaretColor(e, field)
             }
             let r: CGRect
@@ -2664,7 +2674,26 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             fallbackSecrets[id] = nil
             nativeStamps[id] = nil
             multilineFields.remove(id)
+            boundFieldTexts[id] = nil
         }
+    }
+
+    private func boundText(_ e: Element) -> String {
+        e.style.binding.map { runtime.slots[Int($0)].text } ?? e.style.text
+    }
+
+    private func showBoundText(_ text: String, in field: NSTextField, id: ObjectIdentifier) {
+        let changed = boundFieldTexts.updateValue(text, forKey: id) != text
+        guard let editor = field.currentEditor() as? NSTextView else {
+            if field.stringValue != text { field.stringValue = text }
+            return
+        }
+        if changed, !editor.hasMarkedText(), field.stringValue != text { replaceEditedText(text, in: field, editor: editor) }
+    }
+
+    private func replaceEditedText(_ text: String, in control: NSControl, editor: NSTextView) {
+        control.stringValue = text
+        editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
     }
 
     func textField(for e: Element) -> NSTextField? { fields[ObjectIdentifier(e)] }
@@ -2823,6 +2852,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     return
                 }
                 guard let a = e.style.onTap else { return }
+                self.onFieldSubmit?(e)
                 self.runtime.perform(action: a, on: e, arguments: [.string(text)])
             }
             attachSecretField(e, n)
@@ -3314,7 +3344,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             performSecretEdit(e, .string(f.stringValue))
             return
         }
-        runtime.writeBinding(e, .string(f.stringValue))
+        let source = runtime
+        source.writeBinding(e, .string(f.stringValue))
+        if runtime === source, fields[id] === f { boundFieldTexts[id] = boundText(e) }
     }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -3339,6 +3371,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return true
         }
         if let a = e.style.onTap {
+            onFieldSubmit?(e)
             refreshingEditor(id, e, control, textView) {
                 runtime.perform(action: a, on: e, arguments: [.string((control as? NSTextField)?.stringValue ?? "")],
                                 directInput: routesShortcutKeys && event.map { !$0.isARepeat } == true)
@@ -3355,10 +3388,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let slot, runtime === source, fields[id] === control,
            control.currentEditor() === textView, !textView.hasMarkedText() {
             let updated = source.slots[slot].text
-            if updated != previous && updated != textView.string {
-                control.stringValue = updated
-                textView.setSelectedRange(NSRange(location: (updated as NSString).length, length: 0))
-            }
+            if updated != previous && updated != textView.string { replaceEditedText(updated, in: control, editor: textView) }
         }
         return result
     }
@@ -3560,70 +3590,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return hits
     }
 
-    struct PointerCensus: OptionSet {
-        let rawValue: UInt8
-        static let hoverColor = PointerCensus(rawValue: 1)
-        static let cursor = PointerCensus(rawValue: 2)
-        static let markupText = PointerCensus(rawValue: 4)
-        static let selectableText = PointerCensus(rawValue: 8)
-        static let textActions = PointerCensus(rawValue: 16)
-
-        static func reachable(in document: Document) -> [PointerCensus] {
-            document.memoized("pointerCensus") {
-                var found = document.nodes.map { node -> PointerCensus in
-                    var census: PointerCensus = node.kind == .stepSlider ? .cursor : []
-                    for p in node.props {
-                        switch p.key {
-                        case .hoverColor: census.insert(.hoverColor)
-                        case .cursor: census.insert(.cursor)
-                        case .markdown, .spans: census.insert(.markupText)
-                        case .selectable: census.insert(.selectableText)
-                        case .onTextAction: census.insert(.textActions)
-                        default: break
-                        }
-                    }
-                    return census
-                }
-                var grew = true
-                while grew {
-                    grew = false
-                    for i in found.indices.reversed() {
-                        var census = found[i]
-                        for child in document.nodes[i].children where found.indices.contains(Int(child)) { census.formUnion(found[Int(child)]) }
-                        guard census != found[i] else { continue }
-                        found[i] = census
-                        grew = true
-                    }
-                }
-                return found
-            }
-        }
-    }
-
-    private var pointerCensusCache: (renders: Int, marks: Int, elements: Int, census: PointerCensus)?
-
-    var pointerCensus: PointerCensus {
-        let renders = renderer.renders, marks = runtime.marks, elements = runtime.liveElements
-        if let cached = pointerCensusCache, cached.renders == renders, cached.marks == marks, cached.elements == elements { return cached.census }
-        let reachable = PointerCensus.reachable(in: runtime.document)
-        var census: PointerCensus = []
-        func visit(_ e: Element) {
-            guard !census.isSuperset(of: reachable[Int(e.node)]) else { return }
-            let style = e.style
-            if style.hoverColor != nil { census.insert(.hoverColor) }
-            if !style.cursor.isEmpty || e.kind == .stepSlider { census.insert(.cursor) }
-            if style.onTextAction != nil { census.insert(.textActions) }
-            if e.kind == .text {
-                if TextSystem.hasMarkup(e) { census.insert(.markupText) }
-                if style.selectable { census.insert(.selectableText) }
-            }
-            for c in e.children { visit(c) }
-            if let pin = e.pinnedRow { visit(pin.row) }
-        }
-        visit(runtime.root)
-        pointerCensusCache = (renders, marks, elements, census)
-        return census
-    }
+    var pointerCensus: PointerCensus { runtime.pointerCensus }
 
     static func lazyHitWindow(_ e: Element, _ p: CGPoint) -> Range<Int>? {
         let offsets = e.rowOffsets
@@ -4487,6 +4454,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let hit = spoilerHit(at: convert(event.locationInWindow, from: nil)), hit.layer === s { revealSpoiler(hit) }
             return
         }
+        let draggedText = textSelection.anchorElement != nil && textSelection.downLocation == nil
         let selecting = pressed.map { preservesSelection(on: $0) } != true && selectionMouseUp(event)
         if let pressedAction = pressedTextAction {
             pressedTextAction = nil
@@ -4502,7 +4470,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                usesNativeParagraphTextInteraction || again == target { openLink(e, again) }
             return
         }
-        if usesNativeParagraphTextInteraction, event.clickCount == 1, !event.modifierFlags.contains(.control),
+        if usesNativeParagraphTextInteraction, !draggedText, event.clickCount == 1, !event.modifierFlags.contains(.control),
            !textSelection.hasSelection, let (element, target) = link(at: convert(event.locationInWindow, from: nil)) {
             openLink(element, target)
             return
@@ -4848,9 +4816,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func scrollWheelPastSegments(_ event: NSEvent, at p: CGPoint) {
         if let strip = horizontalTarget(event, at: p) {
             guard shouldScroll?(event) ?? true else { return }
-            let delta = strip.style.stripWheel || event.scrollingDeltaY == 0 ? event.scrollingDeltaX : event.scrollingDeltaY
             let previous = strip.scrollOffset.x
-            scroll(strip, byX: -(event.hasPreciseScrollingDeltas ? delta : delta * 12))
+            scroll(strip, byX: LoomLayerScrolling.wheelDistance(event, strip: strip))
             if strip.scrollOffset.x != previous { refreshStripHover(strip) }
             return
         }
@@ -6362,6 +6329,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if e.kind == .scroll {
             onScroll?(e)
             if documentLiveScroll === e { reportLiveScrollStep(e) }
+        }
+        if e.kind.isScroll {
             checkLoadMore(scrolled: e)
         }
         let publishedGeometry = runtime.hasGeometryBindings && publishGeometry(scrolled: e)

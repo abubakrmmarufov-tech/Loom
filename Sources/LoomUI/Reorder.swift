@@ -57,6 +57,7 @@ final class LoomReorder {
     weak var container: Element?
     let from: Int
     var hole: Int
+    var order: [Int]?
     var range: ClosedRange<Int>
     var down: CGPoint
     let rowTop: CGFloat
@@ -259,6 +260,7 @@ extension LoomView {
         lift.plateFrame = rect
         r.startOrigin = lift.plate.position
         r.lift = lift
+        r.order = fe.displayOrder
         addSubview(lift.host)
         r.active = true
         renderer.lifted = group
@@ -381,6 +383,7 @@ extension LoomView {
         }
         guard index != r.hole, runtime.moveRow(fe, from: r.hole, to: index) else { return }
         r.hole = index
+        r.order = fe.displayOrder
         r.sliding = true
         updateForReorder(animation: r.slide.duration, curve: r.slide)
         r.sliding = false
@@ -447,7 +450,7 @@ extension LoomView {
 
     func syncReorder() {
         guard let r = reorder, r.active else { return }
-        guard let fe = r.forEach, let group = r.group, group.parent === fe, reorderIndex(fe, group) == r.hole else {
+        guard let fe = r.forEach, let group = r.group, group.parent === fe, reorderIndex(fe, group) == r.hole, fe.displayOrder == r.order else {
             cancelReorder(revert: false)
             return
         }

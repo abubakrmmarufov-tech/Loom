@@ -251,6 +251,36 @@ final class TextKitEditorTests: XCTestCase {
         XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 12))
     }
 
+    func testParagraphSelectionMovesPastTheCurrentBoundary() {
+        let (editor, view, _) = makeEditor()
+        view.insertText("alpha\nbeta\ngamma", replacementRange: notFound)
+        editor.select(NSRange(location: 0, length: 0))
+        view.doCommand(by: #selector(NSResponder.moveParagraphForwardAndModifySelection(_:)))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 5))
+        view.doCommand(by: #selector(NSResponder.moveToEndOfParagraphAndModifySelection(_:)))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 5))
+        view.doCommand(by: #selector(NSResponder.moveParagraphForwardAndModifySelection(_:)))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 10))
+
+        editor.select(NSRange(location: 16, length: 0))
+        view.doCommand(by: #selector(NSResponder.moveParagraphBackwardAndModifySelection(_:)))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 11, length: 5))
+        view.doCommand(by: #selector(NSResponder.moveParagraphBackwardAndModifySelection(_:)))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 6, length: 10))
+        view.insertText("X", replacementRange: notFound)
+        XCTAssertEqual(editor.string, "alpha\nX")
+    }
+
+    func testParagraphSelectionTreatsCRLFAsOneBreak() {
+        let (editor, view, _) = makeEditor()
+        view.insertText("a\r\n\r\nb", replacementRange: notFound)
+        editor.select(NSRange(location: 0, length: 0))
+        for end in [1, 3, 6, 6] {
+            view.doCommand(by: #selector(NSResponder.moveParagraphForwardAndModifySelection(_:)))
+            XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: end))
+        }
+    }
+
     func testVerticalMovementKeepsTheColumn() {
         let (editor, view, _) = makeEditor()
         view.insertText("abcdef\nab\nabcdef", replacementRange: notFound)

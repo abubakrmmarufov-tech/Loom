@@ -47,7 +47,7 @@ extension LoomView {
         runtime.perform(action: a, on: e, arguments: [.string(text)])
     }
 
-    func moveFocus(from entry: KeyEntryLayer, forward: Bool) {
+    func moveFocus(from entry: LoomLayer, forward: Bool) {
         if let element = focusables().first(where: { $0.renderObject === entry }) {
             focused = element
         }

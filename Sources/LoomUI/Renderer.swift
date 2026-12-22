@@ -1160,6 +1160,11 @@ final class Renderer {
 
     private typealias RetiringMasks = [(owner: LoomLayer, mask: LoomSlicedImageMask)]
 
+    private static func finishRetirementInFrame(_ layer: LoomLayer, masks: RetiringMasks) {
+        let finish = { Renderer.finishRetirement(layer, masks: masks) }
+        if !LoomFrameCommit.inNextFrame(finish) { finish() }
+    }
+
     private static func finishRetirement(_ layer: LoomLayer, masks: RetiringMasks) {
         guard layer.owner == nil else { return }
         ImageLayer.endRequests(under: layer)
@@ -1184,7 +1189,7 @@ final class Renderer {
             move.fillMode = .forwards
             move.isRemovedOnCompletion = false
             CATransaction.begin()
-            CATransaction.setCompletionBlock { Renderer.finishRetirement(l, masks: masks) }
+            CATransaction.setCompletionBlock { Renderer.finishRetirementInFrame(l, masks: masks) }
             l.add(move, forKey: slide.fade ? "retireSlide" : "retire")
             if slide.fade {
                 l.add(Renderer.sideOpacity(from: l.presentation()?.opacity ?? l.opacity, to: 0, curve: nil, duration: duration, timing: LoomSlide.fadeTiming(spring: spring, timing: timing)), forKey: "retire")
@@ -1198,7 +1203,7 @@ final class Renderer {
         let from = l.presentation()?.opacity ?? l.opacity
         let o = soft ? Renderer.softFade(from: from, to: 0) : Renderer.sideOpacity(from: from, to: 0, curve: Renderer.sideCurve(side), duration: duration, timing: timing)
         CATransaction.begin()
-        CATransaction.setCompletionBlock { Renderer.finishRetirement(l, masks: masks) }
+        CATransaction.setCompletionBlock { Renderer.finishRetirementInFrame(l, masks: masks) }
         l.add(o, forKey: "retire")
         let (name, target) = Renderer.scaled(kind)
         if name == "softShrink" || name == "nativeSoftShrink" {
@@ -1476,7 +1481,7 @@ final class Renderer {
                 if quietAppears { l.zPosition = -1 }
                 fade = linear
             }
-            CATransaction.setCompletionBlock { Renderer.finishRetirement(l, masks: masks) }
+            CATransaction.setCompletionBlock { Renderer.finishRetirementInFrame(l, masks: masks) }
             l.add(fade, forKey: "retire")
             l.animating = false
             l.opacity = 0
@@ -1605,6 +1610,7 @@ final class Renderer {
 
     func renderScroll(_ scroll: Element, host: CALayer, offset: CGPoint = .zero, removed: [Element] = [], asyncText: Bool) {
         (hostView as? LoomView)?.invalidateRenderedText()
+        (hostView as? LoomView)?.dropStaleTextSelection()
         scopedRenders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1710,6 +1716,7 @@ final class Renderer {
     func render(_ rootElement: Element, removed: [Element], animation: Double, explicit: Bool = false, flushCurve: LoomCurve? = nil, asyncText: Bool = false,
                 rootFrame: CGRect? = nil, crossfades: [LoomListRowCrossfade] = []) {
         (hostView as? LoomView)?.invalidateRenderedText()
+        (hostView as? LoomView)?.dropStaleTextSelection()
         renders &+= 1
         if !shiftedLayers.isEmpty {
             var layers = Set<ObjectIdentifier>()
@@ -1834,6 +1841,7 @@ final class Renderer {
             if !outer, !l.motionActionless { outer = true }
         }
         (hostView as? LoomView)?.invalidateRenderedText()
+        (hostView as? LoomView)?.dropStaleTextSelection()
         motionRenders &+= 1
         animation = 0
         animatesEverything = false
@@ -3476,7 +3484,7 @@ final class Renderer {
             l.shadowRadius = s.shadow
             l.shadowOffset = CGSize(width: 0, height: s.shadow / 3)
             l.shadowColor = LoomTheme.rgb(0)
-            l.shadowPath = CGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil)
+            l.shadowPath = shadowPath(l, e, s)
         } else if l.modelShadowOpacity != 0 {
             l.shadowOpacity = 0
         }

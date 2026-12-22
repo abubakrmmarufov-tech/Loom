@@ -225,13 +225,28 @@ extension LoomElementSource {
               !tokens.contains(where: { $0.kind == .ident(new) }) else { throw problem("Unknown state, shadowing or name conflict") }
         var changes = [(Range<Int>, String)]()
         for (index, token) in tokens.enumerated() {
-            if !token.interpolations.isEmpty && text(token.loc.offset..<token.end).contains(old) { throw problem("Rename would leave an interpolation unresolved") }
-            guard token.kind == .ident(old), index > 0, index + 1 < tokens.count else { continue }
-            if tokens[index - 1].kind == .symbol(".") { continue }
-            if tokens[index + 1].kind == .symbol(":"), case let .symbol(opening) = tokens[index - 1].kind, ["(", ",", "[", "{"].contains(opening) { continue }
+            if try interpolation(token, refersTo: old) { throw problem("Rename would leave an interpolation unresolved") }
+            guard index > 0, index + 1 < tokens.count, refers(to: old, tokens, at: index) else { continue }
             guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let") else { throw problem("Shadowed binding") }
             changes.append((token.loc.offset..<token.end, new))
         }
         return try replace(changes)
+    }
+
+    private func refers(to name: String, _ tokens: [Token], at index: Int) -> Bool {
+        guard tokens[index].kind == .ident(name) else { return false }
+        guard index > 0 else { return true }
+        if tokens[index - 1].kind == .symbol(".") { return false }
+        if tokens[index + 1].kind == .symbol(":"), case let .symbol(opening) = tokens[index - 1].kind, ["(", ",", "[", "{"].contains(opening) { return false }
+        return true
+    }
+
+    private func interpolation(_ token: Token, refersTo name: String) throws -> Bool {
+        guard !token.interpolations.isEmpty, case let .string(value) = token.kind else { return false }
+        return try value.split(separator: "\u{1}", omittingEmptySubsequences: false).dropFirst().contains { part in
+            var lexer = Lexer(part.prefix { $0 != "\u{2}" })
+            let inner = try lexer.tokens()
+            return try inner.indices.contains { try refers(to: name, inner, at: $0) || interpolation(inner[$0], refersTo: name) }
+        }
     }
 }

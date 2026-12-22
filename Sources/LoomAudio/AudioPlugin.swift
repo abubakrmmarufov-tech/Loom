@@ -219,7 +219,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         s.music = clamp(num("musicVolume") ?? 1, 0, 1) * (overrides["music"] ?? 1)
         s.effects = clamp(num("effectsVolume") ?? 1, 0, 1) * (overrides["effects"] ?? 1)
         let trustMax = LoomAudio.maxVoices[trust] ?? 4
-        s.maxVoices = max(1, min(trustMax, Int(num("voices") ?? Float(trustMax))))
+        s.maxVoices = Int(max(1, min(Float(trustMax), num("voices") ?? Float(trustMax))))
         if let range = num("range") {
             s.range = max(0, range)
             config.rangeSet = true
@@ -232,7 +232,9 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         config.paused = r?["paused"]?.isTruthy ?? false
         config.listener = r?["listener"]?.asString ?? ""
         config.crossfade = Double(clamp(num("crossfade") ?? 1, 0, 30))
-        config.loopMusic = r?["loopMusic"].map { $0.isTruthy } ?? true
+        let loopMusic = r?["loopMusic"].map { $0.isTruthy } ?? true
+        let loopChanged = loopMusic != config.loopMusic
+        config.loopMusic = loopMusic
         let music = r?["music"]?.asString ?? ""
         let musicChanged = !config.musicSet || music != config.music
         config.music = music
@@ -242,13 +244,16 @@ public final class LoomAudioPlugin: LoomViewPlugin {
             if music.isEmpty {
                 session.stopMusic(fade: config.crossfade)
             } else if allowed {
-                let fade = config.crossfade, loop = config.loopMusic
+                let fade = config.crossfade
                 resolve(music) { [weak self] clip in
                     guard let self, let clip, self.declaredMusic == music else { return }
-                    self.session.playMusic(clip, fade: fade, loop: loop)
+                    self.session.playMusic(clip, fade: fade, loop: self.config.loopMusic)
                     self.schedule()
                 }
             }
+        } else if loopChanged, config.musicSet, music == declaredMusic {
+            session.setMusicLoop(loopMusic)
+            schedule()
         }
     }
 
@@ -316,7 +321,7 @@ public final class LoomAudioPlugin: LoomViewPlugin {
         }
         let positional = r["spatial"].map { $0.isTruthy } ?? true
         let is3D = positional && spatial3D?.spatialContains(e) == true
-        let limit = max(1, min(LoomAudio.maxPerSound, Int(num("voices", 4))))
+        let limit = Int(max(1, min(Float(LoomAudio.maxPerSound), num("voices", 4))))
         return (num("volume", 1), num("pitch", 1), num("pan", 0), limit, positional, is3D, max(0, num("range", 0)), r["pitch"] != nil)
     }
 
@@ -411,7 +416,11 @@ public final class LoomAudioPlugin: LoomViewPlugin {
 
     func watch() {
         guard let view else { return }
-        if !allowed, session.hasActivity { session.stopAll(fade: 0.05) }
+        if !allowed, session.hasActivity {
+            session.stopAll(fade: 0.05)
+            declaredMusic = ""
+            session.stopMusic(fade: 0.05)
+        }
         session.setHidden(!view.loomIsVisible)
         session.reapIdle()
         if !session.paused, session.needsUpdates, stopFrames == nil { schedule() }

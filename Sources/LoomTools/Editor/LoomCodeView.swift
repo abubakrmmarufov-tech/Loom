@@ -822,6 +822,7 @@ final class LoomCodeTextView: NSTextView {
                 return
             }
         }
+        popup.hide()
         docPopover.hide()
         super.mouseDown(with: event)
     }
@@ -979,6 +980,12 @@ final class LoomCodeTextView: NSTextView {
         popup.hide()
         docPopover.hide()
         signaturePopover.hide()
+    }
+
+    func hideCompletionIfCaretLeft() {
+        guard popup.isVisible else { return }
+        let caret = selectedRange().location
+        if caret < popup.range.location || caret > NSMaxRange(popup.range) + 1 { popup.hide() }
     }
 
     func insertLibraryImport(_ library: String, preserving selection: NSRange) -> NSRange {

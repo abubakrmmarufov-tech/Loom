@@ -337,4 +337,13 @@ final class StringBuiltinTests: XCTestCase {
         XCTAssertEqual(detectedTextLinks(in: "@alice #tag", mentions: true, hashtags: false).map(\.text), ["@alice"])
         XCTAssertEqual(detectedTextLinks(in: "#tag /cmd", mentions: true, hashtags: false, commands: true).map(\.text), ["/cmd"])
     }
+
+    func testEmailValidationMatchesTheWholeAddress() {
+        for valid in ["mail@example.com", "First.Last+tag@sub.example-domain.com", "A-Z0-9._%+-@example.io"] {
+            XCTAssertTrue(LoomText.isValidEmail(valid), valid)
+        }
+        for invalid in ["", "example.com", "mail@", "@example.com", "x mail@example.com", "mail@example.com x", "mail@example.com,", "mail@example.com\n"] {
+            XCTAssertFalse(LoomText.isValidEmail(invalid), invalid)
+        }
+    }
 }

@@ -80,6 +80,20 @@ final class ReorderActivityTests: XCTestCase {
         XCTAssertFalse(view.isReordering)
     }
 
+    func testInsertingARowAboveADraggedRowCancelsTheDrag() throws {
+        let view = try view()
+        var events: [String] = []
+        view.onEmit = { name, args in events.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
+        view.reorderMouseDown(CGPoint(x: 20, y: 20))
+        XCTAssertTrue(view.reorderMouseDragged(CGPoint(x: 20, y: 70)))
+        XCTAssertTrue(view.reorderMouseDragged(CGPoint(x: 20, y: 65)))
+        view.runtime.set("rows", .list([.string("x"), .string("a"), .string("b"), .string("c")]))
+        view.updateNow()
+        XCTAssertFalse(view.isReordering)
+        XCTAssertFalse(view.reorderMouseUp())
+        XCTAssertEqual(events, [])
+    }
+
     func testNativeLandingCompletionClearsActivity() throws {
         let view = try view()
         view.reorderMouseDown(CGPoint(x: 20, y: 20))

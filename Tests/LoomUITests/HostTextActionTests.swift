@@ -196,6 +196,22 @@ final class HostTextActionTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "count"), .int(0))
     }
 
+    func testReturningToTheStartOfATextDragClearsSelectionWithoutTriggeringTheAction() throws {
+        let (view, element) = try makeView(textModifiers: ".selectable()")
+        let start = try point(view, element, action: 0)
+        let end = CGPoint(x: view.rect(of: element).minX + 200, y: start.y)
+        view.mouseDown(with: event(view, .leftMouseDown, start))
+        for _ in 0..<2 {
+            view.mouseDragged(with: event(view, .leftMouseDragged, end))
+            XCTAssertTrue(view.textSelection.hasSelection)
+            view.mouseDragged(with: event(view, .leftMouseDragged, start))
+            XCTAssertNil(view.selectedText)
+        }
+        view.mouseUp(with: event(view, .leftMouseUp, start))
+        XCTAssertNil(view.selectedText)
+        XCTAssertEqual(view.runtime.value(of: "count"), .int(0))
+    }
+
     func testTheHostQueryAndCursorWorkUnderHostPointerClosures() throws {
         let (view, element) = try makeView()
         view.pointerCursor = { _ in .iBeam }

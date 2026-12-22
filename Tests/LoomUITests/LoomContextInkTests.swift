@@ -480,6 +480,20 @@ final class LoomContextInkTests: XCTestCase {
         assertPixel(image, 70, 20, background)
     }
 
+    func testRadialGradientIsCentredOnStartAndReachesEnd() throws {
+        let document = try LoomCompiler.compile("""
+        Rect().frame(width: 100, height: 50).gradient(colors: ["#ffffff", "#000000"], type: "radial", start: [0, 0], end: [1, 1])
+        """)
+        let ink = LoomContextInk(document: document)
+        let size = CGSize(width: 100, height: 50)
+        ink.prepare(state: [:], size: size, theme: .light)
+        let image = try loomPixels(size) { XCTAssertTrue(ink.draw(in: $0, dirtyRect: CGRect(origin: .zero, size: size))) }
+        assertPixel(image, 1, 1, [246, 246, 246, 255], tolerance: 8)
+        assertPixel(image, 50, 1, [126, 126, 126, 255], tolerance: 8)
+        assertPixel(image, 1, 25, [125, 125, 125, 255], tolerance: 8)
+        assertPixel(image, 99, 49, [0, 0, 0, 255])
+    }
+
     func testSubtreeAndShapeMasksKeepOnlyTheMaskAlpha() throws {
         let document = try LoomCompiler.compile("""
         ZStack(alignment: .topLeading) {

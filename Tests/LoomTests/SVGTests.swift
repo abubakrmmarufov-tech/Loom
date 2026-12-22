@@ -39,6 +39,40 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(c.transform(c.nodes[3].transform), CGAffineTransform(scaleX: 2, y: 2))
     }
 
+    func testNestedViewportsDefaultToTheWholeParentViewport() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 48 48">
+          <defs><symbol id="icon" viewBox="0 0 24 24"><rect width="100%" height="100%"/></symbol><symbol id="sized" width="12" height="12" viewBox="0 0 24 24"><rect width="24" height="24"/></symbol></defs>
+          <use href="#icon"/>
+          <svg viewBox="0 0 24 24"><rect width="24" height="24"/></svg>
+          <use href="#sized"/>
+          <use href="#sized" width="24" height="24"/>
+          <svg width="24" height="24"><use href="#icon"/></svg>
+          <rect width="100%" height="100%"/>
+        </svg>
+        """)
+        let widths = c.nodes.map { n in
+            [0, 2].map { CGPoint(x: CGFloat(c.points[Int(n.pointStart) + $0]), y: 0).applying(c.transform(n.transform)).x }
+        }
+        XCTAssertEqual(widths, [[0, 48], [0, 48], [0, 12], [0, 24], [0, 24], [0, 48]])
+    }
+
+    func testUserSpacePercentagesFollowEachViewport() throws {
+        let (c, _) = try vector("""
+        <svg viewBox="0 0 48 48">
+          <defs>
+            <linearGradient id="fade" gradientUnits="userSpaceOnUse"><stop offset="0"/><stop offset="1" stop-color="red"/></linearGradient>
+            <clipPath id="all"><rect width="100%" height="100%"/></clipPath>
+            <symbol id="icon" viewBox="0 0 24 24"><rect width="24" height="24" fill="url(#fade)" clip-path="url(#all)"/></symbol>
+          </defs>
+          <use href="#icon"/>
+          <rect width="48" height="48" fill="url(#fade)" clip-path="url(#all)"/>
+        </svg>
+        """)
+        XCTAssertEqual(c.gradients.map { $0.coords[2] }, [24, 48])
+        XCTAssertEqual(c.clips.count, 2)
+    }
+
     func testInlineSvgCompilesIntoTheDocument() throws {
         let doc = try LoomCompiler.compile(##"Svg("""<svg viewBox="0 0 24 24"><path d="M2 2h20v20H2z" fill="#f00"/></svg>""").id("icon")"##)
         XCTAssertEqual(doc.vectors.count, 1)

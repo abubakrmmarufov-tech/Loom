@@ -262,9 +262,26 @@ public enum LoomStandardLibrary {
         if let clockFactory { return clockFactory(intervalMs, aligned, fire) }
         let interval = max(minimumTickMs, intervalMs.isFinite ? intervalMs : 1000) / 1000
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        let first = aligned ? interval - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: interval) : interval
-        timer.schedule(deadline: .now() + first, repeating: interval, leeway: .milliseconds(Int(min(interval * 100, 50))))
-        timer.setEventHandler { if !fire() { timer.cancel() } }
+        let leeway = DispatchTimeInterval.milliseconds(Int(min(interval * 100, 50)))
+        let untilMultiple = { interval - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: interval) }
+        let tick = { if !fire() { timer.cancel() } }
+        timer.setEventHandler(handler: tick)
+        #if canImport(Darwin)
+        if aligned {
+            let align = { timer.schedule(wallDeadline: .now() + untilMultiple(), repeating: interval, leeway: leeway) }
+            align()
+            let token = NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { _ in
+                tick()
+                align()
+            }
+            timer.resume()
+            return {
+                NotificationCenter.default.removeObserver(token)
+                timer.cancel()
+            }
+        }
+        #endif
+        timer.schedule(deadline: .now() + (aligned ? untilMultiple() : interval), repeating: interval, leeway: leeway)
         timer.resume()
         return { timer.cancel() }
     }

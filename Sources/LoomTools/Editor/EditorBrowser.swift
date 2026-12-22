@@ -747,9 +747,10 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         }
         config.layoutStore = layoutStore
         originalSources[index] = config.source
+        if drafts[index] == config.source { drafts[index] = nil }
         if let draft = drafts[index] { config.source = draft }
         let cached = documents[index].flatMap { $0.source == config.source ? $0 : nil }
-        let view = LoomEditorView(config, frame: host.bounds, backgroundCompilation: true, startsCompilation: cached == nil)
+        let view = LoomEditorView(config, frame: host.bounds, backgroundCompilation: true, startsCompilation: cached == nil, unsaved: drafts[index] != nil)
         wireEditorCallbacks(view, index: index)
         warm[index] = view
         view.setBrowserActive(false)

@@ -95,6 +95,11 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         ruler.ruleThickness = 40
         ruler.onClickDiagnosticLine = { [weak self] line in self?.reveal(line: line, column: 1) }
         addSubview(scroll)
+        NotificationCenter.default.addObserver(self, selector: #selector(codeScrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+    }
+
+    @objc private func codeScrolled() {
+        codeView.hidePopovers()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -239,6 +244,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
 
     public func textViewDidChangeSelection(_ notification: Notification) {
         codeView.updateBracketMatch()
+        codeView.hideCompletionIfCaretLeft()
     }
 
     @available(macOS 10.14, *)

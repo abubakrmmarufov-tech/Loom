@@ -196,6 +196,7 @@ public enum LoomCompiler {
         gen.collectsWarnings = warnings != nil
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.themeVocabulary = theme
+        if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var document = try gen.run(sourceIsModule: sourceIsModule)
         gen.recorder.symbols.documentFunctions = gen.documentFunctionTable()
         document.symbols = gen.recorder.symbols
@@ -205,7 +206,6 @@ public enum LoomCompiler {
             }
         }
         if let warnings = warnings { gen.warnings.forEach(warnings) }
-        if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var map: [Int32: Range<Int>] = [:]
         for (node, start) in gen.sourceMap ?? [:] {
             if let end = file.spans[start], end > start { map[node] = start..<end }
@@ -3325,7 +3325,18 @@ struct Codegen {
             case let .animate(d, inner): ops.append(.animate(duration: Int32(max(0, min(60_000, d * 1000))), ops: try actionOps(inner, scope)))
             case let .ifElse(c, t, o):
                 if let folded = try foldedBranch(c, t, o, scope) {
-                    ops += try actionOps(folded, scope)
+                    let branch = try actionOps(folded, scope)
+                    let declaresLocals = branch.contains {
+                        switch $0 {
+                        case .bind, .timer(_, _, _, .bind, _): true
+                        default: false
+                        }
+                    }
+                    if declaresLocals {
+                        ops.append(.ifElse(cond: try exprRef(.literal(.bool(true)), scope), then: branch, otherwise: []))
+                    } else {
+                        ops += branch
+                    }
                 } else {
                     ops.append(.ifElse(cond: try exprRef(c, scope), then: try actionOps(t, scope), otherwise: try actionOps(o, scope)))
                 }

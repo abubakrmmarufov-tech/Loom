@@ -272,9 +272,15 @@ public enum LoomSourceIndex {
     }
 
     static func scan(_ tokens: [Token]) -> (strings: [(key: String, line: Int)], imports: [String]) {
-        var strings: [(String, Int)] = []
+        var strings: [(key: String, line: Int)] = []
         var imports: [String] = []
         for i in tokens.indices {
+            if case let .string(value) = tokens[i].kind {
+                for (part, start) in zip(value.split(separator: "\u{1}", omittingEmptySubsequences: false).dropFirst(), tokens[i].interpolations) {
+                    var lexer = Lexer(part.prefix { $0 != "\u{2}" }, line: start.line)
+                    if let inner = try? lexer.tokens() { strings += scan(inner).strings }
+                }
+            }
             guard case let .ident(name) = tokens[i].kind else { continue }
             switch name {
             case "import":

@@ -84,6 +84,23 @@ final class AutomaticCompletionTests: XCTestCase {
         }
     }
 
+    func testMovingTheCaretAwayOrScrollingDismissesSuggestions() throws {
+        try withEditor { editor, view in
+            let source = "Text(\"x\")\nTe"
+            editor.setText(source, language: .loom)
+            view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+            view.refreshCompletion(force: false)
+            XCTAssertTrue(view.popup.isVisible)
+            view.setSelectedRange(NSRange(location: 0, length: 0))
+            XCTAssertFalse(view.popup.isVisible)
+            view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+            view.refreshCompletion(force: false)
+            XCTAssertTrue(view.popup.isVisible)
+            try XCTUnwrap(view.enclosingScrollView).contentView.setBoundsOrigin(NSPoint(x: 0, y: 20))
+            XCTAssertFalse(view.popup.isVisible)
+        }
+    }
+
     func testEmbeddedEditorsKeepExactInsertionsAndPreludeLocations() throws {
         let session = LoomCompletionSession()
         try withEditor { first, _ in

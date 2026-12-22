@@ -51,6 +51,36 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(hit.point.y, 0, accuracy: 1e-6)
     }
 
+    func testDestroyedHullGeometryIsReusedOnceNoShapeUsesIt() throws {
+        let w = world()
+        let shared = P3Geometry.box(halfExtents: V3(repeating: 0.5))
+        let removed = w.createBody(.init(position: V3(0, 0, 0)))
+        let kept = w.createBody(.init(position: V3(4, 0, 0)))
+        w.addShape(removed, shared)
+        w.addShape(kept, shared)
+        w.destroyBody(removed)
+
+        func top(_ x: Float) throws -> Float {
+            try XCTUnwrap(w.rayCastClosest(from: V3(x, 10, 0), to: V3(x, -10, 0))).point.y
+        }
+        func respawn(_ h: Float) throws {
+            let box = w.createBody(.init(position: V3(8, 0, 0)))
+            let prism = w.createBody(.init(position: V3(16, 0, 0)))
+            XCTAssertGreaterThanOrEqual(w.addShape(box, .box(halfExtents: V3(repeating: h))), 0)
+            let corners = [V3(-h, -h, -h), V3(h, -h, -h), V3(0, -h, h)]
+            XCTAssertGreaterThanOrEqual(w.addShape(prism, .hull(points: corners + corners.map { V3($0.x, h, $0.z) })), 0)
+            XCTAssertEqual(try top(4), 0.5, accuracy: 1e-4)
+            XCTAssertEqual(try top(8), h, accuracy: 1e-4)
+            XCTAssertEqual(try top(16), h, accuracy: 1e-4)
+            w.destroyBody(box)
+            w.destroyBody(prism)
+        }
+        try respawn(1)
+        let geometryBytes = try XCTUnwrap(w.memoryReport.first { $0.0 == "polys" }?.1)
+        for i in 0..<64 { try respawn(i % 2 == 0 ? 2 : 1) }
+        XCTAssertEqual(w.memoryReport.first { $0.0 == "polys" }?.1, geometryBytes)
+    }
+
     func testFallingSphereRestsOnGround() {
         let w = world()
         P3Scenes.ground(w)
@@ -59,6 +89,21 @@ final class Loom3DPhysicsTests: XCTestCase {
         run(w, 180)
         XCTAssertEqual(w.position(b).y, 0.5, accuracy: 0.02)
         XCTAssertFalse(w.isAwake(b))
+    }
+
+    func testFixedRotationBodyIgnoresAngularVelocity() {
+        let w = world()
+        var def = P3BodyDef(type: .dynamic, position: V3(0, 3, 0))
+        def.gravityScale = 0
+        def.fixedRotation = true
+        def.angularVelocity = V3(0, 2, 0)
+        let b = w.createBody(def)
+        w.addShape(b, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        XCTAssertEqual(w.angularVelocity(b), .zero)
+        w.setAngularVelocity(b, V3(3, 0, 0))
+        XCTAssertEqual(w.angularVelocity(b), .zero)
+        run(w, 30)
+        XCTAssertEqual(w.rotation(b).vector, p3Identity.vector)
     }
 
     func testCachedContactBoundsTrackMassChangesTeleportsAndTerrainEdits() {
@@ -861,6 +906,20 @@ final class Loom3DPhysicsTests: XCTestCase {
         w.setTransform(crates[0], position: V3(5, 0.5, 0), rotation: p3Identity)
         run(w, 60)
         XCTAssertEqual(w.position(crates[1]).y, 0.5, accuracy: 0.03)
+    }
+
+    func testRemovingTheSupportOfASleepingWorldLetsTheCrateFall() {
+        let w = world()
+        let ground = w.createBody(.init(type: .static))
+        w.addShape(ground, .box(halfExtents: V3(2, 0.5, 2)))
+        let crate = w.createBody(.init(position: V3(0, 1, 0)))
+        w.addShape(crate, .box(halfExtents: V3(0.5, 0.5, 0.5)))
+        run(w, 120)
+        XCTAssertTrue(w.isSleeping)
+        w.destroyBody(ground)
+        XCTAssertFalse(w.isSleeping)
+        run(w, 30)
+        XCTAssertLessThan(w.position(crate).y, 0.5)
     }
 
     func testMovingHookPullsARestingCrateWhenItsSlackRopeTightens() {

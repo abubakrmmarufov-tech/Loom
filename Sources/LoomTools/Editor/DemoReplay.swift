@@ -59,6 +59,10 @@ final class DemoReplay {
         scrollStarts = Dictionary(view.elements(where: { $0.kind.isScroll && !$0.style.id.isEmpty }).map { ($0.style.id, $0.scrollOffset) }, uniquingKeysWith: { first, _ in first })
         steps = []
         recording = true
+        view.onFieldSubmit = { [weak self] element in
+            guard !element.style.id.isEmpty, !element.style.secure else { return }
+            self?.append(.tap(element.style.id))
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .scrollWheel, .keyDown]) { [weak self] event in
             self?.record(event)
             return event
@@ -71,6 +75,7 @@ final class DemoReplay {
         guard recording else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        view?.onFieldSubmit = nil
         pressedID = nil
         recording = false
         if let runtime { endingState = Self.state(runtime) }
@@ -90,7 +95,7 @@ final class DemoReplay {
         onChange?()
     }
 
-    private func record(_ event: NSEvent) {
+    func record(_ event: NSEvent) {
         guard let view, let runtime, view.runtime === runtime, event.window === view.window, !view.isHiddenOrHasHiddenAncestor else { return }
         let point = view.convert(event.locationInWindow, from: nil)
         switch event.type {
@@ -105,8 +110,8 @@ final class DemoReplay {
             append(.tap(id))
         case .scrollWheel:
             guard view.bounds.contains(point),
-                  let element = view.deepestRenderedElement(at: point, where: { $0.kind.isScroll && !$0.style.id.isEmpty }) else { return }
-            let distance = element.kind == .hscroll ? event.scrollingDeltaX : -event.scrollingDeltaY
+                  let element = view.deepestRenderedElement(at: point, where: { $0.kind.isScroll && !$0.style.id.isEmpty && ($0.kind != .hscroll || $0.style.pager || $0.contentSize.width > $0.frame.width) }) else { return }
+            let distance = LoomLayerScrolling.wheelDistance(event, strip: element.kind == .hscroll ? element : nil)
             if distance != 0 { append(.scroll(element.style.id, distance)) }
         case .keyDown:
             if let id = view.focusedFieldId, let element = view.element(id: id), !element.style.secure, element.style.secretField.isEmpty,
@@ -115,8 +120,10 @@ final class DemoReplay {
                 guard !runtime.secretSlotNames.contains(slot) else { return }
                 let before = runtime.value(of: slot)
                 let revision = generation
+                let recorded = steps.count
+                let isReturn = event.keyCode == 36 || event.keyCode == 76
                 DispatchQueue.main.async { [weak self, weak runtime] in
-                    guard let self, self.generation == revision, let value = runtime?.value(of: slot), value != before else { return }
+                    guard let self, self.generation == revision, let value = runtime?.value(of: slot), value != before, !(isReturn && self.steps.count != recorded) else { return }
                     self.append(.set(slot, value))
                 }
             } else if view.window?.firstResponder === view {

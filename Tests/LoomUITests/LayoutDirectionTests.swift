@@ -115,6 +115,18 @@ final class LayoutDirectionTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(rtl.element(id: "plain")?.renderObject as? CALayer).transform.m11, 1)
     }
 
+    func testFlippedViewsMirrorInsideListRows() throws {
+        let source = """
+        List {
+            HStack {
+                Rect().fill("blue").frame(width: 20, height: 10).flipsForRightToLeft().id("f")
+            }
+        }
+        """
+        let rtl = try view(source, rtl: true)
+        XCTAssertEqual(try XCTUnwrap(rtl.element(id: "f")?.renderObject as? CALayer).transform.m11, -1)
+    }
+
     func testPaddedLeafContentKeepsItsInsetOnTheLeadingSide() throws {
         let source = """
         VStack(alignment: .leading, spacing: 0) {

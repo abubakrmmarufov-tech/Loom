@@ -147,6 +147,15 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertThrowsError(try change("wrap", ["container": "HStack"], element: "@Text"))
     }
 
+    func testRenameRefusesOnlyInterpolationsThatUseTheState() throws {
+        func rename(_ text: String) throws -> String {
+            try LoomElementSource.edit("state n = 1\nstate name = \"a\"\nText(\(text))", ["op": "rename", "from": "n", "toName": "total"])
+        }
+        XCTAssertTrue(try rename(#""n: \(name) \(format(n: name)) \(name.n)""#).contains("state total = 1"))
+        XCTAssertThrowsError(try rename(#""\(n)""#))
+        XCTAssertThrowsError(try rename(#""\(name) \(format("\(n + 1)"))""#))
+    }
+
     func testStructuralEditingKeepsMultilineStrings() throws {
         let literal = "\"\"\"\n    first\nsecond\n    \"\"\""
         let source = "VStack {\n    HStack {\n        Text(\(literal)).id(\"text\")\n    }.id(\"row\")\n    Text(\"other\").id(\"other\")\n}"
