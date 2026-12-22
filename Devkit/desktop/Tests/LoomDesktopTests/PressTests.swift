@@ -28,6 +28,7 @@ final class PressTests: XCTestCase {
         events = []
         screen.down(inside, button: 0, clicks: 1, modifiers: 0)
         screen.move(outside, held: true)
+        screen.move(inside, held: false)
         screen.down(inside, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, ["press true 10 20", "press false 60 -5", "press true 10 20"])
     }

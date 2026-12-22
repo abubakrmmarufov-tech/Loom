@@ -914,7 +914,10 @@ public final class LayoutEngine {
         case .rect, .circle, .particles:
             let w = inner.width.isFinite ? inner.width : 0
             let h = inner.height.isFinite ? inner.height : 0
-            if e.kind == .circle, e.storedStyle.width == nil || e.storedStyle.height == nil { let d = min(w, h == 0 ? w : h); return CGSize(width: d, height: d) }
+            if e.kind == .circle, e.storedStyle.width == nil || e.storedStyle.height == nil {
+                let diameter = inner.width.isFinite ? min(w, h == 0 ? w : h) : h
+                return CGSize(width: diameter, height: diameter)
+            }
             return CGSize(width: w, height: h)
         }
     }

@@ -41,7 +41,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     guard let screen = Desktop.screen else { return }
     let p = CGPoint(x: Double(x), y: Double(y))
     switch kind {
-    case 0: screen.move(p, held: button == 1)
+    case 0: screen.move(p, held: button == 1, modifiers: modifiers)
     case 1: screen.down(p, button: button, clicks: Int(clicks), modifiers: modifiers)
     case 2: screen.up(p, button: button, clicks: Int(clicks), modifiers: modifiers)
     default: screen.exit()

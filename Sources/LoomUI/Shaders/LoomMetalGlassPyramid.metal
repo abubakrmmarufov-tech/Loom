@@ -79,7 +79,7 @@ static half4 lg_fetch(texture2d<half, access::read> cap, int2 t, constant int* P
     return cap.read(uint2(q));
 }
 
-static half4 lg_box(texture2d<half, access::read> cap, int2 s, constant int* P) {
+__attribute__((noinline)) static half4 lg_box(texture2d<half, access::read> cap, int2 s, constant int* P) {
     int2 t = 2 * s;
     half4 v00 = lg_fetch(cap, t, P);
     half4 v10 = lg_fetch(cap, t + int2(1, 0), P);

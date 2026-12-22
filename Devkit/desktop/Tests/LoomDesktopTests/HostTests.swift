@@ -283,4 +283,22 @@ final class HostTests: XCTestCase {
         screen.key("tab", modifiers: 0)
         XCTAssertFalse(screen.editing)
     }
+
+    func testAPictureInTextFollowsTheAlignmentOfItsLine() throws {
+        let screen = try open("""
+        VStack {
+            for side in ["start", "center", "end"] {
+                Text(spans: [["text": "A longer first line\\n"], ["image": side, "text": "*"]]).textAlign(side).fillWidth()
+            }
+        }
+        """)
+        var pictures: [String: CGRect] = [:]
+        screen.draw { name, _, rect in pictures[name] = rect; return true }
+        let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: shot) }
+        XCTAssertTrue(try Desktop.run(screen, Options(["pictures.loom", "--shot", shot.path])))
+        XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 0)
+        XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width, accuracy: 0.01)
+    }
 }

@@ -102,6 +102,20 @@ final class KernelTests: XCTestCase {
         try compare(speculate: false)
     }
 
+    func testIntegerMembershipMatchesEqualityInShortLists() {
+        let large = 9_007_199_254_740_993
+        let lists: [[Value]] = [
+            [], [.int(3), .int(Int.max)], [.string("3"), .bool(true), .null, .list([.int(3)])],
+            [.double(-0.0), .double(3), .double(3.5), .double(Double(large)), .double(.nan), .double(.infinity)]
+        ]
+        for items in lists {
+            for target in [0, 1, 3, large - 1, large, Int.max] {
+                let expected = items.contains { VM.equal($0, .int(target)) }
+                XCTAssertEqual(VM.contains(.list(items), .int(target)), .bool(expected))
+            }
+        }
+    }
+
     func testRepeatedContainsPreservesEqualityAndWorkLimit() throws {
         let predicate = Expr(code: [.slot(1), .local(0), .call(.contains, 2)])
         let filter = Expr(code: [.slot(0), .each(.filter, 0, 0)])

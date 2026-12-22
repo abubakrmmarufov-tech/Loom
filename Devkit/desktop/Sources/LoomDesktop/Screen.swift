@@ -26,7 +26,9 @@ final class Screen: LoomRuntimeDelegate {
     private weak var pinched: Element?
     private weak var pinchedChild: Screen?
     private(set) var pressedAt = CGPoint.zero
+    private var pressedPoint = CGPoint.zero
     private var drag: Element?
+    private var gesture: DragGesture?
     private var pressing: Element?
     private var selecting = false
     private var selectingText = false
@@ -163,7 +165,7 @@ final class Screen: LoomRuntimeDelegate {
         for (name, value) in updates { runtime.set(name, value) }
         updates = [:]
         let rowGeneration = session.rowGeneration
-        session.keptElements = [painter.field?.element, painter.selection?.element, pinched, painter.pressed, drag, hoverTarget].compactMap { $0 } + dropTargets
+        session.keptElements = [painter.field?.element, painter.selection?.element, pinched, painter.pressed, drag, gesture?.element, hoverTarget].compactMap { $0 } + dropTargets
         var root = session.layout(in: size)
         for _ in 0..<4 {
             let appeared = session.runAppearanceHandlers(), measured = measure()
@@ -279,6 +281,8 @@ final class Screen: LoomRuntimeDelegate {
         return .list(names.filter { mask & $0.bit != 0 }.map { .string($0.name) })
     }
 
+    private static func draggable(_ e: Element) -> Bool { e.style.onDrag != nil && !e.style.disabled }
+
     private static func enabledText(_ e: Element) -> Bool { e.kind == .text && !e.style.disabled }
 
     private func link(_ e: Element, at local: CGPoint) -> String? {
@@ -324,7 +328,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func hover(_ p: CGPoint?) {
         pointer = p
-        tooltips.aim(at: p.flatMap { painter.pressed == nil ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
+        tooltips.aim(at: p.flatMap { painter.pressed == nil && gesture?.active != true ? hit($0, { !$0.style.tooltip.isEmpty })?.element : nil }, p)
         painter.hovered = p.flatMap { hit($0, { !$0.kind.isTransparent })?.element }
         let found = p.flatMap { point in
             runtime.hoverHandlers ? hit(point) { $0.style.onHover != nil && !$0.style.disabled } : nil
@@ -345,7 +349,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func child(_ p: CGPoint) -> Screen? {
         guard !nested.isEmpty else { return nil }
-        return hit(p) { Self.interactive($0) || ($0.kind == .media && self.nested[Painter.source($0)] != nil) }.flatMap { nested[Painter.source($0.element)] }
+        return hit(p) { Self.interactive($0) || Self.draggable($0) || ($0.kind == .media && self.nested[Painter.source($0)] != nil) }.flatMap { nested[Painter.source($0.element)] }
     }
 
     private func local(_ p: CGPoint) -> CGPoint { placement.inverse?.apply(parent?.placement.apply(p) ?? p) ?? p }
@@ -357,7 +361,7 @@ final class Screen: LoomRuntimeDelegate {
         for child in nested.values { child.blur() }
     }
 
-    func move(_ p: CGPoint, held: Bool) {
+    func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
         if let menu = painter.menu {
             pointer = p
             painter.menu?.selected = menu.command(at: p)
@@ -369,10 +373,11 @@ final class Screen: LoomRuntimeDelegate {
                 hover(nil)
             }
             hoveredChild = child
-            return child.move(child.local(p), held: held)
+            return child.move(child.local(p), held: held, modifiers: modifiers)
         }
         hoveredChild?.exit()
         hoveredChild = nil
+        if held { pressedPoint = p }
         if held, let e = drag { slide(e, p) }
         if held, selecting, let field = painter.field, let e = field.element {
             field.place(spot(e, field, p), extending: true)
@@ -388,7 +393,40 @@ final class Screen: LoomRuntimeDelegate {
             }
         }
         if held, abs(p.x - pressStart.x) > 2 || abs(p.y - pressStart.y) > 2 { cancelLongPress() }
+        if held { pull(to: p, modifiers: modifiers) }
         hover(p)
+    }
+
+    private func grab(at p: CGPoint) {
+        guard let (e, local) = hit(p, Self.draggable), !yields(e, at: p) else { return }
+        gesture = DragGesture(e, at: p, grab: local, time: clock.now)
+    }
+
+    private func pull(to p: CGPoint, modifiers: UInt32) {
+        guard var g = gesture, let e = g.element, let action = e.style.onDrag else { return }
+        g.sample(p, at: clock.now)
+        g.active = g.active || g.moved(to: p, by: e.style.dragThreshold ?? 3)
+        let values = g.active ? g.arguments(e, to: p, ended: false, time: clock.now, modifiers: Self.modifiers(modifiers)) : nil
+        gesture = g
+        guard let values else { return }
+        cancelLongPress()
+        painter.pressed = nil
+        runtime.perform(action: action, on: e, arguments: values)
+    }
+
+    @discardableResult
+    private func drop(at p: CGPoint, modifiers: UInt32) -> Bool {
+        defer { gesture = nil }
+        guard var g = gesture, let e = g.element, let action = e.style.onDrag, g.active || (e.style.dragThreshold == 0 && g.moved(to: p, by: 0)) else { return false }
+        if g.last != p { g.sample(p, at: clock.now) }
+        runtime.perform(action: action, on: e, arguments: g.arguments(e, to: p, ended: true, time: clock.now, modifiers: Self.modifiers(modifiers)))
+        return true
+    }
+
+    private func yields(_ e: Element, at p: CGPoint) -> Bool {
+        guard e.style.yieldsToControls else { return false }
+        let found = hit(p) { $0 === e || $0.kind.isScroll || $0.kind == .list || $0.kind == .hlist || Field.takes($0) || Self.interactive($0) }
+        return found.map { !painter.below(e, $0.element) } ?? false
     }
 
     var tooltip: (text: String, at: CGPoint)? {
@@ -429,7 +467,6 @@ final class Screen: LoomRuntimeDelegate {
             painter.selection = nil
             return pressedChild.down(pressedChild.local(p), button: button, clicks: clicks, modifiers: modifiers)
         }
-        let last = pointer ?? p
         hover(p)
         if button == 1 { return menu(p) }
         guard button == 0 else { return }
@@ -437,14 +474,18 @@ final class Screen: LoomRuntimeDelegate {
         if modifiers & 2 != 0 { return menu(p) }
         #endif
         cancelLongPress()
-        release(at: last)
+        release(at: pressedPoint)
+        pressedPoint = p
         pressStart = p
+        if let held = gesture?.last { drop(at: held, modifiers: modifiers) }
         if select(p, clicks: clicks, extending: modifiers & 1 != 0) { return focus(nil) }
+        if !selectingText, hit(p, Self.enabledText).flatMap({ link($0.element, at: $0.local) }) == nil { grab(at: p) }
         guard let (e, local) = hit(p, Self.interactive) else {
             focus(nil)
             return
         }
         painter.pressed = e
+        if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle].contains(e.kind) { gesture = nil }
         if Field.takes(e) {
             focus(e, notify: false)
             if let field = painter.field {
@@ -479,6 +520,7 @@ final class Screen: LoomRuntimeDelegate {
             longPress = clock.schedule(e.style.longPressDelay ?? 0.35) { [weak self, weak e] in
                 guard let self, let e, self.painter.pressed === e else { return }
                 self.painter.pressed = nil
+                if e.style.longPressDelay != nil, self.painter.below(self.gesture?.element, e) { self.gesture?.active = true }
                 self.runtime.perform(action: action, on: e, directInput: true)
             }
         }
@@ -503,6 +545,7 @@ final class Screen: LoomRuntimeDelegate {
         let pressed = painter.pressed
         painter.pressed = nil
         release(at: p)
+        if drop(at: p, modifiers: modifiers) { return }
         if hypot(p.x - pressStart.x, p.y - pressStart.y) < 4,
            let (e, local) = hit(p, Self.enabledText), let target = link(e, at: local) {
             return open(e, target)
@@ -742,12 +785,7 @@ final class Screen: LoomRuntimeDelegate {
 
     private func magnified(at p: CGPoint) -> Element? {
         if let pressing, pressing.style.onMagnify != nil { return pressing }
-        guard let e = hit(p, { $0.style.onMagnify != nil && !$0.style.disabled })?.element else { return nil }
-        if e.style.yieldsToControls, let control = hit(p, Self.interactive)?.element, control !== e {
-            var parent: Element? = e
-            while let x = parent, x !== control { parent = x.parent }
-            if parent == nil { return nil }
-        }
+        guard let e = hit(p, { $0.style.onMagnify != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return nil }
         return e
     }
 

@@ -49,4 +49,13 @@ final class OptionsTests: XCTestCase {
             XCTAssertEqual(end, sample.end, sample.argument)
         }
     }
+
+    func testBenchFrameCountDefaultsOnlyWhenOmitted() throws {
+        let args = ["demo.loom", "--bench", "chat-fling-live", "--json", "out.json"]
+        XCTAssertEqual(try Options(args).frames, 240)
+        XCTAssertEqual(try Options(args + ["--frames", "3"]).frames, 3)
+        for value in ["", "typo", "1.5", "0", "-1", String(Int.max) + "0"] {
+            XCTAssertThrowsError(try Options(args + ["--frames", value]), value)
+        }
+    }
 }

@@ -47,6 +47,8 @@ final class GPUIMirrorResources {
         var converting = false
         var firstFrame: UInt64?
         var pixels: Data?
+        weak var waveform: CALayer?
+        var draws: Int?
 
         init(owner: AnyObject?, resource: GPUIResource, size: CGSize, opaque: Bool) {
             self.owner = owner
@@ -367,6 +369,12 @@ final class GPUIMirrorResources {
         let fit = min(1, CGFloat(Self.maximumSide) / max(pixels.width, pixels.height), (CGFloat(Self.maximumPixels) / (pixels.width * pixels.height)).squareRoot())
         let width = max(1, Int((pixels.width * fit).rounded(fit < 1 ? .down : .up)))
         let height = max(1, Int((pixels.height * fit).rounded(fit < 1 ? .down : .up)))
+        let size = CGSize(width: width, height: height)
+        let draws = redrawsInPlace ? (layer as? WaveformLayer)?.draws ?? (layer as? WaveformPlayedLayer)?.draws : nil
+        if let draws, let known, known.waveform === layer, known.draws == draws, known.size == size {
+            known.lastFrame = frame
+            return shown(known)
+        }
         let canvas = CALayer()
         canvas.bounds = CGRect(x: 0, y: 0, width: width, height: height)
         canvas.contents = object
@@ -374,16 +382,14 @@ final class GPUIMirrorResources {
         canvas.render(in: context)
         guard let data = context.makeImage()?.dataProvider?.data as Data? else { return nil }
         work.readbacks.add(data.count, since: started)
-        let size = CGSize(width: width, height: height)
-        if let known, redrawsInPlace, known.size == size, known.pixels == data {
-            known.lastFrame = frame
-            return shown(known)
-        }
         let entry = known ?? Entry(owner: object, resource: Self.makeHandle(), size: size, opaque: false)
+        entry.lastFrame = frame
+        entry.waveform = draws == nil ? nil : layer
+        entry.draws = draws
+        if redrawsInPlace, entry.size == size, entry.pixels == data { return shown(entry) }
         entry.resource.generation = generation
         entry.size = size
         entry.pixels = redrawsInPlace ? data : nil
-        entry.lastFrame = frame
         images[key] = entry
         ready.append((entry, GPUIImageUpload(resource: entry.resource, width: width, height: height, bytesPerRow: width * 4, bgra: data)))
         return shown(entry)

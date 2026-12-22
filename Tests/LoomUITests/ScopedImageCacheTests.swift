@@ -20,7 +20,7 @@ private func filledImage(side: Int, seed: UInt8) -> CGImage {
     return context.makeImage()!
 }
 
-private func footprintBytes() -> Int? {
+func footprintBytes() -> Int? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
     let report = FileManager.default.temporaryDirectory.appendingPathComponent("loom-footprint-\(getpid()).json")

@@ -5,6 +5,7 @@ mod clipboard;
 mod displays;
 mod drops;
 mod field;
+mod glide;
 #[cfg(feature = "capture")]
 mod lifecycle;
 mod media;

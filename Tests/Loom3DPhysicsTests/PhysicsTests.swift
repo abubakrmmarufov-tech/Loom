@@ -711,6 +711,39 @@ final class Loom3DPhysicsTests: XCTestCase {
         }
     }
 
+    func testLongRaysResolveSphereAndCapsuleSilhouettes() throws {
+        for (geometry, centerY): (P3Geometry, Float) in [(.sphere(radius: 1), 0), (.capsule(halfHeight: 2, radius: 1), 2)] {
+            let w = world()
+            let body = w.createBody(.init(type: .static))
+            w.addShape(body, geometry)
+            func cast(_ y: Float, _ z: Float) -> P3RayHit? {
+                w.rayCastClosest(from: V3(-1024, y, z), to: V3(1024, y, z))
+            }
+            XCTAssertNil(cast(centerY + 0.75, 0.75))
+            let hit = try XCTUnwrap(cast(centerY + 0.75, 0.5))
+            let x = -Float(0.1875).squareRoot()
+            XCTAssertEqual(hit.point.x, x, accuracy: 1e-5)
+            XCTAssertEqual(hit.normal.x, x, accuracy: 1e-5)
+            if centerY > 0 {
+                let side = try XCTUnwrap(cast(0, 0.875))
+                let sideX = -(1 - Float(0.875 * 0.875)).squareRoot()
+                XCTAssertEqual(side.point.x, sideX, accuracy: 1e-5)
+                XCTAssertEqual(side.normal.x, sideX, accuracy: 1e-5)
+            }
+        }
+    }
+
+    func testRoundRaysKeepStartAndEndConventions() {
+        for shape: P3Geometry in [.sphere(radius: 1), .capsule(halfHeight: 2, radius: 1)] {
+            let w = world()
+            w.addShape(w.createBody(.init(type: .static)), shape)
+            XCTAssertNil(w.rayCastClosest(from: .zero, to: V3(2, 0, 0)))
+            XCTAssertNil(w.rayCastClosest(from: V3(-2, 0, 0), to: V3(-1, 0, 0)))
+            XCTAssertEqual(w.rayCastClosest(from: V3(-1, 0, 0), to: .zero)?.fraction, 0)
+            XCTAssertEqual(w.rayCastClosest(from: V3(-2, 0, 1), to: V3(2, 0, 1))?.fraction, 0.5)
+        }
+    }
+
     func testRayCastHitsClosest() {
         let w = world()
         P3Scenes.ground(w)

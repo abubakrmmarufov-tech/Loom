@@ -104,6 +104,14 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertEqual(detected("john@example.com", mentions: true), ["john@example.com"])
     }
 
+    func testHashtagsAndCommandsKeepSupplementaryLettersInUTF16Ranges() {
+        let text = "😊 #𠮷野家 #東京𠮷! /𠮷 #cafe\u{301}😄 @alice𠮷"
+        let links = detectedTextLinks(in: text, mentions: true, hashtags: true, commands: true)
+        let expected = ["#𠮷野家", "#東京𠮷", "/𠮷", "#cafe\u{301}", "@alice"]
+        XCTAssertEqual(links.map(\.text), expected)
+        XCTAssertEqual(links.map(\.range), expected.map { (text as NSString).range(of: $0) })
+    }
+
     func testLinkRunsSplitTextAroundLinks() {
         let runs = textLinkRuns(in: "Site: https://example.com/a, mail john@example.com!")
         XCTAssertEqual(runs.map(\.text), ["Site: ", "https://example.com/a", ", mail ", "john@example.com", "!"])

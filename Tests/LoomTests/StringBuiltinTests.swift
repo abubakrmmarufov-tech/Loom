@@ -185,7 +185,13 @@ final class StringBuiltinTests: XCTestCase {
         }
     }
 
-    func testTrimMatchesFoundation() {
+    func testTrimMatchesCharacterWhitespace() {
+        func expectedTrim(_ text: String) -> String {
+            var slice = text[...]
+            while slice.first?.isWhitespace == true { slice = slice.dropFirst() }
+            while slice.last?.isWhitespace == true { slice = slice.dropLast() }
+            return String(slice)
+        }
         var texts = Self.corpus + Self.randomTexts()
         for byte in 0..<128 {
             let c = String(UnicodeScalar(UInt8(byte)))
@@ -198,8 +204,10 @@ final class StringBuiltinTests: XCTestCase {
             texts += around
         }
         for text in texts {
-            assertSame(call(.trim, .string(text)), VM.string(text.trimmingCharacters(in: .whitespacesAndNewlines)), "trim \(text.debugDescription)")
+            assertSame(call(.trim, .string(text)), VM.string(expectedTrim(text)), "trim \(text.debugDescription)")
         }
+        assertSame(call(.trim, .string("\u{200B}x\u{200B}")), .string("\u{200B}x\u{200B}"), "zero-width space")
+        assertSame(call(.trim, .string(" \u{301}x \u{301}")), .string("x"), "whitespace clusters")
         assertSame(call(.trim, .int(7)), .string("7"), "int")
     }
 

@@ -1,11 +1,11 @@
-name: Verify all six desktop changes with Swift 6.2.3 after upstream 1065
+name: Verify long presses with upstream dragging and the default Mac target
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 env:
-  BASE: fcb23d6705be7c64074f386f85d903cb41abda3b
+  BASE: 04a491c8effd211af51bbe34265a94fbdcb63872
 jobs:
   desktop:
     strategy:
@@ -62,6 +62,16 @@ jobs:
           swift --version
           rustc --version
           ls -lh ../gpui/target/release/libloom_gpui.*
+      - name: Test the long press branch with drag and lost button releases
+        run: |
+          set -eo pipefail
+          source=2cb18c966d466fd4a9dc7a8ac63b6c1bb5512be9
+          git restore --source="$source" -- Devkit/desktop Sources Tests
+          git diff --exit-code "$source" -- Devkit/desktop Sources Tests
+          (cd Devkit/desktop && swift test --filter LoomDesktopTests) 2>&1 | tee "$RUNNER_TEMP/press.log"
+          grep -E "testALongPressWithADelayStartsTheDrag.*passed" "$RUNNER_TEMP/press.log"
+          grep -E "testASecondPressStartsItsOwnDelay.*passed" "$RUNNER_TEMP/press.log"
+          git restore --source=HEAD -- Devkit/desktop Sources Tests
       - name: Check all six fixes and the independent tests
         working-directory: Devkit/desktop
         run: |
@@ -83,3 +93,26 @@ jobs:
           export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
           python3 Tests/ime/check.py replay "$bin"
           python3 Tests/selection/check.py "$bin"
+  appkit:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Verify production changes
+        run: |
+          git rev-parse HEAD
+          git diff --check "$BASE" HEAD
+          scripts/unsafe-diff.sh "$BASE" HEAD
+      - name: Run AppKit appearance tests
+        run: |
+          set -eo pipefail
+          sudo xcode-select --switch /Applications/Xcode_26.6.app
+          xcodebuild -version
+          swift --version
+          git diff --exit-code "$BASE" HEAD -- Package.swift
+          swift test --filter 'LazyAppearanceTests|ViewAppearanceTests' 2>&1 | tee "$RUNNER_TEMP/appearance.log"
+          grep -E 'testAConditionalViewAppearsAndDisappearsOncePerCreation.*passed' "$RUNNER_TEMP/appearance.log"
+          grep -E 'testAConditionalViewInsideARealizedRowAppearsAndDisappearsWithIt.*passed' "$RUNNER_TEMP/appearance.log"
