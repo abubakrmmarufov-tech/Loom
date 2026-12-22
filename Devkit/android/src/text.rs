@@ -221,6 +221,33 @@ pub extern "C" fn loom_text_byte(id: u32, n: u32, x: f32) -> u32 {
     })
 }
 
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LoomTextRun {
+    start: u32,
+    end: u32,
+    left: f32,
+    right: f32,
+    rtl: bool,
+}
+
+#[ffi_export]
+pub fn loom_text_runs(_id: u32, _line: u32) -> u32 {
+    1
+}
+
+#[ffi_export]
+pub fn loom_text_run(id: u32, n: u32, _index: u32) -> LoomTextRun {
+    LoomTextRun {
+        start: loom_text_line_start(id, n),
+        end: loom_text_line_end(id, n),
+        left: line(id, n, |l| l.glyphs.first().map_or(0., |g| g.x)),
+        right: line(id, n, |l| l.width),
+        rtl: false,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn loom_text_paint(
     id: u32,

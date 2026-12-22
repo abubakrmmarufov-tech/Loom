@@ -116,6 +116,7 @@ struct FieldSpot {
     var offset: Int
     var line: Int
     var column: Double?
+    var side = CaretSide.previous
 }
 
 struct FieldLayout {
@@ -159,19 +160,26 @@ struct FieldLayout {
 
     private func byte(_ offset: Int) -> Int { secure ? edit.characters(before: offset) * 3 : edit.bytes(before: offset) }
 
+    private func offset(byte: Int) -> Int { secure ? edit.offset(character: byte / 3) : edit.character(at: edit.offset(byte: byte)) }
+
     private func lead(_ line: Int) -> Double { left + block.lead(line, width: Double(area.width), align: align) }
 
     private func line(_ offset: Int, _ byte: Int) -> Int {
         if let spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }
-        return (0..<block.lines).last { block.start($0) <= byte } ?? 0
+        return line(at: byte)
     }
+
+    private func line(at byte: Int) -> Int { (0..<block.lines).last { block.start($0) <= byte } ?? 0 }
+
+    private func side(_ offset: Int, _ line: Int) -> CaretSide { spot.flatMap { $0.offset == offset && $0.line == line ? $0.side : nil } ?? .previous }
 
     func caret(_ offset: Int) -> CGRect {
         if !cells.isEmpty { return cells[max(0, min(cells.count - 1, offset))] }
         let byte = edit.text.isEmpty ? 0 : byte(offset)
         let line = line(offset, byte)
         let baseline = block.baselines.indices.contains(line) ? block.baselines[line] : 0
-        let x = lead(line) + (mirrored && edit.text.isEmpty ? Double(block.size.width) : block.x(line, byte))
+        let empty = mirrored ? Double(block.size.width) : 0
+        let x = lead(line) + (edit.text.isEmpty ? empty : block.x(line, byte, side(offset, line)))
         return CGRect(x: !wraps ? x : min(x, max(left, Double(area.maxX) - 1)), y: top + baseline - block.ascent, width: 1, height: block.ascent + block.descent)
     }
 
@@ -187,8 +195,9 @@ struct FieldLayout {
 
     private func spot(_ line: Int, x: Double) -> FieldSpot {
         guard !edit.text.isEmpty else { return FieldSpot(offset: 0, line: 0) }
-        let byte = block.byte(line, x - lead(line))
-        return FieldSpot(offset: secure ? edit.offset(character: byte / 3) : edit.character(at: edit.offset(byte: byte)), line: line)
+        let x = x - lead(line), byte = block.byte(line, x)
+        let offset = offset(byte: byte)
+        return FieldSpot(offset: offset, line: line, side: block.runs(line).side(at: self.byte(offset), near: x))
     }
 
     func character(under p: CGPoint) -> Int {
@@ -197,8 +206,7 @@ struct FieldLayout {
         let before = edit.before(offset), start = byte(before), end = byte(offset)
         guard start >= block.start(line) else { return offset }
         if line + 1 < block.lines, end >= block.start(line + 1) { return before }
-        let from = block.x(line, start), to = block.x(line, end), x = Double(p.x) - lead(line)
-        return x >= min(from, to) && x < max(from, to) ? before : offset
+        return block.precedes(line, end, Double(p.x) - lead(line)) ? before : offset
     }
 
     func edge(_ offset: Int, end: Bool) -> FieldSpot {
@@ -218,4 +226,109 @@ struct FieldLayout {
     }
 
     var page: Int { max(1, Int((Double(area.height) - Field.margin * 2) / max(1, block.height)) - 1) }
+}
+
+extension FieldLayout {
+    private struct Stop {
+        let line: Int
+        let run: LineRun
+        let forward: Bool
+
+        var opening: Int { forward ? run.bytes.lowerBound : run.bytes.upperBound }
+        var ending: Int { forward ? run.bytes.upperBound : run.bytes.lowerBound }
+    }
+
+    private var hasRightToLeft: Bool { cells.isEmpty && !edit.text.isEmpty && block.hasRightToLeft }
+
+    func step(_ offset: Int, right: Bool) -> FieldSpot {
+        guard hasRightToLeft else { return plain(right ? edit.after(offset) : edit.before(offset)) }
+        let path = path(from: offset, right: right)
+        var at = path.startIndex, byte = self.byte(offset)
+        if byte == path[at].ending, at + 1 < path.endIndex {
+            at += 1
+            let opening = path[at].opening
+            if path[at].line != path[at - 1].line, opening != byte { return spot(opening, path[at]) }
+            byte = opening
+        }
+        let stop = path[at]
+        guard byte != stop.ending else { return spot(byte, stop) }
+        let from = self.offset(byte: byte), reached = self.byte(stop.forward ? edit.after(from) : edit.before(from))
+        if reached == stop.ending, at + 1 < path.endIndex, path[at + 1].line > stop.line, path[at + 1].opening == reached {
+            return spot(reached, path[at + 1])
+        }
+        return spot(reached, stop)
+    }
+
+    func word(_ offset: Int, right: Bool) -> FieldSpot {
+        guard hasRightToLeft else { return plain(edit.word(from: offset, forward: right)) }
+        let path = path(from: offset, right: right), text = edit.text
+        var last = path[path.startIndex], byte = self.byte(offset), inside = false
+        for (index, stop) in zip(path.indices, path) {
+            if index > path.startIndex {
+                if inside, stop.line != last.line, stop.opening != byte { break }
+                byte = stop.opening
+                last = stop
+            }
+            let start = text.utf8.index(text.startIndex, offsetBy: min(byte, stop.ending))
+            let part = text[start..<text.utf8.index(start, offsetBy: abs(stop.ending - byte))]
+            for character in stop.forward ? Array(part) : part.reversed() {
+                let letter = character.isLetter || character.isNumber
+                if inside, !letter { return spot(byte, stop) }
+                inside = letter
+                byte += stop.forward ? character.utf8.count : -character.utf8.count
+            }
+        }
+        return spot(byte, last)
+    }
+
+    func edge(_ offset: Int, right: Bool) -> FieldSpot {
+        guard hasRightToLeft else { return plain(edge(offset, end: right).offset) }
+        let line = line(offset, byte(offset))
+        return edge(offset, end: right != isReversed(line, block.start(line)..<block.end(line)))
+    }
+
+    func collapse(_ range: Range<Int>, right: Bool) -> FieldSpot {
+        guard hasRightToLeft else { return plain(right ? range.upperBound : range.lowerBound) }
+        let from = byte(range.lowerBound), to = byte(range.upperBound), first = line(at: from), last = line(at: to)
+        let end = first == last ? right != isReversed(first, from..<to) : path(from: range.lowerBound, right: right).contains { $0.line == last }
+        return end ? FieldSpot(offset: range.upperBound, line: last) : FieldSpot(offset: range.lowerBound, line: first, side: .next)
+    }
+
+    private func plain(_ offset: Int) -> FieldSpot { FieldSpot(offset: offset, line: line(at: byte(offset))) }
+
+    private func spot(_ byte: Int, _ stop: Stop) -> FieldSpot {
+        FieldSpot(offset: offset(byte: byte), line: stop.line, side: stop.forward == (byte == stop.opening) ? .next : .previous)
+    }
+
+    private func isReversed(_ line: Int, _ bytes: Range<Int>) -> Bool {
+        block.x(line, bytes.lowerBound, .next) > block.x(line, bytes.upperBound, .previous)
+    }
+
+    private func readsRightToLeft(_ lines: ClosedRange<Int>) -> Bool {
+        let text = edit.text, bytes = text.utf8
+        let start = bytes.index(text.startIndex, offsetBy: block.start(lines.lowerBound))
+        let end = bytes.index(text.startIndex, offsetBy: block.end(lines.upperBound))
+        guard let letter = text[start..<end].firstIndex(where: \.isLetter) else { return false }
+        let byte = bytes.distance(from: text.startIndex, to: letter)
+        return block.runs(line(at: byte)).run(at: byte, .next)?.rightToLeft == true
+    }
+
+    private func path(from offset: Int, right: Bool) -> ArraySlice<Stop> {
+        let paragraphs = (0..<block.lines).reduce(into: [ClosedRange<Int>]()) { found, line in
+            if let last = found.last, block.start(line) == block.end(line - 1) {
+                found[found.count - 1] = last.lowerBound...line
+            } else {
+                found.append(line...line)
+            }
+        }
+        let down = right != readsRightToLeft(0...block.lines - 1)
+        let lines: [Int] = (down ? paragraphs : paragraphs.reversed()).flatMap { right != readsRightToLeft($0) ? Array($0) : $0.reversed() }
+        let path = lines.flatMap { line -> [Stop] in
+            let runs = block.runs(line)
+            return (right ? runs : runs.reversed()).map { Stop(line: line, run: $0, forward: right != $0.rightToLeft) }
+        }
+        let byte = self.byte(offset), line = self.line(offset, byte)
+        let run = block.runs(line).run(at: byte, side(offset, line))
+        return path[(path.firstIndex { $0.line == line && (run == nil || $0.run == run) } ?? 0)...]
+    }
 }
