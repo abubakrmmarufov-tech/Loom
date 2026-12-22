@@ -48,7 +48,7 @@ final class HostTests: XCTestCase {
     func testBoundTextChangeRunsOnceAfterEachCommit() throws {
         let screen = try open("""
         state name = ""
-        TextField("Name", text: $name).id("input").onChange { emit("changed", name, newValue) }
+        VStack { TextField("Name", text: $name).id("input").onChange { emit("changed", name, newValue) } }
         """)
         var edits: [[String]] = []
         screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
@@ -64,13 +64,31 @@ final class HostTests: XCTestCase {
     func testBoundCodeChangeSendsOnlyTheEditRecord() throws {
         let screen = try open("""
         state code = ""
-        CodeField(count: 4, code: $code).id("input").onChange { emit("changed", code, newValue.code, newValue.kind) }
+        VStack { CodeField(count: 4, code: $code).id("input").onChange { emit("changed", code, newValue.code, newValue.kind) } }
         """)
         var edits: [[String]] = []
         screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
         let session = try focus(screen)
         XCTAssertTrue(screen.imeCommitText("7", cursor: 1, session: session))
-        XCTAssertEqual(edits, [["7", "7", "type"]])
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(screen.imeDeleteSurrounding(before: 1, after: 0, codePoints: false, session: session))
+        XCTAssertEqual(edits, [["7", "7", "type"], ["", "", "delete"]])
+    }
+
+    func testBoundSliderChangeRunsOncePerStep() throws {
+        let screen = try open("""
+        state volume = 0
+        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 100)
+            .onChange { emit("changed", volume, newValue) }
+        """)
+        var edits: [[String]] = []
+        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        screen.frame(size, scale: 1, time: 0)
+        let end = CGPoint(x: 150, y: 50)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.move(end, held: true)
+        screen.up(end, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(edits, [["1", "1"], ["3", "3"]])
     }
 
     func testBoundSegmentChangeRunsOnceBeforeTap() throws {
