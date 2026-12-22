@@ -33,6 +33,10 @@ final class SyntaxAPITests: XCTestCase {
         }
     }
 
+    func testCombiningMarkRightAfterAnInterpolationKeepsTheStringClosed() {
+        XCTAssertNoThrow(try LoomCompiler.compile("VStack { Text(\"\\(1)\u{301}\") }"))
+    }
+
     func testStringStartingWithCombiningMarksKeepsItsDelimiterAndFollowingOffsets() throws {
         for padding in ["", String(repeating: " ", count: 520), String(repeating: "📨", count: 80)] {
             let prefix = "/*" + padding + "*/\r\n"

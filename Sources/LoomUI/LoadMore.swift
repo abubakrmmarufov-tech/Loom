@@ -34,12 +34,14 @@ extension LoomView {
             if let scrolled, scroll !== scrolled { continue }
             guard var pager = LoomLoadMore(e.style.loadMore, fallbackId: "list") else { continue }
             if pager.hasMore, hiddenLoadMoreTarget(e) { pager.hasMore = false }
-            var gate = loadMoreGates[pager.id] ?? LoomLoadMoreGate()
+            var key = pager.id
+            if case let .record(r) = e.style.loadMore, r["id"]?.asString == nil { key = "\u{0}\(ObjectIdentifier(e).hashValue)" }
+            var gate = loadMoreGates[key] ?? LoomLoadMoreGate()
             let remaining = scroll.kind == .hscroll
                 ? scroll.contentSize.width - scroll.leadingScrollOffset(scroll.scrollOffset.x) - scroll.frame.width
                 : scroll.contentSize.height - scroll.contentInsetBottom - scroll.scrollOffset.y - scroll.frame.height
             let fire = gate.fire(pager, remaining: remaining)
-            loadMoreGates[pager.id] = gate
+            loadMoreGates[key] = gate
             if fire { _ = runtime.handle("loadMore", [.string(pager.id)]) }
         }
     }

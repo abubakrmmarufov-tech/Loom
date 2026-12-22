@@ -483,6 +483,7 @@ extension KCompiler {
     mutating func compileLoop(cond: Int32, body: [ActionOp], index: Int32, inc: Int32, written: [Int32], locals: [Value]) -> KLoop? {
         do {
             var env = KEnv(vals: [], root: true, size: nil)
+            loopIndex = index
             for l in written {
                 let current = Int(l) < locals.count ? locals[Int(l)] : .null
                 let scalar = speculate && KCompiler.isScalar(current)
@@ -597,7 +598,7 @@ extension KCompiler {
                     let start = try operandList(shape.source.map { $0 >= 0 && $0 < items.count ? items[$0] : .c(.null) })
                     let ko = try operand(key)
                     let used = Set(operands[Int(start)...])
-                    for h in homes where !h.scalar && assigned.contains(h.local) && !liveIn.contains(h.local) && !later.contains(h.local) && !used.contains(h.reg) && h.reg != ko {
+                    for h in homes where !h.scalar && h.local > loopIndex && assigned.contains(h.local) && !liveIn.contains(h.local) && !later.contains(h.local) && !used.contains(h.reg) && h.reg != ko {
                         try emit(KI(op: .vclear, d: h.reg))
                     }
                     try emit(KI(op: .stRec, d: start, a: s, b: ko, c: lit, e: Int32(shape.source.count)))

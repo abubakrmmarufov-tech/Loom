@@ -26,6 +26,49 @@ final class TextLimitGraphemePrefixTests: XCTestCase {
         XCTAssertEqual(edit.text, "👍!")
     }
 
+    func testUnmarkKeepsSelectionAcrossTrimmedPreedit() {
+        var edit = LoomTextEdit("ab", limit: 3)
+        edit.place(1)
+        edit.mark(with: "🌍xy")
+        edit.select(5..<6, reversed: true)
+        edit.unmark()
+        XCTAssertEqual(edit.text, "a🌍b")
+        XCTAssertEqual(edit.selected, "b")
+        XCTAssertEqual(edit.anchor, 4)
+        XCTAssertEqual(edit.caret, 3)
+        XCTAssertNil(edit.marked)
+        XCTAssertEqual(edit.undoDepth, 1)
+        edit.revert()
+        XCTAssertEqual(edit.text, "ab")
+        XCTAssertEqual(edit.selection, 1..<1)
+    }
+
+    func testUnmarkClipsOnlyTheRemovedEndOfTheSelection() {
+        var edit = LoomTextEdit("ab", limit: 3)
+        edit.place(1)
+        edit.mark(with: "🌍xy", selected: 0..<3)
+        edit.unmark()
+        XCTAssertEqual(edit.selected, "🌍")
+        XCTAssertEqual(edit.selection, 1..<3)
+    }
+
+    func testUnmarkAtCapacityPreservesSelectionAndRedo() {
+        var edit = LoomTextEdit("ab", limit: 2)
+        edit.select(0..<1)
+        edit.replace(with: "x")
+        edit.revert()
+        edit.place(1)
+        edit.mark(with: "🌍")
+        edit.select(3..<4)
+        edit.unmark()
+        XCTAssertEqual(edit.text, "ab")
+        XCTAssertEqual(edit.selected, "b")
+        XCTAssertNil(edit.marked)
+        XCTAssertEqual(edit.undoDepth, 0)
+        edit.redo()
+        XCTAssertEqual(edit.text, "xb")
+    }
+
     func testPasteCanExtendBothNeighborsAtCapacity() {
         var edit = LoomTextEdit("👨💻", limit: 2)
         edit.place(2)

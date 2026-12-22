@@ -90,7 +90,7 @@ impl State {
         if bounds.is_empty() || w <= 0. || h <= 0. || opacity <= 0. {
             return;
         }
-        let image = item.image.as_ref().unwrap();
+        let image = item.image.unwrap();
         let mut tile = image.tile;
         let crop = |a: f32, len: f32, n: i32| {
             let start = (a * n as f32).round().clamp(0., n as f32) as i32;
@@ -120,7 +120,7 @@ impl State {
         let (left, top) = (m.sx * x + m.tx, m.sy * y + m.ty);
         let (sx, sy) = (m.sx * w / wide, m.sy * h / tall);
         let content_mask = self.mask();
-        let glyphs = item.text.as_ref().unwrap();
+        let glyphs = item.text.unwrap();
         scene.push_layer();
         for glyph in glyphs.iter() {
             let tile = glyph.mask.tile;

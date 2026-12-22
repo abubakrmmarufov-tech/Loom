@@ -92,8 +92,8 @@ struct LoomTiledParser {
 
         let layerEntries = try Self.array(map, "layers") ?? []
         try parseLayers(layerEntries, depth: 1, prefix: "", offset: .zero, visible: true, opacity: 1, parallax: SIMD2(1, 1), inheritedCollides: nil)
-        if !explicitCollides.contains(true) {
-            for index in layers.indices { layers[index].collides = true }
+        if !layers.contains(where: \.collides) {
+            for index in layers.indices where !explicitCollides[index] { layers[index].collides = true }
         }
         return LoomTilemap(width: width, height: height, tileWidth: tileWidth, tileHeight: tileHeight, tilesets: tilesets, layers: layers, objects: objects)
     }

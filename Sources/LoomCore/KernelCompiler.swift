@@ -83,6 +83,7 @@ struct KCompiler {
     var homes: [KHome] = []
     var assigned: Set<Int32> = []
     var liveIn: Set<Int32> = []
+    var loopIndex: Int32 = 0
     var pendingSteps = 0
 
     static let inlineDepth = 10

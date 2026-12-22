@@ -605,6 +605,20 @@ extension MetalGlassTests {
         XCTAssertEqual(group.draws, before + 1)
     }
 
+    func testSegmentsFollowTheValueBackAfterATapOnTheSelectedSegment() {
+        let savedStills = LoomMetalGlass.stills
+        LoomMetalGlass.stills = true
+        defer { LoomMetalGlass.stills = savedStills }
+        let control = LoomGlassSegmentedControl(labels: ["One", "Two"], size: .extraLarge, selected: 0)
+        let point = CGPoint(x: control.layout.pillFrames[0].midX, y: 18)
+        control.press(at: point)
+        XCTAssertEqual(control.release(at: point), 0)
+        for selected in [1, 0] {
+            control.configure(labels: ["One", "Two"], size: .extraLarge, selected: selected, dark: false, key: true)
+            XCTAssertEqual(control.model.selected, selected)
+        }
+    }
+
     func testContentMovedByStateRedrawsTheIdleGlass() throws {
         try requireGPU()
         let savedStills = LoomMetalGlass.stills
@@ -677,6 +691,51 @@ extension MetalGlassTests {
         XCTAssertGreaterThan(draw(at: t + 6.2), 0)
         settle(at: t + 9)
         XCTAssertEqual(draw(at: t + 9.1), 0)
+    }
+
+    func testSharedCaptureDrawsEveryGlassAsItsOwnCaptureDoes() throws {
+        try requireGPU()
+        let savedStills = LoomMetalGlass.stills
+        LoomMetalGlass.stills = false
+        defer {
+            LoomMetalGlass.stills = savedStills
+            LoomMetalGlass.sharesCaptures = true
+        }
+        let source = """
+        state x = 0
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) { for i in range(20) key i { Rect().fill(i % 2 == 0 ? "#1E6FD9" : "#F2B705").frame(width: 20, height: 300) } }.offset(x: x)
+            ZStack { Text("Under") }.frame(width: 120, height: 80).glass(radius: 20).offset(x: 20, y: 20).id("a")
+            ZStack {}.frame(width: 120, height: 80).glass(radius: 20).offset(x: 150, y: 20).id("b")
+            ZStack {}.frame(width: 120, height: 80).glass(radius: 20).offset(x: 180, y: 110).id("c")
+            Rect().fill("#101010").frame(width: 60, height: 30).offset(x: 40, y: 200)
+            ZStack {}.frame(width: 120, height: 80).glass(radius: 20).offset(x: 20, y: 190).id("d")
+            ZStack {}.frame(width: 100, height: 60).glass(radius: 20).offset(x: 60, y: 60).id("e")
+            ZStack(alignment: .topLeading) { ZStack {}.frame(width: 120, height: 80).glass(radius: 20).offset(x: 30, y: 30).id("f") }.frame(width: 90, height: 80).clip().offset(x: 230, y: 180)
+            ZStack {}.frame(width: 90, height: 50).glass(radius: 20).offset(x: 300, y: 230).id("g")
+        }.frame(width: 400, height: 300)
+        """
+        func pictures(shared: Bool) throws -> (pictures: [Data], batched: Int) {
+            LoomMetalGlass.sharesCaptures = shared
+            let (view, window) = try self.view(source)
+            defer { window.close() }
+            let groups = try ["a", "b", "c", "d", "e", "f", "g"].map { try XCTUnwrap(layer(view, id: $0)?.surface?.metalGlass?.group) }
+            for x in [0, 7, 30] {
+                view.runtime.set("x", .int(x))
+                view.updateNow()
+                for _ in 0..<200 {
+                    let drawn = view.renderer.drawMetalGlass(still: false)
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                    if drawn == 0, groups.allSatisfy({ $0.inFlight == 0 }) { break }
+                }
+            }
+            let data = try groups.map { g in try XCTUnwrap(LoomShaders.readBack(try XCTUnwrap(g.latest?.texture))?.dataProvider?.data) as Data }
+            return (data, groups.filter { $0.contentKey != nil }.count)
+        }
+        let own = try pictures(shared: false), shared = try pictures(shared: true)
+        XCTAssertEqual(own.batched, 0)
+        XCTAssertEqual(shared.batched, 5)
+        for (i, name) in ["a", "b", "c", "d", "e", "f", "g"].enumerated() { XCTAssertEqual(own.pictures[i], shared.pictures[i], name) }
     }
 
     func testClipTrueMasksTheMetalOutputToTheShape() throws {

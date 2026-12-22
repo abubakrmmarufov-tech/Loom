@@ -695,10 +695,10 @@ final class Kernel {
                 if a.tag == KS.tInt, a.i != .min { s[d] = .int(Swift.abs(a.i)) } else { s[d] = a.asDouble.map { .double(Swift.abs($0)) } ?? .null }
             case .smin:
                 let a = s[Int(i.a)], b = s[Int(i.b)]
-                s[d] = (KMath.compare(b, a) ?? 0) < 0 ? b : a
+                s[d] = a.tag == KS.tNull || (b.tag != KS.tNull && (KMath.compare(b, a) ?? 0) < 0) ? b : a
             case .smax:
                 let a = s[Int(i.a)], b = s[Int(i.b)]
-                s[d] = (KMath.compare(a, b) ?? 0) < 0 ? b : a
+                s[d] = a.tag == KS.tNull || (b.tag != KS.tNull && (KMath.compare(a, b) ?? 0) < 0) ? b : a
             case .sinc:
                 let x = s[d]
                 if x.tag == KS.tInt { s[d] = .int(x.i &+ 1) }

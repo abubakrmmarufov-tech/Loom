@@ -64,7 +64,7 @@ public struct LoomCameraRig: Equatable {
 
     public var settled: Bool {
         guard started else { return true }
-        return trauma == 0 && shakeOffset == .zero && simd_length_squared(goal - position) < 1e-6 && position == previous
+        return trauma == 0 && shakeOffset == .zero && previousShake == .zero && simd_length_squared(goal - position) < 1e-6 && position == previous
     }
 
     public var goal: SIMD3<Float> { clamp(anchor + lead) }

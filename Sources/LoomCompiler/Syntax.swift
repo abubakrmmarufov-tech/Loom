@@ -120,7 +120,7 @@ struct Lexer {
 
         static func delimiterPieces(_ character: Character) -> [Character]? {
             let scalars = character.unicodeScalars
-            guard scalars.count > 1, let first = scalars.first, first == "\"" else { return nil }
+            guard scalars.count > 1, let first = scalars.first, first == "\"" || first == ")" else { return nil }
             return [Character(first)] + Array(String(String.UnicodeScalarView(scalars.dropFirst())))
         }
 

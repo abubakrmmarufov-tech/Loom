@@ -31,6 +31,15 @@ final class CoreEfficiencyTests: XCTestCase {
         XCTAssertTrue(decoded.nodes.contains { $0.props.contains { $0.value == .constant(.string("éAB")) } })
     }
 
+    func testSlotSetSubtractingLeavesNoEmptyWords() {
+        XCTAssertTrue(SlotSet(70).subtracting(SlotSet(70)).isEmpty)
+        XCTAssertEqual(SlotSet(70).subtracting(SlotSet(70)), SlotSet())
+        var both = SlotSet(70)
+        both.insert(200)
+        XCTAssertEqual(both.subtracting(SlotSet(70)), SlotSet(200))
+        XCTAssertEqual(both.subtracting(SlotSet(200)), SlotSet(70))
+    }
+
     func testSlotSetIsOnly() {
         XCTAssertTrue(SlotSet(3).isOnly(3))
         XCTAssertFalse(SlotSet(3).isOnly(4))

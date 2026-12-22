@@ -179,6 +179,37 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(several.text, "a\nb\nc\n\t")
     }
 
+    func testUnicodeLineBreaksAreNormalizedInBothFieldModes() {
+        var single = LoomTextEdit()
+        single.replace(with: "a\u{85}b\u{2028}c\u{2029}d")
+        XCTAssertEqual(single.text, "abcd")
+        XCTAssertEqual(single.caret, 4)
+        XCTAssertEqual(single.selection, 4..<4)
+        XCTAssertNil(single.marked)
+
+        var several = LoomTextEdit(multiline: true)
+        several.replace(with: "a\u{85}b\u{2028}c\u{2029}d")
+        XCTAssertEqual(several.text, "a\nb\nc\nd")
+        XCTAssertEqual(several.caret, 7)
+
+        several.replace(with: "\r\u{85}\n\u{2028}\u{2029}")
+        XCTAssertEqual(several.text, "a\nb\nc\nd\n\n\n\n\n")
+
+        var composing = LoomTextEdit()
+        composing.mark(with: "p\u{2028}q\u{85}r")
+        XCTAssertEqual(composing.text, "pqr")
+        XCTAssertEqual(composing.marked, 0..<3)
+        composing.replace(with: "p\u{85}q")
+        XCTAssertEqual(composing.text, "pq")
+        XCTAssertNil(composing.marked)
+        XCTAssertEqual(composing.selection, 2..<2)
+
+        var markedMultiline = LoomTextEdit(multiline: true)
+        markedMultiline.mark(with: "x\u{2029}y")
+        XCTAssertEqual(markedMultiline.text, "x\ny")
+        XCTAssertEqual(markedMultiline.marked, 0..<3)
+    }
+
     func testExternalChangeEndsComposition() {
         var edit = LoomTextEdit("a😀")
         edit.mark(with: "に")

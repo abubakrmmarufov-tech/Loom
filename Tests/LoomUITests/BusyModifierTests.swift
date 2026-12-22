@@ -97,7 +97,7 @@ final class BusyModifierTests: XCTestCase {
         state step = 1
         VStack {
             Slider(value: $level).frame(width: 200, height: 30).id("slider")
-            StepSlider(value: step, steps: ["A", "B", "C"]).frame(width: 200, height: 40).onChange { step = newValue }.id("steps")
+            StepSlider(value: step, steps: ["A", "B", "C"]).padding(h: 14, v: 12).frame(width: 200).onChange { step = newValue }.id("steps")
         }.busy(pending)
         """)
         let slider = try XCTUnwrap(view.element(id: "slider"))
@@ -321,5 +321,33 @@ final class BusyModifierTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "code"), .string("12"))
         XCTAssertEqual(view.runtime.value(of: "time"), .int(600))
         XCTAssertFalse(picker.adjust(0, up: true))
+    }
+
+    func testAPressStartedBeforeBusyDoesNotApplyOnRelease() throws {
+        let view = try makeView("""
+        state step = 0
+        state tab = 0
+        VStack {
+            StepSlider(value: step, steps: ["A", "B", "C"]).padding(h: 14, v: 12).frame(width: 200).onChange { step = newValue }.id("steps")
+            Segments(titles: ["A", "B", "C"], binding: $tab).frame(width: 200, height: 40).id("tabs")
+        }.busy(pending)
+        """)
+        let steps = try XCTUnwrap(view.element(id: "steps"))
+        let layer = try XCTUnwrap(steps.renderObject as? StepSliderLayer)
+        var commits: [DispatchWorkItem] = []
+        layer.schedule = { commits.append($1) }
+        let geometry = try XCTUnwrap(layer.geometry)
+        let third = CGPoint(x: view.rect(of: steps).minX + geometry.center(2), y: view.rect(of: steps).minY + geometry.pressArea.midY)
+        let tabs = view.renderedFrame(try XCTUnwrap(view.element(id: "tabs")))
+        for point in [third, CGPoint(x: tabs.maxX - tabs.width / 6, y: tabs.midY)] {
+            view.mouseDown(with: event(view, .leftMouseDown, point))
+            XCTAssertTrue(layer.tracking || point != third)
+            set(view, "pending", .bool(true))
+            view.mouseUp(with: event(view, .leftMouseUp, point))
+            for work in commits where !work.isCancelled { work.perform() }
+            set(view, "pending", .bool(false))
+        }
+        XCTAssertEqual(view.runtime.value(of: "step"), .int(0))
+        XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
     }
 }

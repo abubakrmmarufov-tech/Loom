@@ -8,7 +8,7 @@ public enum LoomAssetJSONParser {
     public static func parse(_ data: Data, limits: LoomAssetValuePayload.Limits, requiresRecord: Bool,
                              uniqueKeys: Bool = false) throws -> LoomAssetValue {
         typealias Failure = LoomAssetValuePayload.Failure
-        guard data.count <= limits.inputBytes, String(data: data, encoding: .utf8) != nil else {
+        guard data.count <= limits.inputBytes, !data.contains(0), String(data: data, encoding: .utf8) != nil else {
             throw Failure.malformed
         }
         try checkStructure(data, maximumDepth: limits.depth + (requiresRecord ? 1 : 0), uniqueKeys: uniqueKeys)

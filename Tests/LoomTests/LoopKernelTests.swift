@@ -87,6 +87,28 @@ final class LoopKernelTests: XCTestCase {
         XCTAssertTrue(slow.loopKernels.isEmpty)
     }
 
+    func testLoopKernelKeepsOuterLocalsReadAfterTheLoop() throws {
+        let (fast, slow) = try runtimes("""
+        state ents = map(range(4), i => ["x": i])
+        state last = ["x": 0]
+        on step() {
+            var seen = ["x": 0]
+            for i in range(count(ents)) {
+                seen = ents[i]
+                ents[i] = ["x": ents[i].x + 1]
+            }
+            last = seen
+        }
+        Text("\\(last.x)")
+        """)
+        for round in 0..<8 {
+            fast.handle("step", [])
+            slow.handle("step", [])
+            assertSame(fast, slow, "round \(round)")
+        }
+        XCTAssertFalse(fast.loopKernels.isEmpty)
+    }
+
     func testLoopKernelStopsAtTheActionStepLimit() throws {
         let (fast, slow) = try runtimes(LoopKernelTests.source)
         for n in [20, 20, 20, 20, 20, 30_000, 12_000, 13_000, 30_000] {

@@ -4409,6 +4409,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         endGlassPress(animated: true)
         if let e = segmentsTracking {
             segmentsTracking = nil
+            if isBusy(e) {
+                (e.renderObject as? SegmentsLayer)?.cancelTracking()
+                return
+            }
             if let l = e.renderObject as? SegmentsLayer, let pick = l.release(at: l.convert(convert(event.locationInWindow, from: nil), from: content)) {
                 pickSegment(e, pick.index, changed: pick.changed)
             }
@@ -4416,6 +4420,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if let e = stepSliderTracking {
             stepSliderTracking = nil
+            if isBusy(e) {
+                (e.renderObject as? StepSliderLayer)?.cancelTracking()
+                return
+            }
             (e.renderObject as? StepSliderLayer)?.release { [weak self, weak e] index in
                 guard let self, let e, e.renderObject is StepSliderLayer else { return }
                 self.nativeChanged(e, .int(index))

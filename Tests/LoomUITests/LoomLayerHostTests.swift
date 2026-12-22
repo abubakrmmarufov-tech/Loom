@@ -57,6 +57,21 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertGreaterThan(host.renderPasses, 0)
     }
 
+    func testClicksFollowOffsetViews() throws {
+        let host = LoomLayerHost(document: try document("""
+        state n = 0
+        HStack {
+            Rect().frame(width: 20, height: 20).fill("red").offset(x: 40).onTap { n += 1 }.id("r")
+        }
+        """), size: CGSize(width: 100, height: 20))
+        let r = try XCTUnwrap(host.element(id: "r"))
+        let frame = host.frame(of: r)
+        XCTAssertFalse(host.takesClick(at: CGPoint(x: frame.midX, y: frame.midY)))
+        XCTAssertTrue(host.click(at: CGPoint(x: frame.midX + 40, y: frame.midY)))
+        XCTAssertTrue(host.element(at: CGPoint(x: frame.midX + 40, y: frame.midY)) === r)
+        XCTAssertEqual(host.value(of: "n")?.asDouble, 1)
+    }
+
     func testStateChangesRenderAgain() throws {
         let host = LoomLayerHost(document: try document("""
         state wide = false

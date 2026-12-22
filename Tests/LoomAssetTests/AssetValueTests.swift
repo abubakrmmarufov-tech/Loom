@@ -4,6 +4,14 @@ import LoomAssetWire
 import XCTest
 
 final class AssetValueTests: XCTestCase {
+    func testUTF16InputCannotHideDuplicateKeys() throws {
+        let text = "{\"x\":\"\u{0122}\",\"a\":1,\"a\":2,\"y\":\"\u{0122}\"}"
+        for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian] {
+            let data = try XCTUnwrap(text.data(using: encoding))
+            XCTAssertThrowsError(try LoomAssetJSONParser.parse(data, limits: .json, requiresRecord: false, uniqueKeys: true))
+        }
+    }
+
     func testMetadataParserRejectsDuplicateKeysLikeTheAppReader() throws {
         let limits = LoomAssetValuePayload.Limits.pluginMetadata
         for text in [#"{"a":1,"a":2}"#, #"{"a":1,"\u0061":2}"#, #"{"x":{"b":[],"b":null}}"#, #"[{"k":1,"k":1}]"#, #"{"a":[}"#] {

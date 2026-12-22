@@ -182,6 +182,36 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
     }
 
+    func testUpAndDownArrowsMoveAFocusedVerticalSlider() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state level = 0.5
+        state waiting = false
+        state routed = 0
+        on key(name, modifiers) { routed = routed + 1 }
+        Slider(value: $level).vertical().step(0.25).frame(width: 30, height: 80).busy(waiting).id("volume")
+        """, window: window)
+        view.routesKeys = true
+        view.focus(try XCTUnwrap(view.element(id: "volume")))
+        func press(_ code: UInt16, _ characters: String) throws {
+            view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: code)))
+            view.updateNow()
+        }
+        try press(126, "\u{f700}")
+        XCTAssertEqual(view.runtime.value(of: "level"), .double(0.75))
+        try press(125, "\u{f701}")
+        try press(125, "\u{f701}")
+        XCTAssertEqual(view.runtime.value(of: "level"), .double(0.25))
+        view.runtime.set("waiting", .bool(true))
+        view.updateNow()
+        try press(126, "\u{f700}")
+        XCTAssertEqual(view.runtime.value(of: "level"), .double(0.25))
+        XCTAssertEqual(view.runtime.value(of: "routed"), .int(0))
+    }
+
     func testFocusedSliderStopsChangingWhenDisabled() throws {
         let window = window()
         defer { window.close() }

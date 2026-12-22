@@ -65,7 +65,6 @@ final class LoomGPUINativeMask {
 
 final class LoomGPUIWindowSurface {
     private static let quietFrames = 20
-    private static let beginBytes = 32
     private(set) weak var window: NSWindow?
     private var surfaceLayer = LoomGPUIWindowSurface.makeSurfaceLayer()
     private let mask = LoomGPUINativeMask()
@@ -76,7 +75,7 @@ final class LoomGPUIWindowSurface {
     private var handle: NSNumber?
     private var pixels = CGSize.zero
     private var scale: CGFloat = 0
-    private var last: Data?
+    private var isShown = false
     private var ticked = false
     private var quiet = 0
     private var failed = false
@@ -106,7 +105,7 @@ final class LoomGPUIWindowSurface {
         surfaceLayer.removeFromSuperlayer()
         if let handle { _ = LoomGPUIRenderer.call(["destroy", handle]) }
         handle = nil
-        last = nil
+        isShown = false
         root = nil
         surfaceLayer.drawableSize = CGSize(width: 1, height: 1)
         surfaceLayer = Self.makeSurfaceLayer()
@@ -143,8 +142,9 @@ final class LoomGPUIWindowSurface {
             return
         }
         let time = driven ?? (stopClock == nil ? CACurrentMediaTime() : clock?.frameTarget ?? CACurrentMediaTime())
+        if !isShown { mirror.encodeAgain() }
         let frame = mirror.frame(root: root, size: root.bounds.size, scale: scale, time: time)
-        let changed = last?.dropFirst(Self.beginBytes) != frame.data.dropFirst(Self.beginBytes)
+        let changed = !isShown || !frame.isUnchanged
         if changed, let handle {
             let started = CACurrentMediaTime()
             let accepted = LoomGPUIRenderer.succeeds(["submit", handle, frame.data])
@@ -153,12 +153,13 @@ final class LoomGPUIWindowSurface {
                 NSLog("Loom GPUI: the renderer refused a frame of %d bytes", frame.data.count)
                 _ = LoomGPUIRenderer.call(["destroy", handle])
                 self.handle = nil
+                isShown = false
                 mirror.reset()
                 if driven == nil { keepRunning() }
                 return
             }
             submissions += 1
-            last = frame.hasPixels ? nil : frame.data
+            isShown = true
         }
         if GPUIFrameLog.enabled { log.add(mirror.statistics, mirror.resources, submit: submitSeconds, bytes: frame.data.count, surface: handle) }
         mask.apply(frame.natives, to: root)
@@ -198,7 +199,7 @@ final class LoomGPUIWindowSurface {
         }
         pixels = size
         self.scale = scale
-        last = nil
+        isShown = false
         return true
     }
 }

@@ -178,6 +178,23 @@ final class AudioEngineTests: XCTestCase {
         XCTAssertEqual(plugin.session.stats.plays, 1)
     }
 
+    func testNaNDeclaredVolumeStaysFiniteAfterAudioVolume() throws {
+        let source = """
+        import audio
+        state level = "nan"
+        Text("Music").audio(volume: level)
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 240, height: 160), trust: .app)
+        let plugin = LoomAudioPlugin.attach(to: view, engine: engine)
+        defer { plugin.detach(view) }
+        view.updateNow()
+        plugin.didRender(view)
+        XCTAssertEqual(plugin.session.settings.master, 1)
+        plugin.perform("audio.volume", [.string("effects"), .double(0.5)])
+        XCTAssertEqual(plugin.session.settings.master, 1)
+        XCTAssertEqual(plugin.session.settings.effects, 0.5)
+    }
+
     func testAudioConfigurationKeepsImperativeMusicUntilDeclaredTrackChanges() throws {
         let names = (0..<3).map { "track\($0)-\(UUID().uuidString)" }
         for name in names { LoomAudio.register(name: name, clip: .mono(name: name, samples: [Float](repeating: 0.25, count: 4800))) }

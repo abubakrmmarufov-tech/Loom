@@ -13,6 +13,9 @@ struct Parser {
     static let environmentFields: Set<String> = ["rtl", "reduceMotion", "reduceTransparency"]
     var depth = 0
     static let maxDepth = 128
+    static let maxReturnChain = 1024
+    var returnChain = 0
+    var returnChainTooLong = false
     static let gameAssetKeywords: Set<String> = ["pixels", "tilemap", "spritesheet"]
 
     mutating func enter() throws {
@@ -281,6 +284,7 @@ struct Parser {
                 f.functions.append((name, params, pureBlock.body, l))
                 return
             } catch let failure as CompileError {
+                if returnChainTooLong { throw failure }
                 pureFailure = failure
             }
             p = savedP
@@ -364,6 +368,12 @@ struct Parser {
     }
 
     mutating func pureReturns() throws -> ExprAST {
+        returnChain += 1
+        defer { returnChain -= 1 }
+        if returnChain > Parser.maxReturnChain {
+            returnChainTooLong = true
+            throw error("more than \(Parser.maxReturnChain) chained returns in one function")
+        }
         if isIdent("return") {
             next()
             return try expr()

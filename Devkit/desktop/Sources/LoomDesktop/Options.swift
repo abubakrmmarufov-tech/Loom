@@ -116,9 +116,7 @@ struct Options {
             case "--key": steps.append(.key(value))
             case "--commit": steps.append(.commit(value))
             case "--preedit":
-                guard let mark = value.lastIndex(of: "@") else { steps.append(.preedit(value, .max, .max)); break }
-                let v = try numbers(String(value[value.index(after: mark)...]), 2, argument).map { UInt32(max(0, min(1_048_576, $0))) }
-                steps.append(.preedit(String(value[..<mark]), v[0], v[1]))
+                steps.append(Self.preedit(value))
             case "--drag", "--drop":
                 let parts = value.split(separator: ",", maxSplits: 2).map(String.init)
                 guard parts.count == 3 else { throw Failure("\(argument) needs x,y,path") }
@@ -164,5 +162,15 @@ struct Options {
         icons = icons ?? find("icons")
         strings = strings ?? find("Localizable.strings")
         media = media ?? find("media/media.json")
+    }
+
+    private static func preedit(_ value: String) -> Step {
+        guard let mark = value.lastIndex(of: "@") else { return .preedit(value, .max, .max) }
+        let offsets = value[value.index(after: mark)...].split(separator: ",", omittingEmptySubsequences: false)
+        guard offsets.count == 2, let start = Double(offsets[0]), let end = Double(offsets[1]),
+              start.isFinite, end.isFinite else { return .preedit(value, .max, .max) }
+        let lower = UInt32(max(0, min(1_048_576, start)))
+        let upper = UInt32(max(0, min(1_048_576, end)))
+        return .preedit(String(value[..<mark]), lower, upper)
     }
 }

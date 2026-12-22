@@ -192,6 +192,9 @@ final class GPUIHostTests: XCTestCase {
             XCTAssertNil(renderer.frame)
             surface.pass(at: 3)
             surface.pass(at: 4)
+            XCTAssertEqual(renderer.sizes.count, 1)
+            layer.frame.origin.x += 5
+            surface.pass(at: 5)
         }
         XCTAssertEqual(renderer.sizes.count, 2)
         XCTAssertGreaterThan(try XCTUnwrap(renderer.sizes.first), 64 * 64 * 4)

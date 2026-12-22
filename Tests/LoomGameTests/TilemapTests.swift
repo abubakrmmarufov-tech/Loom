@@ -539,6 +539,21 @@ final class TilemapTests: XCTestCase {
         XCTAssertEqual(map.layers.map(\.collides), [true, true, true])
     }
 
+    func testTiledCollidesFalseOnOneLayerKeepsTheOthersColliding() throws {
+        var object = try sampleObject()
+        var layers = try XCTUnwrap(object["layers"] as? [[String: Any]])
+        layers[0].removeValue(forKey: "properties")
+        layers[1]["properties"] = [["name": "collides", "type": "bool", "value": false]]
+        var group = layers[2]
+        var children = try XCTUnwrap(group["layers"] as? [[String: Any]])
+        children[0].removeValue(forKey: "properties")
+        group["layers"] = children
+        layers[2] = group
+        object["layers"] = layers
+        let map = try parseObject(object)
+        XCTAssertEqual(map.layers.map(\.collides), [true, false, true])
+    }
+
     func layerData(_ gids: [UInt32]) -> Data {
         var bytes = Data(capacity: gids.count * 4)
         for gid in gids { withUnsafeBytes(of: gid.littleEndian) { bytes.append(contentsOf: $0) } }

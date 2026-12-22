@@ -135,6 +135,7 @@ void loom_notifications_close(uint32_t id);
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_paste(void (*_Nonnull paste)(void));
+void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_open_url(const char *_Nonnull url);
 void loom_host_quit(void);

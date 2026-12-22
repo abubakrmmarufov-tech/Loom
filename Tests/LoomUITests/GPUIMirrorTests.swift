@@ -1241,14 +1241,11 @@ final class GPUIMirrorTests: XCTestCase {
         for bytesPerRow in [8, 9] {
             let first = Data((0 ..< bytesPerRow * 2).map { UInt8($0) })
             encoder.begin(sequence: 1, time: 2)
-            XCTAssertFalse(encoder.hasPixels)
             encoder.register(GPUIImageUpload(resource: .init(handle: 1), width: 2, height: 2, bytesPerRow: bytesPerRow, bgra: first))
             encoder.register(GPUIImageUpload(resource: .init(handle: 2), width: 2, height: 1, bytesPerRow: 8, bgra: second))
             encoder.draw(.popClip)
             encoder.end()
-            XCTAssertTrue(encoder.hasPixels)
             let data = encoder.take()
-            XCTAssertFalse(encoder.hasPixels)
             XCTAssertEqual(try opcodes(data), [1, 13, 13, 8, 2])
             let firstEnd = 68 + first.count
             let secondStart = firstEnd + 36

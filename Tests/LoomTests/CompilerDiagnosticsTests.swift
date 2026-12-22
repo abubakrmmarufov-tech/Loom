@@ -604,4 +604,13 @@ final class CompilerDiagnosticsTests: XCTestCase {
         XCTAssertEqual(location("component Head(item) { Text(item.name) }", "Head(item: [\"name\": missingName])"), "screen:2")
         XCTAssertEqual(location("component Head(items) { Text(items[0]) }", "Head(items: [missingName])"), "screen:2")
     }
+
+    func testLongChainsOfPureReturnsAreRefused() {
+        let chain = (0..<20_000).map { "  if x == \($0) { return \($0) }\n" }.joined()
+        XCTAssertThrowsError(try LoomCompiler.compile("func f(x) {\n" + chain + "  return 0\n}\nText(str(f(1)))")) { error in
+            XCTAssertEqual((error as? CompileError)?.message, "more than 1024 chained returns in one function")
+        }
+        let short = (0..<200).map { "  if x == \($0) { return \($0) }\n" }.joined()
+        XCTAssertNoThrow(try LoomCompiler.compile("func f(x) {\n" + short + "  return 0\n}\nText(str(f(1)))"))
+    }
 }

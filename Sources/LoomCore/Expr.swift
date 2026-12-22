@@ -1458,10 +1458,10 @@ public enum VM {
         case .upper: return LoomText.upper(a0)
         case .lower: return LoomText.lower(a0)
         case .min:
-            let vs = args.count == 1 ? (a0.asList ?? []) : Array(args)
+            let vs = (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }
             return vs.min { (compare($0, $1) ?? 0) < 0 } ?? .null
         case .max:
-            let vs = args.count == 1 ? (a0.asList ?? []) : Array(args)
+            let vs = (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }
             return vs.max { (compare($0, $1) ?? 0) < 0 } ?? .null
         case .abs:
             if case let .int(i) = a0, i != .min { return .int(Swift.abs(i)) }

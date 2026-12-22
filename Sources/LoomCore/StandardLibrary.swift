@@ -62,10 +62,26 @@ extension VM {
                 let bytes = text.utf8
                 var parts: [Value] = []
                 var start = bytes.startIndex
-                for index in bytes.indices where bytes[index] == delimiter {
-                    guard parts.count < collectionLimit - 1 else { return .null }
-                    parts.append(.string(String(decoding: bytes[start..<index], as: UTF8.self)))
-                    start = bytes.index(after: index)
+                if #available(macOS 26, *) {
+                    let span = bytes.span
+                    var count = 0
+                    for i in span.indices where span[i] == delimiter {
+                        count += 1
+                        if count >= collectionLimit { return .null }
+                    }
+                    if count == 0 { return .list([first]) }
+                    parts.reserveCapacity(count + 1)
+                    for offset in span.indices where span[offset] == delimiter {
+                        let index = bytes.index(bytes.startIndex, offsetBy: offset)
+                        parts.append(.string(start == index ? "" : String(decoding: bytes[start..<index], as: UTF8.self)))
+                        start = bytes.index(after: index)
+                    }
+                } else {
+                    for index in bytes.indices where bytes[index] == delimiter {
+                        guard parts.count < collectionLimit - 1 else { return .null }
+                        parts.append(.string(String(decoding: bytes[start..<index], as: UTF8.self)))
+                        start = bytes.index(after: index)
+                    }
                 }
                 if start == bytes.startIndex { return .list([first]) }
                 parts.append(.string(String(decoding: bytes[start...], as: UTF8.self)))
@@ -586,8 +602,10 @@ extension VM {
             if #available(macOS 10.15, *) {
                 return string(LoomFormatters.formatFileSize(value, locale: locale))
             }
-            #endif
             return string(ByteCountFormatter.string(fromByteCount: input.asInt.map(Int64.init) ?? Int64.max, countStyle: .file))
+            #else
+            return LoomFormatters.formatFileSize(value, locale: locale).map(string) ?? .null
+            #endif
         case .formatDuration:
             if option.asString == "full" {
                 guard value >= 0, value <= 253_402_300_799 else { return .null }
@@ -711,7 +729,6 @@ enum LoomFormatters {
     @available(macOS 10.15, *)
     private enum Modern {
         static let units: [UnitInformationStorage] = [.bytes, .kilobytes, .megabytes, .gigabytes, .terabytes, .petabytes]
-        static let powers: [Double] = [1, 1_000, 1_000_000, 1_000_000_000, 1_000_000_000_000, 1_000_000_000_000_000]
         static var relativeCache = BoundedCache<LocaleZoneKey, RelativeDateTimeFormatter>()
         static var fileSizeCache = BoundedCache<Locale, MeasurementFormatter>()
     }
@@ -783,6 +800,15 @@ enum LoomFormatters {
         return formatter.string(from: date)
     }
 
+    private static let fileSizePowers: [Int64] = [1, 1_000, 1_000_000, 1_000_000_000, 1_000_000_000_000, 1_000_000_000_000_000]
+
+    private static func scaledFileSize(_ value: Double) -> (count: Double, exponent: Int) {
+        let largest = fileSizePowers.count - 1
+        var exponent = value >= 1 ? min(largest, Int(log10(value) / 3)) : 0
+        if exponent < largest, (value / Double(fileSizePowers[exponent]) * 10).rounded(.toNearestOrEven) >= 10_000 { exponent += 1 }
+        return (value / Double(fileSizePowers[exponent]), exponent)
+    }
+
     #if canImport(Darwin)
     @available(macOS 10.15, *)
     static func formatRelativeDate(_ date: Date, relativeTo reference: Date, locale: Locale, timeZone: TimeZone) -> String {
@@ -802,10 +828,8 @@ enum LoomFormatters {
 
     @available(macOS 10.15, *)
     static func formatFileSize(_ value: Double, locale: Locale) -> String {
-        let largest = Modern.units.count - 1
-        var exponent = value >= 1 ? min(largest, Int(log10(value) / 3)) : 0
-        if exponent < largest, (value / Modern.powers[exponent] * 10).rounded(.toNearestOrEven) >= 10_000 { exponent += 1 }
-        let measurement = Measurement(value: value / Modern.powers[exponent], unit: Modern.units[exponent])
+        let scaled = scaledFileSize(value)
+        let measurement = Measurement(value: scaled.count, unit: Modern.units[scaled.exponent])
         lock.lock()
         defer { lock.unlock() }
         let formatter = Modern.fileSizeCache.value(for: locale) {
@@ -869,6 +893,18 @@ enum LoomFormatters {
         calendar.timeZone = LoomDate.utc
         let whole = calendar.date(byAdding: largest.component, value: elapsed.value(for: largest.component) ?? 0, to: start) ?? start
         return Date.AnchoredRelativeFormatStyle(anchor: whole, allowedFields: [largest.field], presentation: .numeric, unitsStyle: .wide, locale: locale, calendar: calendar).format(start)
+    }
+
+    static func formatFileSize(_ value: Double, locale: Locale) -> String? {
+        let units: [ByteCountFormatStyle.Units] = [.bytes, .kb, .mb, .gb, .tb, .pb]
+        let scaled = scaledFileSize(value)
+        let sampleCount = Int64(min(scaled.count.rounded(), 999))
+        let style = ByteCountFormatStyle(style: .decimal, allowedUnits: units[scaled.exponent], spellsOutZero: false, includesActualByteCount: false, locale: locale)
+        let sample = style.format(sampleCount * fileSizePowers[scaled.exponent])
+        guard let sampleNumber = formatNumber(NSNumber(value: sampleCount), locale: locale, currencyCode: nil, maxFractionDigits: 1),
+              let number = formatNumber(NSNumber(value: scaled.count), locale: locale, currencyCode: nil, maxFractionDigits: 1),
+              let range = sample.range(of: sampleNumber) else { return nil }
+        return sample.replacingCharacters(in: range, with: number)
     }
 
     static func formatFullDuration(_ seconds: Double, locale: Locale) -> String? {

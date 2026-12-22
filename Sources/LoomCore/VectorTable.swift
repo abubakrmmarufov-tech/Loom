@@ -43,8 +43,9 @@ public final class LoomVectorTable {
     public static let scalingAttribute = "data-loom-scaling"
 
     public static func scaling(ofSVG text: String) -> Scaling? {
-        guard let open = text.range(of: "<svg"), let close = text.range(of: ">", range: open.upperBound..<text.endIndex) else { return .vector }
-        let tag = text[open.upperBound..<close.lowerBound]
+        let bytes = Array(text.utf8)
+        guard let range = rootSVGTag(in: bytes) else { return .vector }
+        let tag = String(decoding: bytes[range], as: UTF8.self)
         guard let attribute = tag.range(of: scalingAttribute + "=\"") else { return .vector }
         let rest = tag[attribute.upperBound...]
         guard let end = rest.firstIndex(of: "\"") else { return nil }
@@ -53,6 +54,100 @@ public final class LoomVectorTable {
         case "raster": return .raster
         default: return nil
         }
+    }
+
+    private static func rootSVGTag(in bytes: [UInt8]) -> Range<Int>? {
+        var cursor = bytes.starts(with: [0xef, 0xbb, 0xbf]) ? 3 : 0
+        while cursor < bytes.count {
+            if xmlWhitespace(bytes[cursor]) {
+                cursor += 1
+                continue
+            }
+            guard bytes[cursor] == 60 else { return nil }
+            if matches(bytes, "?", at: cursor + 1) {
+                guard let end = bytesEnd(bytes, after: cursor + 2, terminator: [63, 62]) else { return nil }
+                cursor = end
+                continue
+            }
+            if matches(bytes, "!--", at: cursor + 1) {
+                guard let end = bytesEnd(bytes, after: cursor + 4, terminator: [45, 45, 62]) else { return nil }
+                cursor = end
+                continue
+            }
+            if matches(bytes, "!DOCTYPE", at: cursor + 1) {
+                guard let end = doctypeEnd(in: bytes, after: cursor + 9) else { return nil }
+                cursor = end
+                continue
+            }
+            guard matches(bytes, "svg", at: cursor + 1) else { return nil }
+            let content = cursor + 4
+            guard content < bytes.count, xmlWhitespace(bytes[content]) || bytes[content] == 47 || bytes[content] == 62 else { return nil }
+            return openingTagContents(in: bytes, after: content)
+        }
+        return nil
+    }
+
+    private static func openingTagContents(in bytes: [UInt8], after start: Int) -> Range<Int>? {
+        var quote: UInt8?
+        var quotedClose: Int?
+        var cursor = start
+        while cursor < bytes.count {
+            let byte = bytes[cursor]
+            if let active = quote {
+                if byte == active {
+                    quote = nil
+                } else if byte == 62, quotedClose == nil {
+                    quotedClose = cursor
+                }
+            } else if byte == 34 || byte == 39 {
+                quote = byte
+            } else if byte == 62 {
+                return start..<cursor
+            }
+            cursor += 1
+        }
+        return quotedClose.map { start..<$0 }
+    }
+
+    private static func doctypeEnd(in bytes: [UInt8], after start: Int) -> Int? {
+        var quote: UInt8?
+        var subset = 0
+        var cursor = start
+        while cursor < bytes.count {
+            let byte = bytes[cursor]
+            if let active = quote {
+                if byte == active { quote = nil }
+            } else if byte == 34 || byte == 39 {
+                quote = byte
+            } else if byte == 91 {
+                subset += 1
+            } else if byte == 93 {
+                subset = max(0, subset - 1)
+            } else if byte == 62, subset == 0 {
+                return cursor + 1
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    private static func bytesEnd(_ bytes: [UInt8], after start: Int, terminator: [UInt8]) -> Int? {
+        var cursor = start
+        while cursor + terminator.count <= bytes.count {
+            if bytes[cursor..<cursor + terminator.count].elementsEqual(terminator) { return cursor + terminator.count }
+            cursor += 1
+        }
+        return nil
+    }
+
+    private static func matches(_ bytes: [UInt8], _ text: String, at index: Int) -> Bool {
+        let pattern = Array(text.utf8)
+        guard index >= 0, index + pattern.count <= bytes.count else { return false }
+        return bytes[index..<index + pattern.count].elementsEqual(pattern)
+    }
+
+    private static func xmlWhitespace(_ byte: UInt8) -> Bool {
+        byte == 32 || byte == 9 || byte == 10 || byte == 13
     }
 
     public static func isValidName(_ name: String) -> Bool {

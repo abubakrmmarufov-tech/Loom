@@ -256,13 +256,28 @@ final class StandardLibraryTests: XCTestCase {
         }
     }
 
-    #if canImport(Darwin)
     func testFileSizesThatRoundUpToAThousandUseTheNextUnit() throws {
         guard #available(macOS 10.15, *) else { return }
         let en = FixedEnvironment(locale: "en_US", timeZoneSeconds: 0)
-        for (size, expected) in [("999.96", "1 kB"), ("999949", "999.9 kB"), ("999960", "1 MB"), ("999999", "1 MB"), ("999960000", "1 GB"), ("999960000000000", "1 PB"), ("1000000000000000000", "1,000 PB")] {
+        for (size, expected) in [("999.96", "1 kB"), ("999949", "999.9 kB"), ("999960", "1 MB"), ("999999", "1 MB"), ("999960000", "1 GB"), ("999960000000000", "1 PB"), ("1000000000000000000", "1,000 PB"), ("12340000000000000000", "12,340 PB")] {
             let text = try eval("formatFileSize(\(size))", env: en)
             XCTAssertEqual(text, .string(expected), size)
+        }
+    }
+
+    func testFileSizesFollowTheLocale() throws {
+        guard #available(macOS 10.15, *) else { return }
+        for (locale, size, expected) in [("ru_RU", "1500", "1,5 кБ"), ("ru_RU", "3400000000", "3,4 ГБ"), ("de_DE", "2500000", "2,5 MB"), ("fr_FR", "1500000", "1,5 Mo")] {
+            let text = try eval("formatFileSize(\(size))", env: FixedEnvironment(locale: locale, timeZoneSeconds: 0)).asString
+            XCTAssertEqual(text?.replacingOccurrences(of: "\u{A0}", with: " ").replacingOccurrences(of: "\u{202F}", with: " "), expected, "\(locale) \(size)")
+        }
+    }
+
+    #if !canImport(Darwin)
+    func testSizesUnderAKilobyteNameBytesInTheLocale() throws {
+        for (locale, size, expected) in [("en_US", "0", "0 bytes"), ("en_US", "1", "1 byte"), ("en_US", "512", "512 bytes"), ("en_US", "512.5", "512.5 bytes"), ("ru_RU", "2", "2 байта"), ("ru_RU", "102", "102 байта"), ("ru_RU", "512", "512 байт")] {
+            let text = try eval("formatFileSize(\(size))", env: FixedEnvironment(locale: locale, timeZoneSeconds: 0)).asString
+            XCTAssertEqual(text?.replacingOccurrences(of: "\u{A0}", with: " "), expected, "\(locale) \(size)")
         }
     }
     #endif

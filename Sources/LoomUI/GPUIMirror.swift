@@ -4,9 +4,9 @@ import AVFoundation
 
 struct GPUIMirrorFrame {
     let data: Data
-    let hasPixels: Bool
     let natives: [CGRect]
     let animates: Bool
+    var isUnchanged = false
 }
 
 final class GPUIMirror {
@@ -36,6 +36,8 @@ final class GPUIMirror {
     private(set) var scale: CGFloat = 1
     private(set) var statistics = Statistics()
     private(set) var items: [GPUIItem] = []
+    private var lastItems: [GPUIItem] = []
+    private var encodesInPlace = false
     private var natives: [CGRect] = []
     private var animates = false
     private var sequence: UInt64 = 0
@@ -48,12 +50,16 @@ final class GPUIMirror {
 
     init() { hook = Self.makeHook() }
 
-    func reset() { resources.reset() }
+    func reset() {
+        resources.reset()
+        encodeAgain()
+    }
+
+    func encodeAgain() { encodesInPlace = false }
 
     func frame(root: CALayer, size: CGSize, scale: CGFloat, time: Double) -> GPUIMirrorFrame {
         let result = frame(root: root, size: size, scale: scale, time: time, sink: encoder)
-        let hasPixels = encoder.hasPixels
-        return GPUIMirrorFrame(data: encoder.take(), hasPixels: hasPixels, natives: result.natives, animates: result.animates)
+        return GPUIMirrorFrame(data: encoder.take(), natives: result.natives, animates: result.animates, isUnchanged: !encoder.changes)
     }
 
     func frame(root: CALayer, size: CGSize, scale: CGFloat, time: Double, sink: GPUIDisplaySink) -> (natives: [CGRect], animates: Bool) {
@@ -62,6 +68,7 @@ final class GPUIMirror {
         self.scale = max(1, scale)
         sequence += 1
         statistics = Statistics()
+        swap(&items, &lastItems)
         items.removeAll(keepingCapacity: true)
         natives.removeAll(keepingCapacity: true)
         animates = false
@@ -73,12 +80,35 @@ final class GPUIMirror {
         let walked = CACurrentMediaTime()
         sink.begin(sequence: sequence, time: time)
         resources.register(in: sink)
-        for item in items { sink.draw(item) }
+        draw(in: sink)
         resources.release(in: sink)
         sink.end()
         statistics.walkSeconds = walked - started
         statistics.uploadSeconds = CACurrentMediaTime() - walked
         return (natives, animates || resources.hasPendingWork)
+    }
+
+    private func draw(in sink: GPUIDisplaySink) {
+        let encodes = sink === encoder
+        defer { encodesInPlace = encodes }
+        guard encodes, encodesInPlace else {
+            for item in items { sink.draw(item) }
+            return
+        }
+        let shared = min(items.count, lastItems.count)
+        var head = 0
+        while head < shared, items[head] == lastItems[head] { head += 1 }
+        var tail = 0
+        while tail < shared - head, items[items.count - 1 - tail] == lastItems[lastItems.count - 1 - tail] { tail += 1 }
+        encoder.keep(0 ..< head)
+        for index in head ..< items.count - tail {
+            if items.count == lastItems.count, items[index] == lastItems[index] {
+                encoder.keep(index ..< index + 1)
+            } else {
+                encoder.draw(items[index])
+            }
+        }
+        encoder.keep(lastItems.count - tail ..< lastItems.count)
     }
 
     private func walkRoot(_ root: CALayer, size: CGSize) {

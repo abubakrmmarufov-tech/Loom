@@ -123,7 +123,8 @@ public struct LoomTextEdit: Equatable, Sendable {
         var made = String.UnicodeScalarView()
         var returned = false
         for scalar in insert.unicodeScalars {
-            let line = scalar == "\r" || (scalar == "\n" && !returned)
+            let separator = scalar == "\r" || scalar.value == 0x85 || scalar.value == 0x2028 || scalar.value == 0x2029
+            let line = separator || (scalar == "\n" && !returned)
             returned = scalar == "\r"
             if line {
                 if multiline { made.append("\n") }
@@ -237,12 +238,8 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     public mutating func unmark() {
         guard let range = marked else { return }
-        let made = fitted(self[range], range)
-        if made.utf16.count < range.count {
-            splice(range, made)
-            caret = snapped(min(caret, range.lowerBound + made.utf16.count))
-            anchor = caret
-        }
+        let end = range.lowerBound + fitted(self[range], range).utf16.count
+        if end < range.upperBound { erase(end..<range.upperBound) }
         finish()
     }
 
@@ -261,14 +258,16 @@ public struct LoomTextEdit: Equatable, Sendable {
                 merged.append(range)
             }
         }
-        for range in merged.reversed() {
-            func moved(_ offset: Int) -> Int { offset >= range.upperBound ? offset - range.count : min(offset, range.lowerBound) }
-            splice(range, "")
-            anchor = snapped(moved(anchor))
-            caret = snapped(moved(caret))
-            marked = marked.map { moved($0.lowerBound)..<moved($0.upperBound) }
-        }
+        for range in merged.reversed() { erase(range) }
         if origin == nil { record(old) } else if marked?.isEmpty != false { finish() }
+    }
+
+    private mutating func erase(_ range: Range<Int>) {
+        func moved(_ offset: Int) -> Int { offset >= range.upperBound ? offset - range.count : min(offset, range.lowerBound) }
+        splice(range, "")
+        anchor = snapped(moved(anchor))
+        caret = snapped(moved(caret))
+        marked = marked.map { moved($0.lowerBound)..<moved($0.upperBound) }
     }
 
     public var revertible: Bool { origin != nil || !undo.isEmpty || pendingUndo != nil }
