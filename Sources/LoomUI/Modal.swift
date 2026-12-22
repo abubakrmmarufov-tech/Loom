@@ -599,6 +599,7 @@ public final class LoomModalView: LoomPresentationSlot {
     func routeKey(_ code: UInt16) -> Bool {
         guard blocksInput, isTop else { return false }
         if options.contains(.redirectMouseAfterClosing) { close(); return false }
+        if window?.isComposingText == true { return false }
         if style.anchor != nil, onPopoverKey?(code) == true { return true }
         guard code == 53 else { return false }
         handleEscape()
@@ -957,4 +958,8 @@ public final class LoomModalView: LoomPresentationSlot {
             add(layer, "bounds", from: NSValue(rect: present), to: NSValue(rect: NSRect(origin: .zero, size: size)), duration: duration)
         }
     }
+}
+
+extension NSWindow {
+    var isComposingText: Bool { (firstResponder as? NSTextInputClient)?.hasMarkedText() == true }
 }

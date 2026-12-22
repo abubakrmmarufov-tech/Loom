@@ -182,6 +182,36 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
     }
 
+    func testUpAndDownArrowsMoveAFocusedVerticalSlider() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state level = 0.5
+        state waiting = false
+        state routed = 0
+        on key(name, modifiers) { routed = routed + 1 }
+        Slider(value: $level).vertical().step(0.25).frame(width: 30, height: 80).busy(waiting).id("volume")
+        """, window: window)
+        view.routesKeys = true
+        view.focus(try XCTUnwrap(view.element(id: "volume")))
+        func press(_ code: UInt16, _ characters: String) throws {
+            view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: code)))
+            view.updateNow()
+        }
+        try press(126, "\u{f700}")
+        XCTAssertEqual(view.runtime.value(of: "level"), .double(0.75))
+        try press(125, "\u{f701}")
+        try press(125, "\u{f701}")
+        XCTAssertEqual(view.runtime.value(of: "level"), .double(0.25))
+        view.runtime.set("waiting", .bool(true))
+        view.updateNow()
+        try press(126, "\u{f700}")
+        XCTAssertEqual(view.runtime.value(of: "level"), .double(0.25))
+        XCTAssertEqual(view.runtime.value(of: "routed"), .int(0))
+    }
+
     func testFocusedSliderStopsChangingWhenDisabled() throws {
         let window = window()
         defer { window.close() }
@@ -303,6 +333,24 @@ final class InteractionTests: XCTestCase {
         XCTAssertNil(fill.superlayer)
         XCTAssertTrue(live.superlayer === layer)
         XCTAssertEqual(view.renderedTextSnapshot().matches("Section").count, visible)
+    }
+
+    func testChangedTextDropsItsSelection() throws {
+        let window = window()
+        defer { window.close() }
+        let view = try makeView("""
+        state content = "First answer"
+        Text(content).selectable().id("body")
+        """, window: window)
+        let element = try XCTUnwrap(view.element(id: "body"))
+        view.setTextSelection(element, NSRange(location: 0, length: 5))
+        XCTAssertEqual(view.selectedText, "First")
+
+        view.runtime.set("content", .string("Other answer"))
+        view.updateNow()
+
+        XCTAssertNil(view.selectedText)
+        XCTAssertNil(view.selectedTextRange)
     }
 
     func testSelectionSwitchesAtThePaddedBitmapLimit() throws {
@@ -1126,6 +1174,26 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(view.interactionProxies.isEmpty)
         window.contentView = nil
         window.close()
+    }
+
+    func testShiftClickAtTheEndOfSelectableTextIncludesTheLastLetter() throws {
+        let document = try LoomCompiler.compile("""
+        Text("alpha bravo gamma").font(size: 14).selectable().id("body")
+        """)
+        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 300, height: 40))
+        view.updateNow()
+        let element = try XCTUnwrap(view.element(id: "body"))
+        let box = try XCTUnwrap(view.textBox(element))
+        let frame = view.rect(of: element)
+        let end = CGPoint(x: frame.minX + box.origins[0].x + CTLineGetOffsetForStringIndex(box.lines[0], 17, nil) - 1, y: frame.midY)
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(end, to: nil), modifierFlags: .shift, timestamp: 0,
+                                             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.setTextSelection(element, NSRange(location: 0, length: 5))
+        view.mouseDown(with: try mouse(.leftMouseDown))
+        view.mouseUp(with: try mouse(.leftMouseUp))
+        XCTAssertEqual(view.selectedText, "alpha bravo gamma")
     }
 }
 

@@ -196,6 +196,7 @@ public enum LoomCompiler {
         gen.collectsWarnings = warnings != nil
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.themeVocabulary = theme
+        if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var document = try gen.run(sourceIsModule: sourceIsModule)
         gen.recorder.symbols.documentFunctions = gen.documentFunctionTable()
         document.symbols = gen.recorder.symbols
@@ -205,7 +206,6 @@ public enum LoomCompiler {
             }
         }
         if let warnings = warnings { gen.warnings.forEach(warnings) }
-        if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
         var map: [Int32: Range<Int>] = [:]
         for (node, start) in gen.sourceMap ?? [:] {
             if let end = file.spans[start], end > start { map[node] = start..<end }
@@ -1633,7 +1633,7 @@ struct Codegen {
             }
         }
         if case .binding = e {
-            props.append(Prop(.binding, try bindingSlot(e, loc)))
+            props.append(Prop(.binding, try bindingSlot(e, loc, scope)))
             return
         }
         switch kind {
@@ -1734,7 +1734,10 @@ struct Codegen {
         }
         let rule = advice ?? Codegen.bindingAdvice(nil, "binding")
         guard case let .binding(name, l) = e else { throw error("expected a $binding: " + rule, Codegen.location(of: e) ?? loc) }
-        guard let s = slots[name] else { throw error("unknown state \(name): " + rule, l) }
+        if let (ast, s) = scope?.lookupParam(name) {
+            return try bindingSlot(ast, l, s, advice: advice)
+        }
+        guard scope?.declaresOwn(name) != true, let s = slots[name] else { throw error("unknown state \(name): " + rule, l) }
         return .binding(s)
     }
 
@@ -2763,7 +2766,7 @@ struct Codegen {
     }
 
     private mutating func emitBinding(_ name: String, _ l: Location, _ scope: Scope, _ code: inout [Instr]) throws {
-        guard scope.module == 0, let slot = slots[name] else { throw Self.compileError("unknown state \(name)", l) }
+        guard scope.module == 0 || scope.declaresOwn(name), case let .binding(slot) = try bindingSlot(.binding(name, l), l, scope) else { throw Self.compileError("unknown state \(name)", l) }
         code.append(.slot(slot))
     }
 
@@ -3227,6 +3230,11 @@ struct Codegen {
         return s
     }
 
+    func changedSlot(_ name: String, _ l: Location, scope: Scope) throws -> Int32 {
+        guard scope.lookupMutable(name) == nil else { throw error("\(name) is a local var here; assign it a new value with =", l) }
+        return try slot(name, l, scope: scope)
+    }
+
     func checkStateMutation(_ statement: StmtAST, scope: Scope) throws {
         guard !file.stateTypes.isEmpty else { return }
         func targetType(_ name: String, _ loc: Location) throws -> LoomType? {
@@ -3309,14 +3317,14 @@ struct Codegen {
                     ops.append(.set(slot: try slot(name, l, scope: scope), expr: try exprRef(.binary(op, .ident(name, l), e), scope)))
                 }
             case let .toggle(name, l):
-                ops.append(.toggle(slot: try slot(name, l, scope: scope)))
+                ops.append(.toggle(slot: try changedSlot(name, l, scope: scope)))
             case let .append(name, e, l):
-                ops.append(.append(slot: try slot(name, l, scope: scope), expr: try exprRef(e, scope)))
-            case let .remove(name, e, l): ops.append(.remove(slot: try slot(name, l, scope: scope), index: try exprRef(e, scope)))
+                ops.append(.append(slot: try changedSlot(name, l, scope: scope), expr: try exprRef(e, scope)))
+            case let .remove(name, e, l): ops.append(.remove(slot: try changedSlot(name, l, scope: scope), index: try exprRef(e, scope)))
             case let .setIndex(name, i, e, l):
-                ops.append(.setIndex(slot: try slot(name, l, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
+                ops.append(.setIndex(slot: try changedSlot(name, l, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
             case let .setField(name, i, f, e, l):
-                ops.append(.setField(slot: try slot(name, l, scope: scope), index: try exprRef(i, scope), field: f, expr: try exprRef(e, scope)))
+                ops.append(.setField(slot: try changedSlot(name, l, scope: scope), index: try exprRef(i, scope), field: f, expr: try exprRef(e, scope)))
             case let .emit(name, args): ops.append(.emit(name: name, args: try args.map { try exprRef($0, scope) }))
             case let .timer(kind, key, delay, binding, body, loc):
                 ops.append(try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, loc: loc))
@@ -3325,7 +3333,18 @@ struct Codegen {
             case let .animate(d, inner): ops.append(.animate(duration: Int32(max(0, min(60_000, d * 1000))), ops: try actionOps(inner, scope)))
             case let .ifElse(c, t, o):
                 if let folded = try foldedBranch(c, t, o, scope) {
-                    ops += try actionOps(folded, scope)
+                    let branch = try actionOps(folded, scope)
+                    let declaresLocals = branch.contains {
+                        switch $0 {
+                        case .bind, .timer(_, _, _, .bind, _): true
+                        default: false
+                        }
+                    }
+                    if declaresLocals {
+                        ops.append(.ifElse(cond: try exprRef(.literal(.bool(true)), scope), then: branch, otherwise: []))
+                    } else {
+                        ops += branch
+                    }
                 } else {
                     ops.append(.ifElse(cond: try exprRef(c, scope), then: try actionOps(t, scope), otherwise: try actionOps(o, scope)))
                 }

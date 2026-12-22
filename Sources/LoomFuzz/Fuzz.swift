@@ -39,6 +39,12 @@ public enum LoomFuzz {
         case modelPayload
         case audioPayload
         case gltf
+
+        public static func list(_ names: String) -> [Target]? {
+            let parts = names.split(separator: ",")
+            let targets = parts.compactMap { Target(rawValue: String($0)) }
+            return targets.isEmpty || targets.count != parts.count ? nil : targets
+        }
     }
 
     public static var extraCorpus: [String] = []

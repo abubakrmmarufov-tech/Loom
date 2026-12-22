@@ -302,6 +302,7 @@ final class LoomAudioVoice {
     var pitch: Float = 1
     var gain: Float = 1
     var ends = 0.0
+    var began = 0.0
     var remaining = 0.0
     var serial = 0
     var fadeStart = 0.0
@@ -384,9 +385,9 @@ public final class LoomAudioSession {
         engine.addService(self) { [weak self] in self?.serviceStreams() }
     }
 
-    private func load(_ v: LoomAudioVoice, _ clip: LoomAudioClip, loop: Bool) {
+    private func load(_ v: LoomAudioVoice, _ clip: LoomAudioClip, loop: Bool, from offset: Double = 0) {
         v.engineStart = engine.starts
-        v.stream.start(clip, loop: loop)
+        v.stream.start(clip, loop: loop, from: offset)
     }
 
     private func startPlayer(_ v: LoomAudioVoice) {
@@ -562,8 +563,7 @@ public final class LoomAudioSession {
             victim.active = false
             active -= 1
         }
-        if let free, active < maxVoices { return free }
-        if voices.count < maxVoices { return makeVoice(spatial: spatial) }
+        if active < maxVoices { return free ?? makeVoice(spatial: spatial) }
         if let victim = oldestOneShot {
             stats.steals += 1
             return victim
@@ -649,8 +649,15 @@ public final class LoomAudioSession {
         for v in voices where v.active && v.key == key {
             if let volume { v.volume = clamp(volume, 0, 1) }
             if let pitch {
+                let old = v.pitch
                 v.pitch = clamp(pitch, 0.25, 4)
-                if v.spatial { v.player.rate = v.pitch }
+                if v.spatial {
+                    v.player.rate = v.pitch
+                    let now = timelineNow
+                    if !v.loop, !v.fading, v.ends > now {
+                        v.ends = now + max(0, v.ends - 0.05 - now) * Double(old) / Double(v.pitch) + 0.05
+                    }
+                }
             }
             place(v)
         }
@@ -798,6 +805,7 @@ public final class LoomAudioSession {
         if musicName == clip.name, !decks.isEmpty, decks[deck].active {
             musicTarget = vol
             if musicFade == nil { decks[deck].player.volume = vol } else { musicFade?.to[deck] = vol }
+            setMusicLoop(loop)
             return
         }
         guard attach() || engine.offline else { return }
@@ -809,6 +817,7 @@ public final class LoomAudioSession {
         incoming.clip = clip
         incoming.active = true
         incoming.loop = loop
+        incoming.began = now
         incoming.ends = loop ? .infinity : now + clip.duration + 0.05
         load(incoming, clip, loop: loop)
         var from = decks.map { $0.player.volume }
@@ -830,6 +839,20 @@ public final class LoomAudioSession {
             musicFade = (now, fade, from, to)
         }
         if !paused { startPlayer(incoming) }
+    }
+
+    func setMusicLoop(_ loop: Bool) {
+        endFinishedMusic(engine.now)
+        guard loop != musicLoop, !musicName.isEmpty, !decks.isEmpty, let clip = decks[deck].clip, clip.duration > 0 else { return }
+        let d = decks[deck]
+        let now = timelineNow
+        let offset = max(0, now - d.began).truncatingRemainder(dividingBy: clip.duration)
+        musicLoop = loop
+        d.loop = loop
+        d.began = now - offset
+        d.ends = loop ? .infinity : now + clip.duration - offset + 0.05
+        load(d, clip, loop: loop, from: offset)
+        if !paused { startPlayer(d) }
     }
 
     public func stopMusic(fade: Double = 1) {
@@ -909,6 +932,7 @@ public final class LoomAudioSession {
             if attached { engine.ensureRunning() }
             for v in voices + decks where v.active {
                 if !v.loop { v.ends += shift }
+                v.began += shift
                 if v.fading { v.fadeStart += shift }
                 startPlayer(v)
             }
@@ -936,6 +960,7 @@ public final class LoomAudioSession {
         if !musicName.isEmpty, !decks.isEmpty, decks[deck].engineStart < start, let clip = decks[deck].clip {
             let d = decks[deck]
             load(d, clip, loop: musicLoop)
+            d.began = now
             d.ends = musicLoop ? .infinity : now + clip.duration
             if !paused { startPlayer(d) }
         }

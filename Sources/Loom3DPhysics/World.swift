@@ -241,6 +241,8 @@ public final class P3World {
     var heightfields: [P3HeightfieldPatch?] = []
     var freeHeightfields: [Int32] = []
     var freeTrianglePolys: [Int32] = []
+    private var polyUsers: [Int32] = []
+    private var freeHullPolys: [SIMD4<Int32>: [Int32]] = [:]
     var triangleFaceStart: Int32 = 0
     var triangleEdgeStart: Int32 = 0
     var contacts = P3Buffer<P3Contact>(capacity: 256)
@@ -363,7 +365,7 @@ public final class P3World {
         let rot = simd_length(d.rotation.vector) > 1e-6 ? simd_normalize(d.rotation) : p3Identity
         var st = P3BodyState()
         st.v = d.type == .static ? .zero : clampSpeed(d.linearVelocity)
-        st.w = d.type == .static ? .zero : d.angularVelocity
+        st.w = d.type == .static || d.fixedRotation ? .zero : d.angularVelocity
         st.flags = flags
         var sim = P3BodySim()
         sim.c = d.position
@@ -429,6 +431,8 @@ public final class P3World {
                 freeHeightfields.append(slot)
             } else if shapes[s].kind == .triangle {
                 freeTrianglePolys.append(shapes[s].poly)
+            } else if shapes[s].kind == .poly {
+                releaseHull(shapes[s].poly)
             }
             shapes[s].flags &= P3ShapeFlags.moved
             freeShapes.append(s)
@@ -473,7 +477,7 @@ public final class P3World {
     }
 
     public func setAngularVelocity(_ body: Int32, _ w: V3) {
-        guard isValid(body), sims[body].type != .static, p3Valid(w) else { return }
+        guard isValid(body), sims[body].type != .static, p3Valid(w), states[body].flags & P3BodyFlags.fixedRotation == 0 else { return }
         wakeOnMotion(body, w)
         states[body].w = w
         wake(body)
@@ -562,6 +566,7 @@ public final class P3World {
         guard isValid(body), sims[body].type != .static else { return }
         if states[body].flags & P3BodyFlags.awake == 0 {
             states[body].flags |= P3BodyFlags.awake
+            awakeBodyCount += 1
         }
         sims[body].sleepTime = 0
     }
@@ -629,37 +634,68 @@ public final class P3World {
     }
 
     func addPoly(_ b: P3HullBuild, isBox: Bool = false) -> Int32 {
-        guard polys.count < p3MaxGeometryRows, polyVerts.count <= p3MaxGeometryRows - p3MaxPolyVertices,
-              polyPlanes.count <= p3MaxGeometryRows - p3MaxPolyFaces,
-              polyEdges.count <= p3MaxGeometryRows - 4 * p3MaxPolyVertices,
-              b.verts.count >= 3, b.verts.count <= p3MaxPolyVertices, !b.faces.isEmpty,
+        guard b.verts.count >= 3, b.verts.count <= p3MaxPolyVertices, !b.faces.isEmpty,
               b.faces.count <= p3MaxPolyFaces, b.planes.count == b.faces.count,
               b.faces.allSatisfy({ (3...b.verts.count).contains($0.count) && $0.allSatisfy { b.verts.indices.contains(Int($0)) } }),
               b.edges.count <= 4 * p3MaxPolyVertices,
               b.edges.allSatisfy({ b.verts.indices.contains(Int($0.v1)) && b.verts.indices.contains(Int($0.v2))
-                  && b.faces.indices.contains(Int($0.f1)) && b.faces.indices.contains(Int($0.f2)) }),
-              polyFaces.count <= p3MaxGeometryRows - b.faces.count,
-              polyFaceVerts.count <= p3MaxGeometryRows - b.faces.reduce(0, { $0 + $1.count }) else { return -1 }
-        let vStart = Int32(polyVerts.count)
-        for v in b.verts { polyVerts.append(v) }
-        let planeStart = Int32(polyPlanes.count)
-        for p in b.planes { polyPlanes.append(p) }
-        let faceStart = Int32(polyFaces.count)
-        for f in b.faces {
-            polyFaces.append(P3Face(first: Int32(polyFaceVerts.count), count: Int32(f.count)))
-            for v in f { polyFaceVerts.append(v) }
+                  && b.faces.indices.contains(Int($0.f1)) && b.faces.indices.contains(Int($0.f2)) }) else { return -1 }
+        let faceVerts = b.faces.flatMap { $0 }
+        let reused = freeHullPolys[SIMD4(Int32(b.verts.count), Int32(b.faces.count), Int32(faceVerts.count), Int32(b.edges.count))]?.popLast()
+        if reused == nil {
+            guard polys.count < p3MaxGeometryRows, polyVerts.count <= p3MaxGeometryRows - p3MaxPolyVertices,
+                  polyPlanes.count <= p3MaxGeometryRows - p3MaxPolyFaces,
+                  polyEdges.count <= p3MaxGeometryRows - 4 * p3MaxPolyVertices,
+                  polyFaces.count <= p3MaxGeometryRows - b.faces.count,
+                  polyFaceVerts.count <= p3MaxGeometryRows - faceVerts.count else { return -1 }
         }
-        let eStart = Int32(polyEdges.count)
-        for e in b.edges { polyEdges.append(e) }
+        let old = reused.map { polys[$0] }
+        let vStart = old?.vStart ?? Int32(polyVerts.count)
+        let planeStart = old?.planeStart ?? Int32(polyPlanes.count)
+        let faceStart = old?.faceStart ?? Int32(polyFaces.count)
+        let eStart = old?.eStart ?? Int32(polyEdges.count)
+        var first = old.map { polyFaces[Int($0.faceStart)].first } ?? Int32(polyFaceVerts.count)
+        write(faceVerts, into: &polyFaceVerts, at: first)
+        var faces: [P3Face] = []
+        for f in b.faces {
+            faces.append(P3Face(first: first, count: Int32(f.count)))
+            first += Int32(f.count)
+        }
+        write(b.verts, into: &polyVerts, at: vStart)
+        write(b.planes, into: &polyPlanes, at: planeStart)
+        write(faces, into: &polyFaces, at: faceStart)
+        write(b.edges, into: &polyEdges, at: eStart)
         var lo = b.verts[0], hi = b.verts[0]
         for v in b.verts { lo = vmin3(lo, v); hi = vmax3(hi, v) }
         let centroid = b.verts.reduce(V3.zero, +) / Float(b.verts.count)
         let interiorRadius = b.planes.reduce(Float.infinity) { radius, plane in
             min(radius, plane.w - dot3(centroid, V3(plane.x, plane.y, plane.z)))
         }
-        polys.append(P3PolyData(vStart: vStart, vCount: Int32(b.verts.count), planeStart: planeStart, fCount: Int32(b.faces.count), faceStart: faceStart, eStart: eStart, eCount: Int32(b.edges.count), flat: false, isBox: isBox, centerAndRadius: SIMD4(centroid, interiorRadius)))
-        polyLocalBox.append(P3AABB(lower: lo, upper: hi))
+        let data = P3PolyData(vStart: vStart, vCount: Int32(b.verts.count), planeStart: planeStart, fCount: Int32(b.faces.count), faceStart: faceStart, eStart: eStart, eCount: Int32(b.edges.count), flat: false, isBox: isBox, centerAndRadius: SIMD4(centroid, interiorRadius))
+        let box = P3AABB(lower: lo, upper: hi)
+        if let reused {
+            polys[reused] = data
+            polyLocalBox[reused] = box
+            return reused
+        }
+        polys.append(data)
+        polyLocalBox.append(box)
+        polyUsers.append(0)
         return Int32(polys.count - 1)
+    }
+
+    private func write<T>(_ rows: [T], into storage: inout ContiguousArray<T>, at start: Int32) {
+        storage.replaceSubrange(Int(start)..<min(Int(start) + rows.count, storage.count), with: rows)
+    }
+
+    private func releaseHull(_ poly: Int32) {
+        polyUsers[Int(poly)] -= 1
+        guard polyUsers[Int(poly)] == 0 else { return }
+        if recentBox.poly == poly { recentBox = (.zero, -1) }
+        let data = polys[poly]
+        let faces = polyFaces[Int(data.faceStart)..<Int(data.faceStart + data.fCount)]
+        let layout = SIMD4(data.vCount, data.fCount, faces.reduce(0) { $0 + $1.count }, data.eCount)
+        freeHullPolys[layout, default: []].append(poly)
     }
 
     func addTriangle(_ body: Int32, _ a: V3, _ b: V3, _ c: V3, _ d: P3ShapeDef) -> Int32 {
@@ -693,6 +729,7 @@ public final class P3World {
             polyPlanes.append(front); polyPlanes.append(-front)
             polys.append(P3PolyData(vStart: vStart, vCount: 3, planeStart: planeStart, fCount: 2, faceStart: triangleFaceStart, eStart: triangleEdgeStart, eCount: 3, flat: true, centerAndRadius: SIMD4(centroid, 0)))
             polyLocalBox.append(box)
+            polyUsers.append(0)
         }
         return insertShape(body, kind: .triangle, poly: index, radius: 0, halfHeight: 0, local: P3Transform(), d)
     }
@@ -719,6 +756,7 @@ public final class P3World {
                                density: clampF(d.density, 0.001, 1000), friction: clampF(d.friction, 0, 10), restitution: clampF(d.restitution, 0, lim.maxRestitution),
                                category: d.category, mask: d.mask, proxy: -1, fat: P3AABB(lower: .zero, upper: .zero),
                                tight: P3AABB(lower: .zero, upper: .zero), userData: d.userData)
+        if kind == .poly { polyUsers[Int(poly)] += 1 }
         let index: Int32
         if freeShapes.count > 0 {
             index = freeShapes[freeShapes.count - 1]
@@ -742,9 +780,17 @@ public final class P3World {
             wakeHeightfieldOverlaps(in: box)
         } else {
             markMoved(index)
+            if isStatic || d.isSensor { wakeOverlaps(of: index, in: box) }
         }
         if kind != .triangle && kind != .heightfield { updateMass(body) }
         return index
+    }
+
+    private func wakeOverlaps(of shape: Int32, in box: P3AABB) {
+        dynamicTree.visit(box) { id in
+            guard shouldCollide(shape, id), box.overlaps(shapes[id].tight) else { return }
+            wake(shapes[id].body)
+        }
     }
 
     @inline(__always) func clampF(_ x: Float, _ lo: Float, _ hi: Float) -> Float { x.isFinite ? min(max(x, lo), hi) : lo }

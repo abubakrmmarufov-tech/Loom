@@ -13,7 +13,9 @@ public enum LoomLocaleFormatters {
     private static let lock = NSLock()
     private static let capacity = 64
 
+    #if canImport(ObjectiveC)
     private static let currentUsesFahrenheit = usesFahrenheit(Locale.current)
+    #endif
 
     static func usesFahrenheit(_ locale: Locale) -> Bool {
         #if canImport(ObjectiveC)
@@ -21,12 +23,23 @@ public enum LoomLocaleFormatters {
         formatter.locale = locale
         return formatter.string(from: Measurement(value: 0, unit: UnitTemperature.fahrenheit)).contains("F")
         #else
-        return false
+        switch Locale.Components(identifier: locale.identifier).measurementSystem {
+        case .us: return true
+        case .metric: return false
+        default:
+            let region = locale.region ?? Locale.Language(identifier: locale.language.maximalIdentifier).region
+            return region == .unitedStates
+        }
         #endif
     }
 
     public static func temperature(_ celsius: Double) -> String {
+        #if canImport(ObjectiveC)
         return temperature(celsius, locale: Locale.current, fahrenheit: currentUsesFahrenheit)
+        #else
+        let locale = LoomEnvironmentDefaults.locale
+        return temperature(celsius, locale: locale, fahrenheit: usesFahrenheit(locale))
+        #endif
     }
 
     static func temperature(_ celsius: Double, locale: Locale, fahrenheit: Bool) -> String {
@@ -353,7 +366,7 @@ extension VM {
             var minFraction = 0
             if let option = argument(3), !option.isNull {
                 guard let count = option.asInt else { return .null }
-                minFraction = max(0, min(count, 30))
+                minFraction = max(0, min(count, maxFraction))
             }
             let defaults = LoomLocaleFormatters.numberSeparators(locale: environmentLocale)
             var decimalSeparator = defaults.decimal

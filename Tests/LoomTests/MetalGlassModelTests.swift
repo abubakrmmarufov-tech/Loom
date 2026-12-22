@@ -101,6 +101,25 @@ final class MetalGlassModelTests: XCTestCase {
         XCTAssertFalse(large.captureHalf)
     }
 
+    func testLightTintGrowsByTheEdgePixelOfTheDisplay() {
+        func offset(_ scale: Double, dark: Bool = false) -> Double? {
+            let tint = MetalGlassTintRule.tint(color: [0, 0.5, 1, 1], dark: dark, clear: false, keyWindow: true)
+            return MetalGlassRecipe(dark: dark, tint: tint).scene(scale: scale, elements: [([0, 0, 200, 150], 12)]).tint?.fillOffset
+        }
+        XCTAssertEqual(offset(1), -1)
+        XCTAssertEqual(offset(2), -0.5)
+        XCTAssertEqual(offset(3) ?? 0, -1.6 / 3, accuracy: 1e-12)
+        XCTAssertEqual(offset(1, dark: true), 0)
+    }
+
+    func testThreePixelCaptureTexelsSnapToThePowerOfTwoGrid() {
+        let scene = MetalGlassRecipe().scene(scale: 3, elements: [([100, 75, 200, 150], 12)])
+        let plan = MetalGlassPyramidPlan(scene: scene)
+        XCTAssertEqual(plan.c, 1, accuracy: 1e-12)
+        XCTAssertEqual(plan.grid, 32)
+        XCTAssertEqual(plan.texCoordBase, [-78, -85])
+    }
+
     func testPackerFlagsAndHalfFields() {
         let scene = MetalGlassRecipe().scene(elements: [([100, 75, 200, 150], 12)])
         let flags = MetalGlassPacker.flags(scene.inputs)

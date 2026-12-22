@@ -11,6 +11,7 @@ private final class BigSounds: LoomAudioAssetSource {
     let audioAssetScope = UUID().uuidString
     private let big: Data
     private let small: Data
+    var audioAllowed = true
 
     init() {
         func payload(_ frames: Int, _ frequency: Double) -> Data {
@@ -65,6 +66,18 @@ final class AudioLostSoundTests: XCTestCase {
             XCTAssertEqual(loops, [], stop)
             tearDown()
         }
+    }
+
+    func testRevokingAudioStopsPlayingAndLoadingMusic() throws {
+        try open()
+        call("audio.music", .string("small"))
+        XCTAssertEqual(plugin.session.currentMusic, "small")
+        call("audio.music", .string("big"))
+        (view.sounds as? BigSounds)?.audioAllowed = false
+        plugin.watch()
+        XCTAssertEqual(plugin.session.currentMusic, "")
+        settle()
+        XCTAssertEqual(plugin.session.currentMusic, "")
     }
 
     func testTheNewestStartOfAKeyWins() throws {

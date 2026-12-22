@@ -27,6 +27,34 @@ final class TextMeasureTests: XCTestCase {
         }
     }
 
+    func testLineLimitEndsTheLastLineAtAHardBreak() throws {
+        let font = LoomTextMeasure.font(.int(13))
+        var theme = LoomTheme.light
+        theme.nativeFonts["body"] = font
+        func width(_ text: String) -> CGFloat {
+            LoomTypesetter.lineWidth(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font])))
+        }
+        for (text, limit, last) in [("Hi\nthere", 1, "Hi\u{2026}"), ("Hi\r\nthere", 1, "Hi\u{2026}"), ("a\nbb\nc", 2, "bb\u{2026}")] {
+            let attributed = NSAttributedString(string: text, attributes: [.font: font])
+            let shaped = try XCTUnwrap(TextSystem.shapeAttributedText(attributed, maxWidth: 300, alignment: .leading, lineLimit: limit))
+            XCTAssertEqual(shaped.lines.count, limit, text)
+            XCTAssertEqual(LoomTypesetter.lineWidth(try XCTUnwrap(shaped.lines.last)), width(last), accuracy: 0.5, text)
+
+            for modifier in ["font(size: 13)", "font(.body)"] {
+                let document = try LoomCompiler.compile("""
+                state value = ""
+                Text(value).\(modifier).lineLimit(\(limit)).frame(width: 300).id("t")
+                """)
+                let view = LoomView(document: document, theme: theme, initialState: ["value": .string(text)], frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+                view.shapesOffMain = false
+                view.updateNow()
+                let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
+                XCTAssertEqual(box.lines.count, limit, "\(modifier) \(text)")
+                XCTAssertEqual(LoomTypesetter.lineWidth(try XCTUnwrap(box.lines.last)), width(last), accuracy: 0.5, "\(modifier) \(text)")
+            }
+        }
+    }
+
     func testFontRecordMatchesThemeFonts() {
         let rounded = LoomTextMeasure.font(.record(["size": .int(12), "weight": .string("semibold"), "design": .string("rounded")]))
         XCTAssertEqual(rounded.fontName, LoomTheme.light.font(FontSpec(size: 12, weight: "semibold", design: FontSpec.designCode(.string("rounded")))).fontName)

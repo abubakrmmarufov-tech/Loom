@@ -1,9 +1,9 @@
 use super::{access, drops, field, media, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    Pixels, canvas, div, px, size,
+    KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, Pixels, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
@@ -30,6 +30,7 @@ struct Input {
 struct Pending {
     redraw: bool,
     quit: bool,
+    paste: bool,
     wake: Option<f64>,
     copy: Option<String>,
     url: Option<String>,
@@ -59,6 +60,7 @@ thread_local! {
 
 #[derive(Clone)]
 struct Shown {
+    window: gpui::AnyWindowHandle,
     bounds: Bounds<Pixels>,
     scale: f32,
     scene: stage::Scene,
@@ -91,7 +93,9 @@ fn request_frame(window: &mut Window) {
 }
 
 fn advance(window: &mut Window, cx: &mut App) {
-    let Some(shown) = SHOWN.with_borrow(Option::clone).filter(|s| s.scale == window.scale_factor()) else {
+    let Some(shown) = SHOWN.with_borrow(Option::clone)
+        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor())
+    else {
         return window.refresh();
     };
     let Some(scene) = stage_frame(shown.bounds, window, cx) else { return };
@@ -105,6 +109,8 @@ fn advance(window: &mut Window, cx: &mut App) {
 }
 
 pub fn forget() {
+    PENDING.take();
+    GENERATION.set(GENERATION.get() + 1);
     SHOWN.set(None);
     NEXT.set(None);
     STAGING.set(false);
@@ -149,7 +155,18 @@ fn button(b: MouseButton) -> u32 {
     }
 }
 
+fn paste(cx: &mut App) {
+    if let Some(paste) = PASTE.get() {
+        paste();
+    } else if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        field::paste(&text);
+    }
+}
+
 pub fn settle(window: &mut Window, cx: &mut App) {
+    if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
+        paste(cx);
+    }
     field::attend(window, cx);
     let pending = PENDING.take();
     if let Some(text) = pending.copy {
@@ -201,25 +218,33 @@ const NAMED: [&str; 17] = [
     "c", "x", "z",
 ];
 
+fn canonical(stroke: &Keystroke) -> (&str, Modifiers) {
+    let (control, shift) = (Modifiers::control(), Modifiers::shift());
+    match stroke.key.as_str() {
+        _ if cfg!(target_os = "macos") => (&stroke.key, stroke.modifiers),
+        "y" if stroke.modifiers == control => ("z", Modifiers::control_shift()),
+        "insert" if stroke.modifiers == control => ("c", control),
+        "insert" if stroke.modifiers == shift => ("v", control),
+        "delete" if stroke.modifiers == shift => ("x", control),
+        key => (key, stroke.modifiers),
+    }
+}
+
 impl Render for Screen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         drops::accept(div())
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
-                let stroke = &event.keystroke;
-                let command = secondary(stroke.modifiers);
+                let (key, modifiers) = canonical(&event.keystroke);
+                let command = secondary(modifiers);
                 if event.prefer_character_input {
                     return;
                 }
-                if command && stroke.key == "v" {
-                    if let Some(paste) = PASTE.get() {
-                        paste();
-                    } else {
-                        field::paste(&cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default());
-                    }
-                } else if let Some(at) = NAMED.iter().position(|n| *n == stroke.key).filter(|at| command || *at < 13) {
-                    input(|h| (h.key)(0, at as u32, mask(stroke.modifiers)));
+                if command && key == "v" {
+                    paste(cx);
+                } else if let Some(at) = NAMED.iter().position(|n| *n == key).filter(|at| command || *at < 13) {
+                    input(|h| (h.key)(0, at as u32, mask(modifiers)));
                 } else {
                     return;
                 }
@@ -230,14 +255,19 @@ impl Render for Screen {
                 access::Described(field::track(div().size_full()).child(
                 canvas(
                     |bounds, window, cx| {
+                        let handle = window.window_handle();
                         let scale = window.scale_factor();
-                        let next = NEXT.take().filter(|n| n.bounds == bounds && n.scale == scale);
+                        let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.scale == scale;
+                        let next = NEXT.take().filter(|n| window.is_visible() && matches(n));
                         let Some(scene) = next.map(|n| n.scene).or_else(|| stage_frame(bounds, window, cx)) else {
+                            if !window.is_visible() {
+                                return SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default();
+                            }
                             SHOWN.set(None);
                             return stage::Scene::default();
                         };
                         surface::painted(scene.len());
-                        SHOWN.set(Some(Shown { bounds, scale, scene: scene.clone() }));
+                        SHOWN.set(Some(Shown { window: handle, bounds, scale, scene: scene.clone() }));
                         scene
                     },
                     |_, scene, window, cx| {
@@ -255,6 +285,7 @@ impl Render for Screen {
 }
 
 fn listen(window: &mut Window) {
+    super::pinch::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && !cx.has_active_drag() {
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
@@ -384,7 +415,8 @@ pub fn loom_host_run(
     let title = title.to_str().to_owned();
     let extent = size(px(width.clamp(100., 8192.)), px(height.clamp(100., 8192.)));
     std::panic::catch_unwind(|| {
-        gpui_platform::application().run(move |cx: &mut App| {
+        let app = gpui_platform::application().with_quit_mode(gpui::QuitMode::LastWindowClosed);
+        app.run(move |cx: &mut App| {
             load_fonts(cx);
             #[cfg(target_os = "windows")]
             super::displays::watch(cx);
@@ -410,12 +442,6 @@ pub fn loom_host_run(
                 gpui::Result::<()>::Ok(())
             })
             .detach_and_log_err(cx);
-            cx.on_window_closed(|cx, _| {
-                if surface::live() == 0 {
-                    cx.quit();
-                }
-            })
-            .detach();
             cx.activate(true);
         });
     })
@@ -539,6 +565,18 @@ pub fn loom_host_send_scroll(x: f32, y: f32, dx: f32, dy: f32) {
     QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::Scroll(event))));
 }
 
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_send_pinch(x: f32, y: f32, scale: f32) {
+    let position = gpui::point(px(x), px(y));
+    let steps = [(gpui::TouchPhase::Started, 0.), (gpui::TouchPhase::Moved, scale - 1.), (gpui::TouchPhase::Ended, 0.)];
+    QUEUE.with_borrow_mut(|q| {
+        for (phase, delta) in steps {
+            q.push(Step::Input(gpui::PlatformInput::Pinch(gpui::PinchEvent { position, delta, phase, ..Default::default() })));
+        }
+    });
+}
+
 #[cfg(all(feature = "capture", target_os = "macos"))]
 const HOST: gpui::OperatingSystem = gpui::OperatingSystem::Mac;
 #[cfg(all(feature = "capture", target_os = "windows"))]
@@ -635,6 +673,11 @@ pub fn loom_host_on_paste(paste: extern "C" fn()) {
 }
 
 #[ffi_export]
+pub fn loom_host_paste() {
+    PENDING.with_borrow_mut(|p| p.paste = true);
+}
+
+#[ffi_export]
 pub fn loom_host_copy(text: char_p::Ref<'_>) {
     PENDING.with_borrow_mut(|p| p.copy = Some(text.to_str().to_owned()));
 }
@@ -650,4 +693,71 @@ pub fn loom_host_open_url(url: char_p::Ref<'_>) {
 #[ffi_export]
 pub fn loom_host_quit() {
     PENDING.with_borrow_mut(|p| p.quit = true);
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, TestDispatcher};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Received {
+        Key(&'static str, u32),
+        Paste,
+    }
+
+    thread_local! {
+        static RECEIVED: RefCell<Vec<Received>> = RefCell::default();
+    }
+
+    extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
+    extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn key(_: u32, key: u32, modifiers: u32) {
+        RECEIVED.with_borrow_mut(|r| r.push(Received::Key(NAMED[key as usize], modifiers)));
+    }
+    extern "C" fn paste() {
+        RECEIVED.with_borrow_mut(|r| r.push(Received::Paste));
+    }
+
+    fn received(strokes: &[&'static str]) -> Vec<Vec<Received>> {
+        install_hooks(frame, mouse, scroll, key);
+        PASTE.set(Some(paste));
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        cx.run_until_parked();
+        strokes
+            .iter()
+            .map(|stroke| {
+                cx.dispatch_keystroke(handle.into(), Keystroke::parse(stroke).unwrap());
+                RECEIVED.take()
+            })
+            .collect()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn alternate_editing_shortcuts_reach_the_screen_as_the_usual_ones() {
+        let usual = received(&["ctrl-shift-z", "ctrl-c", "ctrl-v", "ctrl-x"]);
+        assert_eq!(usual, [[Received::Key("z", 19)], [Received::Key("c", 18)], [Received::Paste], [Received::Key("x", 18)]]);
+        assert_eq!(received(&["ctrl-y", "ctrl-insert", "shift-insert", "shift-delete"]), usual);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn alternate_editing_shortcuts_stay_off_on_macos() {
+        assert_eq!(
+            received(&["ctrl-y", "ctrl-insert", "shift-insert", "shift-delete"]),
+            [vec![], vec![], vec![], vec![Received::Key("delete", 1)]]
+        );
+    }
+
+    #[test]
+    fn shortcuts_with_other_modifiers_keep_their_meaning() {
+        assert_eq!(
+            received(&["delete", "insert", "ctrl-alt-y", "ctrl-shift-insert"]),
+            [vec![Received::Key("delete", 0)], vec![], vec![], vec![]]
+        );
+    }
 }

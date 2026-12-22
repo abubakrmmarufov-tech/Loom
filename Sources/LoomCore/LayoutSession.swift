@@ -22,7 +22,7 @@ public final class LoomLayoutSession {
     }
 
     public func runAppearanceHandlers() -> Bool {
-        appearances?.update(runtime) ?? false
+        appearances?.update(runtime, engine: engine) ?? false
     }
 
     public func layout(in viewport: CGSize) -> Element {

@@ -212,7 +212,7 @@ public final class P2World {
     var shapes = P2Buffer<P2ShapeData>(capacity: 64)
     var freeShapes = P2Buffer<Int32>(capacity: 16)
     private var polygons: [P2Poly] = []
-    private var geometryRows = 0
+    private(set) var geometryRows = 0
     var contacts = P2Buffer<P2Contact>(capacity: 256)
     var pairs = P2PairMap(capacity: 256)
     var staticTree = P2Tree()
@@ -412,6 +412,7 @@ public final class P2World {
         while s != -1 {
             let next = shapes[s].next
             if shapes[s].tree == 0 { staticTree.remove(shapes[s].proxy) } else { dynamicTree.remove(shapes[s].proxy) }
+            geometryRows -= Int(shapes[s].count)
             shapes[s].flags &= ShapeFlags.moved
             freeShapes.append(s)
             s = next
@@ -590,8 +591,18 @@ public final class P2World {
         shapes[id].fat = shapeAABB(id, xf).inflated(margin)
         shapes[id].proxy = data.tree == 0 ? staticTree.insert(shapes[id].fat, data: id) : dynamicTree.insert(shapes[id].fat, data: id)
         markMoved(id)
+        if sims[body].type == .static || d.sensor { wakeOverlaps(of: id) }
         if sims[body].type != .static { updateMass(body) }
         return id
+    }
+
+    private func wakeOverlaps(of shape: Int32) {
+        let box = shapeAABB(shape, sims[shapes[shape].body].transform)
+        dynamicTree.visit(box, stack: &broadPhase[0].stack) { id in
+            let other = shapes[id]
+            guard shouldCollide(shape, id), box.overlaps(shapeAABB(id, sims[other.body].transform)) else { return }
+            wake(other.body)
+        }
     }
 
     @inline(__always) func isLiveShape(_ shape: Int32) -> Bool {
@@ -1426,6 +1437,18 @@ public final class P2World {
         let d = b - a
         let v = polygons[Int(s)].v, nrm = polygons[Int(s)].n
         let r = sh.radius
+        if sh.count > 1 && r > 0 {
+            let c = Int(sh.count)
+            var inside = c > 2
+            for i in 0..<c {
+                let edge = v[(i + 1) % c] - v[i]
+                let toStart = a - v[i]
+                if dot(nrm[i], toStart) > 0 { inside = false }
+                let offset = toStart - max(0, min(1, dot(toStart, edge) / dot(edge, edge))) * edge
+                if dot(offset, offset) < r * r { return nil }
+            }
+            if inside { return nil }
+        }
         var bestT = maxF
         var bestN = V2.zero
         var hit = false

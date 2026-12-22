@@ -279,6 +279,23 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         XCTAssertEqual(slot(view, "line"), .string("history status!"))
     }
 
+    func testLaterStateChangesShowInTheFocusedField() throws {
+        let (window, view) = try make("""
+        state line = "li"
+        VStack { TextField("Command", text: $line).frame(width: 200, height: 22).id("prompt") }
+        """)
+        let input = try field(view, "prompt")
+        XCTAssertTrue(window.makeFirstResponder(input))
+        let editor = try XCTUnwrap(input.currentEditor() as? NSTextView)
+        editor.insertText("st", replacementRange: NSRange(location: 2, length: 0))
+        view.updateNow()
+        view.runtime.set("line", .string(""))
+        view.updateNow()
+        XCTAssertEqual(editor.string, "")
+        editor.insertText("!", replacementRange: editor.selectedRange())
+        XCTAssertEqual(slot(view, "line"), .string("!"))
+    }
+
     func testShortcutNamesComeFromTheKeyEvent() throws {
         func event(_ characters: String, _ flags: NSEvent.ModifierFlags, code: UInt16 = 40) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,

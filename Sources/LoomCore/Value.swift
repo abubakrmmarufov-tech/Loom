@@ -262,7 +262,17 @@ public struct SlotSet: Hashable {
             let otherIndex = word - otherFirst + 1
             if otherIndex >= 1 && otherIndex < other.overflowRun.count { out.overflowRun[index] &= ~other.overflowRun[otherIndex] }
         }
+        out.trimOverflowRun()
         return out
+    }
+
+    private mutating func trimOverflowRun() {
+        while overflowRun.count > 1, overflowRun.last == 0 { overflowRun.removeLast() }
+        while overflowRun.count > 1, overflowRun[1] == 0 {
+            overflowRun.remove(at: 1)
+            overflowRun[0] += 1
+        }
+        if overflowRun.count == 1 { overflowRun = [] }
     }
 
     public func isOnly(_ slot: Int) -> Bool {

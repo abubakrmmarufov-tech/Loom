@@ -19,6 +19,43 @@ struct VoiceBlobConfig: Equatable {
     }
 }
 
+@_spi(LoomBench) public enum SnapshotReplay {
+    static var time: Double?
+    static var pending: [(Double, () -> Void)] = []
+
+    private static var savedState: UInt64 = 0
+    private static var savedClock = ScrollLayer.indicatorClock
+    private static var savedSchedule = ScrollLayer.scheduleIndicatorWork
+
+    public static func begin(_ seed: UInt64) {
+        savedState = VoiceBlobGeometry.state
+        savedClock = ScrollLayer.indicatorClock
+        savedSchedule = ScrollLayer.scheduleIndicatorWork
+        ScrollLayer.indicatorClock = { time ?? CACurrentMediaTime() }
+        ScrollLayer.scheduleIndicatorWork = { delay, work in
+            pending.append(((time ?? 0) + delay, work))
+        }
+        pending.removeAll()
+        time = 0
+        VoiceBlobGeometry.state = seed | 1
+    }
+
+    public static func advance(_ now: Double) {
+        time = now
+        while let i = pending.indices.min(by: { pending[$0].0 < pending[$1].0 }), pending[i].0 <= now {
+            pending.remove(at: i).1()
+        }
+    }
+
+    public static func end() {
+        ScrollLayer.indicatorClock = savedClock
+        ScrollLayer.scheduleIndicatorWork = savedSchedule
+        VoiceBlobGeometry.state = savedState
+        time = nil
+        pending.removeAll()
+    }
+}
+
 enum VoiceBlobGeometry {
     static let pointsCount = 8
     static let smoothness: CGFloat = {
@@ -219,8 +256,14 @@ final class VoiceBlobShape {
         if !immediate { a.beginTime = shape.convertTime(begin, from: nil) }
         a.fillMode = .both
         a.isRemovedOnCompletion = true
-        a.delegate = LoomAnimationCompletion { [weak self, generation] finished in
-            if finished { self?.cycleEnded(generation) }
+        if SnapshotReplay.time != nil {
+            SnapshotReplay.pending.append((begin + duration, { [weak self, generation] in
+                self?.cycleEnded(generation)
+            }))
+        } else {
+            a.delegate = LoomAnimationCompletion { [weak self, generation] finished in
+                if finished { self?.cycleEnded(generation) }
+            }
         }
         shape.path = values[steps]
         shape.add(a, forKey: VoiceBlobShape.morphKey)
@@ -258,7 +301,7 @@ final class VoiceBlobLayer: LoomLayer {
 
     func reset() {
         for b in blobs {
-            b.stop(CACurrentMediaTime())
+            b.stop(SnapshotReplay.time ?? CACurrentMediaTime())
             b.container.removeFromSuperlayer()
         }
         waves.removeAllAnimations()
@@ -303,7 +346,7 @@ final class VoiceBlobLayer: LoomLayer {
         let color = theme.color(s.foreground ?? s.tint, default: "accent")
         let fills = [color.copy(alpha: color.alpha * 0.15), color.copy(alpha: color.alpha * 0.3), color]
         for (b, f) in zip(blobs, fills) where b.shape.fillColor != f { b.shape.fillColor = f }
-        let now = CACurrentMediaTime()
+        let now = SnapshotReplay.time ?? CACurrentMediaTime()
         let raw = s.value
         if raw != lastLevel {
             lastLevel = raw
@@ -379,13 +422,17 @@ final class VoiceBlobLayer: LoomLayer {
         active = true
         if blobs.prefix(2).contains(where: \.isVisible) { spring(waves, from: 0.1, to: 1, bounce: true) }
         pending = true
-        DispatchQueue.main.async { [weak self] in self?.flushStart() }
+        if let time = SnapshotReplay.time {
+            SnapshotReplay.pending.append((time, { [weak self] in self?.flushStart() }))
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.flushStart() }
+        }
     }
 
     private func flushStart() {
         guard pending, active else { return }
         pending = false
-        let now = CACurrentMediaTime()
+        let now = SnapshotReplay.time ?? CACurrentMediaTime()
         for b in blobs { b.start(now) }
         level = (level.value, audioLevel, now)
         applyLevel(now)
@@ -437,7 +484,7 @@ final class VoiceBlobLayer: LoomLayer {
         CATransaction.setDisableActions(true)
         let scale = max(1, contentsScale)
         springCenter = CGPoint(x: floor(bounds.width / 2 * scale) / scale, y: floor(bounds.height / 2 * scale) / scale)
-        let now = CACurrentMediaTime()
+        let now = SnapshotReplay.time ?? CACurrentMediaTime()
         waves.frame = bounds
         for b in blobs {
             b.container.contentsScale = scale

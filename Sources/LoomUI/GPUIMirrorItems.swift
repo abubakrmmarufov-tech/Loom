@@ -174,30 +174,89 @@ enum GPUIColor {
 final class GPUIDisplayEncoder: GPUIDisplaySink {
     private var writer = GPUIDisplayListWriter()
     private var pixels: [(wordOffset: Int, data: Data)] = []
-    var hasPixels: Bool { !pixels.isEmpty }
+    private var sequence: UInt64 = 0
+    private var base: UInt64 = 0
+    private var count = 0
+    private var lastCount = 0
+    private var kept: Range<Int>?
+    private(set) var changes = false
 
     func begin(sequence: UInt64, time: Double) {
+        if changes { base = self.sequence }
+        self.sequence = sequence
+        lastCount = count
+        count = 0
+        kept = nil
+        changes = false
         pixels.removeAll()
         writer.begin(sequence: sequence, time: time)
     }
 
     func register(_ image: GPUIImageUpload) {
+        changes = true
         writer.register(image)
         pixels.append((writer.count, image.bgra))
     }
 
-    func register(path: GPUIResource, commands: [GPUIPathCommand]) { writer.register(path: path, commands: commands) }
+    func register(path: GPUIResource, commands: [GPUIPathCommand]) {
+        changes = true
+        writer.register(path: path, commands: commands)
+    }
+
     func register(glyph: GPUIGlyph) {
+        changes = true
         writer.register(glyph: glyph)
         pixels.append((writer.count, Data(glyph.pixels)))
     }
-    func register(text: GPUIText, as resource: GPUIResource) { writer.register(text: text, as: resource) }
-    func draw(_ item: GPUIItem) { writer.draw(item) }
-    func release(image: GPUIResource) { writer.release(image: image) }
-    func release(path: GPUIResource) { writer.release(path: path) }
-    func release(glyph: GPUIResource) { writer.release(glyph: glyph) }
-    func release(text: GPUIResource) { writer.release(text: text) }
-    func end() { writer.end() }
+
+    func register(text: GPUIText, as resource: GPUIResource) {
+        changes = true
+        writer.register(text: text, as: resource)
+    }
+
+    func keep(_ range: Range<Int>) {
+        guard !range.isEmpty else { return }
+        count += range.count
+        guard let last = kept, last.upperBound == range.lowerBound else {
+            kept = range
+            writer.keep(range, of: base)
+            return
+        }
+        kept = last.lowerBound ..< range.upperBound
+        writer.extendKeep(to: last.count + range.count)
+    }
+
+    func draw(_ item: GPUIItem) {
+        count += 1
+        kept = nil
+        changes = true
+        writer.draw(item)
+    }
+
+    func release(image: GPUIResource) {
+        changes = true
+        writer.release(image: image)
+    }
+
+    func release(path: GPUIResource) {
+        changes = true
+        writer.release(path: path)
+    }
+
+    func release(glyph: GPUIResource) {
+        changes = true
+        writer.release(glyph: glyph)
+    }
+
+    func release(text: GPUIResource) {
+        changes = true
+        writer.release(text: text)
+    }
+
+    func end() {
+        if (kept?.count ?? 0) != count || count != lastCount { changes = true }
+        writer.end()
+    }
 
     static func reusableCapacity(_ count: Int) -> Int {
         guard count > 1 << 17 else { return count }
@@ -225,6 +284,7 @@ private struct GPUIDisplayListWriter {
         case pushClip, popClip, pushOpacity, popOpacity, pushTransform, popTransform
         case registerImage, releaseImage, registerPath, releasePath
         case registerGlyph, releaseGlyph, registerText, releaseText, text, registerColorGlyph
+        case keep = 32
         case radialGradient = 64, sweepGradient, beginMask, maskContent, endMask
     }
 
@@ -278,6 +338,15 @@ private struct GPUIDisplayListWriter {
         wide(sequence)
         wide(time.bitPattern)
     }
+
+    mutating func keep(_ range: Range<Int>, of base: UInt64) {
+        record(.keep, 16)
+        wide(base)
+        word(UInt32(range.lowerBound))
+        word(UInt32(range.count))
+    }
+
+    mutating func extendKeep(to count: Int) { words[words.count - 1] = UInt32(count) }
 
     mutating func register(_ image: GPUIImageUpload) {
         record(.registerImage, 28 + image.bgra.count)

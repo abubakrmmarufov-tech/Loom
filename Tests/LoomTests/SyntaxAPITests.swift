@@ -2,6 +2,12 @@ import XCTest
 @testable import LoomCompiler
 
 final class SyntaxAPITests: XCTestCase {
+    func testPartialLexingKeepsLineNumbers() {
+        let source = "state total = 0\nstate q = \"open\nstate rows = [] from db.rows()"
+        XCTAssertEqual(Set(LoomSyntax.lexed(source).tokens.map(\.loc.line)), [1, 2, 3])
+        XCTAssertNil(DocumentSymbols.scan(source).states.first { $0.name == "total" }?.sourceCall)
+    }
+
     func testStringTokenKindsKeepEscapesAndLiteralInterpolationMarkers() {
         let cases: [(String, LoomToken.Kind)] = [
             (#""🌙 é \\(name)""#, .string),
@@ -31,6 +37,10 @@ final class SyntaxAPITests: XCTestCase {
                 NSRange(location: start + 7, length: 7), NSRange(location: start + second.utf16.count, length: 3)
             ])
         }
+    }
+
+    func testCombiningMarkRightAfterAnInterpolationKeepsTheStringClosed() {
+        XCTAssertNoThrow(try LoomCompiler.compile("VStack { Text(\"\\(1)\u{301}\") }"))
     }
 
     func testStringStartingWithCombiningMarksKeepsItsDelimiterAndFollowingOffsets() throws {

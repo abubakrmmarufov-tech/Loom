@@ -11,7 +11,7 @@ public enum LoomAssetServiceInterface {
     public static let maxPendingBytes = 64 << 20
     public static let maxRequests = 8
 
-    public enum Operation: Int32 {
+    public enum Operation: Int32, CaseIterable {
         case archive = 1
         case installedPackage = 2
         case json = 3
@@ -47,6 +47,13 @@ public enum LoomAssetServiceInterface {
             }
         }
 
+        public var requiresRecord: Bool {
+            switch self {
+            case .widgetState, .widgetCallback, .storeBlob, .localization: return true
+            case .archive, .installedPackage, .json, .storeRegistry, .pluginMetadata: return false
+            }
+        }
+
         public var maxReplyBytes: Int {
             valueLimits?.replyBytes ?? LoomAssetArchivePayload.maximumReplyBytes
         }
@@ -55,7 +62,7 @@ public enum LoomAssetServiceInterface {
         public var totalSeconds: TimeInterval { valueLimits == nil ? 15 : 3 }
     }
 
-    public enum Status: Int32 {
+    public enum Status: Int32, CaseIterable {
         case success
         case malformed
         case unavailable

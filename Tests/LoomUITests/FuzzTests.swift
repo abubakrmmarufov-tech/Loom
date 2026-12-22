@@ -14,6 +14,13 @@ final class FuzzTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 120, "\(target.rawValue) slice is too slow")
     }
 
+    func testUnknownTargetNamesAreRejected() {
+        XCTAssertNil(LoomFuzz.Target.list("typo"))
+        XCTAssertNil(LoomFuzz.Target.list("json,typo"))
+        XCTAssertNil(LoomFuzz.Target.list(""))
+        XCTAssertEqual(LoomFuzz.Target.list("json,regex"), [.json, .regex])
+    }
+
     func testDecoderSlice() { slice(.decoder, 1500) }
     func testCompilerSlice() { slice(.compiler, 1500) }
     func testVMSlice() { slice(.vm, 3000) }

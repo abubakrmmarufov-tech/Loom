@@ -54,4 +54,29 @@ final class HiddenLoadMoreTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "loads"), .int(3))
     }
+
+    func testListsWithoutIdsEachLoadOnce() throws {
+        let doc = try LoomCompiler.compile("""
+        state loads = 0
+        VStack {
+            ScrollView {
+                Text("First")
+            }.frame(height: 100).loadMore(token: 1)
+            ScrollView {
+                Text("Second")
+            }.frame(height: 100).loadMore(token: 2)
+        }
+        on loadMore(id) { loads = loads + 1 }
+        """)
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 240)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = LoomView(document: doc, frame: frame)
+        window.contentView = view
+        view.updateNow()
+        view.checkLoadMore()
+        view.checkLoadMore()
+        XCTAssertEqual(view.runtime.value(of: "loads"), .int(2))
+    }
 }

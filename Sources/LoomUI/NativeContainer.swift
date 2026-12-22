@@ -226,7 +226,7 @@ public class LoomNativeContainer: LoomNativeMotionControl {
     }
 
     public func move(to frame: CGRect, curve: LoomCurve?) {
-        guard let curve, curve.duration > 0, let layer = container.layer else {
+        guard let layer = container.layer else {
             container.frame = frame
             return
         }

@@ -562,27 +562,24 @@ public enum LoomImageTransform {
         if #available(macOS 10.14.4, *) {
             var bytes = pixels.mutableSpan
             apply { i, a in
-                let alpha = min(bytes[i + 3], a)
-                if alpha == 255 { return }
-                if alpha == 0 {
+                if a == 255 { return }
+                if a == 0 {
                     bytes[i] = 0
                     bytes[i + 1] = 0
                     bytes[i + 2] = 0
                     bytes[i + 3] = 0
                     return
                 }
-                bytes[i] = UInt8(UInt16(bytes[i]) * UInt16(alpha) / 255)
-                bytes[i + 1] = UInt8(UInt16(bytes[i + 1]) * UInt16(alpha) / 255)
-                bytes[i + 2] = UInt8(UInt16(bytes[i + 2]) * UInt16(alpha) / 255)
-                bytes[i + 3] = alpha
+                bytes[i] = UInt8(UInt16(bytes[i]) * UInt16(a) / 255)
+                bytes[i + 1] = UInt8(UInt16(bytes[i + 1]) * UInt16(a) / 255)
+                bytes[i + 2] = UInt8(UInt16(bytes[i + 2]) * UInt16(a) / 255)
+                bytes[i + 3] = UInt8(UInt16(bytes[i + 3]) * UInt16(a) / 255)
             }
         } else {
             apply { i, a in
-                let alpha = min(pixels[i + 3], a)
-                for c in i..<(i + 3) {
-                    pixels[c] = UInt8(UInt16(pixels[c]) * UInt16(alpha) / 255)
+                for c in i..<(i + 4) {
+                    pixels[c] = UInt8(UInt16(pixels[c]) * UInt16(a) / 255)
                 }
-                pixels[i + 3] = alpha
             }
         }
         guard let provider = CGDataProvider(data: pixels as CFData) else { return nil }

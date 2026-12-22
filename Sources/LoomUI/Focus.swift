@@ -211,6 +211,12 @@ extension LoomView {
             } else if let e = focused, e.kind == .stepSlider {
                 stepSlider(e, by: towardsMaximum ? 1 : -1)
             } else { super.keyDown(with: event) }
+        case 125, 126:
+            if let e = focused, e.kind == .slider, e.style.vertical {
+                if isBusy(e) { return }
+                let step = event.keyCode == 126 ? sliderStep(e) : -sliderStep(e)
+                setSlider(e, max(e.style.minValue, min(e.style.maxValue, e.style.value + step)))
+            } else { super.keyDown(with: event) }
         case 53:
             focus(nil)
         default:

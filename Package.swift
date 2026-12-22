@@ -111,7 +111,7 @@ let portableOnly = true
 
 if portableOnly {
     #if os(Linux)
-    let linuxTargets: Set<String> = ["LoomAssetWire", "LoomAssetCore", "Loom2DAtomics", "LoomWorkers", "Loom3DPhysics", "Loom3DPhysicsTests"]
+    let linuxTargets: Set<String> = ["LoomAssetWire", "LoomAssetCore", "LoomAssetClient", "Loom2DAtomics", "LoomWorkers", "Loom3DPhysics", "Loom3DPhysicsTests"]
     #else
     let linuxTargets: Set<String> = []
     #endif
@@ -122,7 +122,7 @@ if portableOnly {
     #if os(Linux)
     package.targets.first { $0.name == "LoomAssetCore" }?.dependencies.append("LoomZlib")
     package.targets.append(.systemLibrary(name: "LoomZlib"))
-    package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetWire"],
+    package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire"],
                                        exclude: ["AssetPagingTests.swift", "AssetServiceTests.swift", "CMSSignerRecordTests.swift"]))
     #endif
 }

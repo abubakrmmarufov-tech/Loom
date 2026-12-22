@@ -106,6 +106,18 @@ public struct LoomDeveloperCommand {
         } ?? .app
         lazy var tools = LoomDeveloperTools(root: root, libraries: libraries, profile: profile, trust: trust)
         let scenario = values["--scenario"]
+        func number(_ name: String) throws -> Double? {
+            try values[name].map { value in
+                guard let number = Double(value) else { throw LoomToolError("\(name) takes a number") }
+                return number
+            }
+        }
+        func integer(_ name: String) throws -> Int? {
+            try values[name].map { value in
+                guard let number = Int(value) else { throw LoomToolError("\(name) takes an integer") }
+                return number
+            }
+        }
         func result(_ message: String, _ payload: [String: Any], ok: Bool = true) -> Result {
             Result(ok: ok, message: message, payload: payload)
         }
@@ -210,7 +222,7 @@ public struct LoomDeveloperCommand {
         case "record":
             try require(1...1)
             guard let anonymize = Bool(values["--anonymize"] ?? "false") else { throw LoomToolError("--anonymize takes true or false") }
-            let report = try tools.record(screen(positionals[0]), scenario: scenario, width: values["--width"].flatMap(Double.init), step: values["--step"].flatMap(Int.init) ?? -1, element: values["--element"], anonymize: anonymize)
+            let report = try tools.record(screen(positionals[0]), scenario: scenario, width: number("--width"), step: integer("--step") ?? -1, element: values["--element"], anonymize: anonymize)
             return result(String(decoding: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]), as: UTF8.self), report)
         case "graph":
             try require(1...1)
@@ -240,12 +252,12 @@ public struct LoomDeveloperCommand {
             return result((["\(report.screens.count) screens, \(report.failed.count) failed"] + failures).joined(separator: "\n"), values["--output"] == nil ? try object(report) : ["screens": report.screens.count, "failed": report.failed])
         case "validate":
             try require(1...1)
-            let issues = try tools.validateLayout(screen(positionals[0]), scenario: scenario, width: values["--width"].flatMap(Double.init), inset: values["--inset"].flatMap(Double.init) ?? 0)
+            let issues = try tools.validateLayout(screen(positionals[0]), scenario: scenario, width: number("--width"), inset: number("--inset") ?? 0)
             return result(String(decoding: try JSONSerialization.data(withJSONObject: issues, options: [.sortedKeys]), as: UTF8.self), ["findings": issues])
         case "query":
             try require(2...2)
-            let rows = try tools.tree(screen(positionals[0]), scenario: scenario, width: values["--width"].flatMap(Double.init), analysis: true)
-            let payload = try LoomElementIndex(rows).query(positionals[1], tokens: values["--tokens"].flatMap(Int.init) ?? 2000)
+            let rows = try tools.tree(screen(positionals[0]), scenario: scenario, width: number("--width"), analysis: true)
+            let payload = try LoomElementIndex(rows).query(positionals[1], tokens: integer("--tokens") ?? 2000)
             return result(String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self), payload)
         case "diff":
             try require(2...2)
@@ -265,7 +277,7 @@ public struct LoomDeveloperCommand {
             return result(String(decoding: try JSONSerialization.data(withJSONObject: changes, options: [.sortedKeys]), as: UTF8.self), ["changes": changes])
         case "tree":
             try require(1...1)
-            let elements = try tools.tree(screen(positionals[0]), scenario: scenario, element: values["--element"], question: values["--question"], tokens: values["--tokens"].flatMap(Int.init), width: values["--width"].flatMap(Double.init))
+            let elements = try tools.tree(screen(positionals[0]), scenario: scenario, element: values["--element"], question: values["--question"], tokens: integer("--tokens"), width: number("--width"))
             if values["--question"] != nil {
                 return result(String(decoding: try JSONSerialization.data(withJSONObject: elements, options: [.sortedKeys]), as: UTF8.self), ["elements": elements])
             }

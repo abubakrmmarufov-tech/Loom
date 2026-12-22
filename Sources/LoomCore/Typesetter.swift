@@ -158,6 +158,25 @@ public enum LoomTypesetter {
         return (CTLineCreateTruncatedLine(original, Double(maxWidth - reserve), truncation, ellipsis) ?? unfitted?(ellipsis) ?? ellipsis, true)
     }
 
+    public static func paragraphEndLine(_ text: NSAttributedString, from start: Int, maxWidth: CGFloat, truncation: CTLineTruncationType,
+                                        token: () -> CTLine) -> CTLine? {
+        guard truncation == .end else { return nil }
+        var end = 0
+        var contentsEnd = 0
+        (text.string as NSString).getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+        guard contentsEnd < end, end < text.length else { return nil }
+        let kept = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: 0, length: contentsEnd)))
+        var overflow = text.attributes(at: contentsEnd, effectiveRange: nil)
+        overflow[.kern] = maxWidth
+        kept.append(NSAttributedString(string: "m", attributes: overflow))
+        let typesetter = CTTypesetterCreateWithAttributedString(kept)
+        func width(_ line: CTLine) -> CGFloat { CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) }
+        let paragraph = contentsEnd > start ? width(CTTypesetterCreateLine(typesetter, CFRange(location: start, length: contentsEnd - start))) : 0
+        let ellipsis = token()
+        let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: kept.length - start))
+        return CTLineCreateTruncatedLine(line, Double(min(maxWidth, ceil(paragraph + width(ellipsis)))), truncation, ellipsis) ?? ellipsis
+    }
+
     public static func lineWidth(_ line: CTLine) -> CGFloat {
         CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
     }
@@ -219,11 +238,16 @@ public enum LoomTypesetter {
                     index += count
                 }
             } else if !wrapsBeforeTruncating, lines.count + 1 == lineLimit {
-                let original = breaker.rest(at: index, offset: 0)
                 let start = index
-                let result = truncate(original, maxWidth: maxWidth, truncation: truncation) { token(.lastLine(start: start, breaker: breaker)) }
-                line = result.line
-                truncated = result.truncated
+                func ellipsis() -> CTLine { token(.lastLine(start: start, breaker: breaker)) }
+                if let cut = paragraphEndLine(text, from: start, maxWidth: maxWidth, truncation: truncation, token: ellipsis) {
+                    line = cut
+                    truncated = true
+                } else {
+                    let result = truncate(breaker.rest(at: start, offset: 0), maxWidth: maxWidth, truncation: truncation, token: ellipsis)
+                    line = result.line
+                    truncated = result.truncated
+                }
                 index = length
             } else {
                 let suggested = breaker.suggestedCount(at: index, width: maxWidth)

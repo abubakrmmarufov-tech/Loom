@@ -13,6 +13,7 @@ final class Painter {
     var selection: TextSelection?
     let texts = FieldTexts()
     var art: ((String, Canvas, CGRect) -> Bool)?
+    var menu: EditMenu?
     var scrolled: (element: Element, at: Double)?
     var embed: ((String, Canvas, CGRect, Radii) -> Bool)?
     private var wake: Double?
@@ -29,6 +30,7 @@ final class Painter {
         let bounds = CGRect(origin: .zero, size: size)
         canvas.fill(bounds, background)
         draw(root, canvas, canvas.t.bounds(bounds))
+        if let menu { paint(menu, on: canvas) }
         return wake
     }
 
@@ -272,7 +274,7 @@ final class Painter {
         if let selection, selection.element === e {
             for rect in type.placed(e).rects(selection.range) { c.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
         }
-        c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign)
+        c.text(block, x: x, y: y, width: Double(inner.width), align: s.textAlign, tint: content.tint)
         for mark in content.marks {
             guard let name = mark.image, let rect = block.rects(mark.start, mark.end).first else { continue }
             let side = min(rect.width, rect.height * 1.25)
@@ -430,7 +432,7 @@ final class Painter {
         return widths.map { width in
             let w = equal ? room / CGFloat(options.count) : width * room / max(1, total)
             defer { x += w }
-            return CGRect(x: x, y: 3, width: w, height: e.frame.height - 6)
+            return CGRect(x: e.rightToLeft ? e.frame.width - x - w : x, y: 3, width: w, height: e.frame.height - 6)
         }
     }
 

@@ -98,7 +98,10 @@ final class StickerPlayer {
 
     private func tick(_ interval: Double) {
         elapsed += interval
-        let frame = Int(elapsed * 60)
+        display(frame: Int(elapsed * 60))
+    }
+
+    func display(frame: Int) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for entry in playing.values { entry.sticker?.show(frame) }

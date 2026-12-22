@@ -147,7 +147,7 @@ Cmd+C and the text menu's Copy pass the selection to `LoomUIContext.copyAttribut
 - **Loom content above natives.** Native views draw over the `LoomView`'s layers. A subtree marked `aboveNatives()` renders into a raised layer-backed subview kept above them; hit testing returns the `LoomView` only over that subtree's painted elements, so natives below keep their clicks. `aboveNativesInScrolls` extends this to a subtree inside one vertical `ScrollView`.
 - **Host-owned frames.** A control conforming to `LoomHostFramedControl` keeps the frame its host gives it and receives `slotChanged(_:)` with the element's rect instead.
 - **Click pass-through.** With `passesThroughUnpainted`, a click on the `LoomView` that hits no painted or interactive element returns nil from `hitTest`, so the view below gets it. `takesClick(at:)` is the same test for hosts. A view marked `hitThrough()` and its subtree take no clicks in this test or in the `aboveNatives()` hit test.
-- **Pausing loops.** `pausesWhenInactive` freezes endless animations (repeating keyframes, spinners) while the window is not key and resumes them where they stopped.
+- **Pausing loops.** `pausesWhenInactive` freezes endless animations (repeating keyframes, spinners) while the window is not key and resumes them where they stopped. Transitions and moves on those layers jump to their end.
 
 ## Scrolling
 

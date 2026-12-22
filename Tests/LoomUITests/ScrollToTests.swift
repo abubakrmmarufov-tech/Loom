@@ -54,6 +54,20 @@ final class ScrollToTests: XCTestCase {
         XCTAssertEqual(scroll.scrollOffset.y, 450)
     }
 
+    func testScrollToARowRestsInsideTheContentInsets() throws {
+        let view = try make(chat.replacingOccurrences(of: ".grow().id(\"s\")", with: ".contentInsets(top: 100, bottom: 50).grow().id(\"s\")"))
+        let scroll = try XCTUnwrap(view.element(id: "s"))
+        view.handle("row", [.int(50), .string("top")])
+        view.updateNow()
+        XCTAssertEqual(scroll.scrollOffset.y, 49 * 30)
+        view.handle("row", [.int(100), .string("bottom")])
+        view.updateNow()
+        XCTAssertEqual(scroll.scrollOffset.y, 100 + 100 * 30 + 50 - scroll.frame.height)
+        view.handle("row", [.int(150), .string("center")])
+        view.updateNow()
+        XCTAssertEqual(scroll.scrollOffset.y, 149 * 30 - (scroll.frame.height - 150 - 30) / 2)
+    }
+
     func testScrollToAnUnrealisedRowWithAnchors() throws {
         let view = try make(chat)
         let scroll = try XCTUnwrap(view.element(id: "s"))

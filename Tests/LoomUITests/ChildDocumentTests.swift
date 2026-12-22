@@ -60,6 +60,21 @@ final class ChildDocumentTests: XCTestCase {
         XCTAssertEqual(try makeParent(trust: .user, childTrust: .app).childView(id: "card")?.trust, .user)
     }
 
+    func testReplacingAChildDocumentShowsTheNewOne() throws {
+        let view = try makeParent()
+        let old = try XCTUnwrap(view.childView(id: "card"))
+        view.childDocuments["wallet.card"] = LoomChildDocument(document: try LoomCompiler.compile("""
+        state title = ""
+        state version = 2
+        Text(title)
+        """))
+        view.updateNow()
+        let child = try XCTUnwrap(view.childView(id: "card"))
+        XCTAssertFalse(child === old)
+        XCTAssertFalse(old.isDescendant(of: view))
+        XCTAssertEqual(child.runtime.value(of: "version"), .int(2))
+    }
+
     func testTheChildIsRemovedWithItsElement() throws {
         let view = try makeParent()
         let child = try XCTUnwrap(view.childView(id: "card"))
@@ -76,6 +91,18 @@ final class ChildDocumentTests: XCTestCase {
         view.theme = .dark
         view.updateNow()
         XCTAssertTrue(view.childView(id: "card") === child)
+        XCTAssertEqual(child.runtime.value(of: "taps"), .int(2))
+        XCTAssertEqual(child.theme.isDark, true)
+    }
+
+    func testAContextUpdateKeepsTheChildAndItsStateAndReachesIt() throws {
+        let view = try makeParent()
+        let child = try XCTUnwrap(view.childView(id: "card"))
+        XCTAssertTrue(child.runtime.handle("bump", [.int(2)]))
+        view.update(context: LoomUIContext(theme: .dark, localize: { $0 }))
+        view.updateNow()
+        XCTAssertTrue(view.childView(id: "card") === child)
+        XCTAssertTrue(child.isDescendant(of: view))
         XCTAssertEqual(child.runtime.value(of: "taps"), .int(2))
         XCTAssertEqual(child.theme.isDark, true)
     }
@@ -98,6 +125,34 @@ final class ChildDocumentTests: XCTestCase {
         XCTAssertEqual(child.frame.width, 300)
         XCTAssertGreaterThan(child.frame.height, 120)
         XCTAssertTrue(view.pendingChildViews.isEmpty)
+    }
+
+    func testAChildWithoutAHeightIsMeasuredAgainWhenItsStateChanges() throws {
+        let doc = try LoomCompiler.compile("""
+        state name = "A"
+        VStack(spacing: 0) { Media("wallet.card", state: ["title": name]).fillWidth().id("card"); Text("below").id("below") }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
+        view.childDocuments["wallet.card"] = LoomChildDocument(document: try LoomCompiler.compile("""
+        state title = ""
+        VStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()
+        """))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        windows.append(window)
+        view.updateNow()
+        let child = try XCTUnwrap(view.childView(id: "card"))
+        let below = try XCTUnwrap(view.element(id: "below"))
+        let height = child.frame.height
+        view.runtime.set("name", .string(String(repeating: "wrapping title ", count: 12)))
+        view.updateNow()
+        XCTAssertGreaterThan(child.frame.height, height)
+        XCTAssertEqual(view.unposedFrameInRoot(below).minY, child.convert(child.bounds, to: view).maxY, accuracy: 0.5)
+        view.runtime.set("name", .string("A"))
+        view.updateNow()
+        XCTAssertEqual(child.frame.height, height, accuracy: 0.5)
+        XCTAssertEqual(view.unposedFrameInRoot(below).minY, child.convert(child.bounds, to: view).maxY, accuracy: 0.5)
     }
 
     private func makeHost(_ source: String, configure: (LoomChildDocument) -> Void) throws -> LoomView {

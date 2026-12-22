@@ -75,7 +75,7 @@ public struct LoomOverrideHistory: Equatable {
             return numbers[max(0, index - max(1, steps))]
         case let .redo(steps):
             guard canRedo else { throw LoomOverrideError("\(id) is already the newest version; nothing to redo") }
-            return numbers[min(numbers.count - 1, index + max(1, steps))]
+            return numbers[index + max(1, min(steps, numbers.count - 1 - index))]
         case let .goto(number):
             guard numbers.contains(number) else {
                 throw LoomOverrideError("\(id) has no version \(number); versions: \(numbers.map(String.init).joined(separator: ", "))")

@@ -37,6 +37,18 @@ LINES = {
     "page": ("\n".join(["abcd"] * 12), ["pageup"], 34, 34),
 }
 
+CHOOSE = ["--menu", "54,175", "--key", "down"]
+MENU = {
+    "menu undo": ([*CHOOSE, "--key", "enter"], '""', 0, 0),
+    "menu select all": ([*CHOOSE, "--key", "up", "--key", "enter"], '"hello world"', 0, 11),
+    "menu delete": (["--key", "shift-home", *CHOOSE, *["--key", "down"] * 4, "--key", "enter"], '""', 0, 0),
+    "menu copy and paste": (["--key", "shift-home", *CHOOSE, *["--key", "down"] * 2, "--key", "enter", "--key", "end", *CHOOSE,
+                             "--key", "down", "--key", "enter"], '"hellohello world world"', 16, 16),
+    "menu escape": ([*CHOOSE, "--key", "escape", "--key", "end"], '"hello world"', 11, 11),
+    "menu click": (["--menu", "54,175", "--click", "100,367"], '"hello world"', 0, 11),
+    "menu click outside": (["--menu", "54,175", "--click", "350,500", "--commit", "!"], '"hello! world"', 6, 6),
+}
+
 
 def replay(app):
     failed = False
@@ -91,6 +103,11 @@ def replay(app):
         kept = last[0] == 200 and up[1] == end[1] == home[1] < last[1] and 0 < home[0] < up[0] <= end[0] < 200
         failed |= not kept
         print("same" if kept else "DIFFERENT", "wrapped line", last, up, home, end)
+        for name, (steps, text, anchor, caret_at) in MENU.items():
+            last = draw(["--click", "200,175", "--commit", "hello world", *steps], 1)[-1]
+            found = last[2], int(last[3]), int(last[4])
+            failed |= found != (text, anchor, caret_at)
+            print("same" if found == (text, anchor, caret_at) else "DIFFERENT", name, *found)
         for scale in (1, 1.25, 1.5, 2):
             for keys in ([], ["up"] * 11, ["up"] * 11 + ["down"] * 7):
                 draw([*note, "\n".join(["abcd"] * 12), *(v for key in keys for v in ("--key", key))], scale)

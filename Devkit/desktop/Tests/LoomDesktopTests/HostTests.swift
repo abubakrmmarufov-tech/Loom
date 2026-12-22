@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 import LoomCompiler
+import LoomCore
 import XCTest
 
 final class HostTests: XCTestCase {
@@ -12,6 +13,62 @@ final class HostTests: XCTestCase {
     private func click(_ screen: Screen) {
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
         screen.up(point, button: 0, clicks: 1, modifiers: 0)
+    }
+
+    func testControlClickUsesThePlatformContextMenuGesture() throws {
+        let screen = try open("""
+        Rect().fillWidth().fillHeight()
+            .onTap { emit("tap", contains(modifiers, "ctrl")) }
+            .onMenu { emit("menu") }
+        """)
+        var events: [String] = []
+        screen.emitted = { name, args in
+            events.append(name + (args.first.map { " " + $0.text } ?? ""))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        screen.down(point, button: 0, clicks: 1, modifiers: 2)
+        screen.up(point, button: 0, clicks: 1, modifiers: 2)
+        screen.down(point, button: 1, clicks: 1, modifiers: 2)
+        screen.up(point, button: 1, clicks: 1, modifiers: 2)
+        #if os(macOS)
+        XCTAssertEqual(events, ["tap false", "menu", "menu"])
+        #else
+        XCTAssertEqual(events, ["tap false", "tap true", "menu"])
+        #endif
+    }
+
+    func testThemeSwitchReusesPlainTextLayoutAndPreservesSpanColors() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        VStack {
+            Text("Hello 👋").id("plain")
+            Text(spans: [["text": "one", "color": "red"], ["text": "two"]]).id("rich")
+        }.font(size: 16).lineHeight(1.25).color(.accent)
+        """))
+        _ = runtime.flush()
+        var plain: Element?, rich: Element?
+        runtime.root.forEachDescendant {
+            if $0.style.id == "plain" { plain = $0 }
+            if $0.style.id == "rich" { rich = $0 }
+        }
+        let label = try XCTUnwrap(plain), formatted = try XCTUnwrap(rich)
+        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
+        let day = type.content(label)
+        let block = type.block(label, content: day, width: 120)
+        XCTAssertEqual(day.tint, type.palette.colors["accent"])
+        XCTAssertEqual(block.height, 20)
+
+        type.palette = try Palette(file: nil, name: "Night")
+        let night = type.content(label)
+        XCTAssertEqual(night.tint, type.palette.colors["accent"])
+        XCTAssertNotEqual(night.tint, day.tint)
+        XCTAssertTrue(block === type.block(label, content: night, width: 120))
+        XCTAssertFalse(block === type.block(label, content: night, width: 60))
+        let runs = type.content(formatted)
+        XCTAssertNil(runs.tint)
+        XCTAssertEqual(runs.spans.map(\.ink), [try XCTUnwrap(type.palette.colors["red"]), try XCTUnwrap(night.tint)])
+        XCTAssertEqual(runs.lineHeight, 20)
     }
 
     func testSourcesFeedTheirState() throws {
@@ -37,6 +94,115 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(events, ["tap"])
     }
 
+    private func focus(_ screen: Screen) throws -> UInt64 {
+        var session: UInt64?
+        screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "input"))
+        return try XCTUnwrap(session)
+    }
+
+    func testBoundTextChangeRunsOnceAfterEachCommit() throws {
+        let screen = try open("""
+        state name = ""
+        VStack { TextField("Name", text: $name).id("input").onChange { emit("changed", name, newValue) } }
+        """)
+        var edits: [[String]] = []
+        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeSetComposingText("に", cursor: 1, session: session))
+        XCTAssertTrue(edits.isEmpty)
+        XCTAssertTrue(screen.imeCommitText("日", cursor: 1, session: session))
+        XCTAssertTrue(screen.imeCommitText("本", cursor: 1, session: session))
+        XCTAssertEqual(edits, [["日", "日"], ["日本", "日本"]])
+        screen.change(0) { XCTAssertEqual($0.userActions, 2) }
+    }
+
+    func testBoundCodeChangeSendsOnlyTheEditRecord() throws {
+        let screen = try open("""
+        state code = ""
+        VStack { CodeField(count: 4, code: $code).id("input").onChange { emit("changed", code, newValue.code, newValue.kind) } }
+        """)
+        var edits: [[String]] = []
+        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        let session = try focus(screen)
+        XCTAssertTrue(screen.imeCommitText("7", cursor: 1, session: session))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(screen.imeDeleteSurrounding(before: 1, after: 0, codePoints: false, session: session))
+        XCTAssertEqual(edits, [["7", "7", "type"], ["", "", "delete"]])
+    }
+
+    func testBoundSliderChangeRunsOncePerStep() throws {
+        let screen = try open("""
+        state volume = 0
+        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 100)
+            .onChange { emit("changed", volume, newValue) }
+        """)
+        var edits: [[String]] = []
+        screen.emitted = { _, args in edits.append(args.map(\.text)); return true }
+        screen.frame(size, scale: 1, time: 0)
+        let end = CGPoint(x: 150, y: 50)
+        let start = CGPoint(x: 8, y: 50)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.move(end, held: true)
+        screen.move(end, held: true)
+        screen.move(start, held: true)
+        screen.up(start, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(edits, [["1", "1"], ["3", "3"], ["0", "0"]])
+    }
+
+    func testBoundSegmentChangeRunsOnceBeforeTap() throws {
+        let screen = try open("""
+        state tab = 1
+        Segments(titles: ["A", "B"], binding: $tab).frame(width: 200, height: 100)
+            .onChange { emit("changed", tab, newValue) }.onTap { emit("tap") }
+        """)
+        var events: [String] = []
+        screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        click(screen)
+        XCTAssertEqual(events, ["changed 0 0", "tap", "tap"])
+    }
+
+    func testBoundToggleTakesBothClicksBeforeRedraw() throws {
+        let screen = try open("""
+        state enabled = false
+        Toggle(isOn: $enabled).frame(width: 200, height: 100).onChange { emit("changed", enabled) }
+        """)
+        var events: [String] = []
+        screen.emitted = { _, args in events.append(args.first?.text ?? ""); return true }
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        click(screen)
+        XCTAssertEqual(events, ["true", "false"])
+    }
+
+    func testAnEditMenuInAnEmbeddedScreenTakesItsOwnPresses() throws {
+        let window = try open("VStack { Rect().frame(width: 200, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }")
+        let child = try open("state text = \"word\"\nVStack { TextField(\"Name\", binding: $text).frame(width: 180, height: 30) }")
+        var selected = 0
+        child.onFieldSync = { field, _ in selected = field?.edit.selection.count ?? 0 }
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0)
+        let field = CGPoint(x: 100, y: 210)
+        window.down(field, button: 1, clicks: 1, modifiers: 0)
+        window.up(field, button: 1, clicks: 1, modifiers: 0)
+        let menu = try XCTUnwrap(child.openMenu), row = try XCTUnwrap(menu.rows.first { $0.command == .selectAll }).frame
+        XCTAssertNil(window.openMenu)
+        let all = CGPoint(x: row.midX, y: row.midY + 20)
+        window.down(all, button: 0, clicks: 1, modifiers: 0)
+        window.up(all, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(child.openMenu)
+        window.frame(CGSize(width: 200, height: 400), scale: 1, time: 0.1)
+        XCTAssertEqual(selected, 4)
+        window.down(field, button: 1, clicks: 1, modifiers: 0)
+        window.up(field, button: 1, clicks: 1, modifiers: 0)
+        XCTAssertNotNil(child.openMenu)
+        window.down(CGPoint(x: 100, y: 5), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(child.openMenu)
+    }
+
     func testASecretFieldGivesItsTextOnlyToTheHost() throws {
         let screen = try open("""
         VStack { TextField("Password").secretField("password").frame(width: 200, height: 100).onChange { emit("changed", newValue.length) } }
@@ -50,5 +216,39 @@ final class HostTests: XCTestCase {
         screen.key("enter", modifiers: 0)
         XCTAssertEqual(submitted, "password:secret")
         XCTAssertFalse(events.joined().contains("secret"))
+    }
+
+    func testRootFieldKeepsClickFocusAcrossFrames() throws {
+        let screen = try open("""
+        TextField("Name").id("name").frame(width: 200, height: 100)
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        click(screen)
+        XCTAssertTrue(screen.editing)
+        screen.frame(size, scale: 1, time: 1)
+        screen.type("a")
+        screen.frame(size, scale: 1, time: 2)
+        screen.type("b")
+        XCTAssertEqual(screen.text("name"), "ab")
+    }
+
+    func testRootFieldAcceptsTabAndNamedFocusUntilDisabled() throws {
+        let screen = try open("""
+        state locked = false
+        TextField("Name").id("name").disabled(locked)
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.holds("name"))
+        screen.key("tab", modifiers: 0)
+        XCTAssertTrue(screen.editing)
+        screen.key("escape", modifiers: 0)
+        XCTAssertFalse(screen.editing)
+        XCTAssertTrue(screen.focus(on: "name"))
+        screen.show(["locked": .bool(true)])
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertFalse(screen.editing)
+        XCTAssertFalse(screen.focus(on: "name"))
+        screen.key("tab", modifiers: 0)
+        XCTAssertFalse(screen.editing)
     }
 }

@@ -88,4 +88,17 @@ final class HostFormattedL10nTests: XCTestCase {
         XCTAssertEqual(texts(runtime.root)[1], "3 files")
         XCTAssertEqual(environment.calls.first?.0, "Files_other")
     }
+
+    func testStaticLocalizationReferencesInsideInterpolationsAreListed() throws {
+        let source = #"""
+        state count = 3
+        VStack {
+            Text("\(l10n("Title")): \(count)")
+            Text("\(tr("Done")) \("(\(l10nPlural("Files", count)))")")
+        }
+        """#
+        let references = try LoomSourceIndex.scan(source).strings
+        XCTAssertEqual(references.map(\.key), ["Title", "Done", "Files_other"])
+        XCTAssertEqual(references.map(\.line), [3, 4, 4])
+    }
 }

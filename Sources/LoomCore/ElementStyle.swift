@@ -219,7 +219,12 @@ public struct ElementStyle {
     public var widthPercent: CGFloat? { element.storedStyle.widthPercent }
     public var heightPercent: CGFloat? { element.storedStyle.heightPercent }
     public var corners: Value { element.storedStyle.corners }
-    public var borderSides: Value { element.storedStyle.borderSides }
+    public var borderSides: Value {
+        let sides = element.storedStyle.borderSides
+        guard element.storedDirection & Element.directionRTL != 0, !flipsForRightToLeft, case var .record(r) = sides else { return sides }
+        (r["leading"], r["trailing"]) = (r["trailing"], r["leading"])
+        return .record(r)
+    }
     public var contentInsets: Value { element.storedStyle.contentInsets }
     public var scrollerInsets: Value { element.storedStyle.scrollerInsets }
     public var alignSelf: Value { element.storedStyle.alignSelf }
@@ -320,4 +325,27 @@ public struct ElementStyle {
     public var hidden: Bool { element.storedStyle.hidden }
     public var clip: Bool { element.storedStyle.clip }
     public var disabled: Bool { element.storedStyle.disabled }
+    package var hasMarkup: Bool { !markdown.isEmpty || !spans.isNull }
+}
+
+package struct PointerCensus: OptionSet {
+    package let rawValue: UInt8
+    package init(rawValue: UInt8) { self.rawValue = rawValue }
+    package static let hoverColor = PointerCensus(rawValue: 1)
+    package static let cursor = PointerCensus(rawValue: 2)
+    package static let markupText = PointerCensus(rawValue: 4)
+    package static let selectableText = PointerCensus(rawValue: 8)
+    package static let textActions = PointerCensus(rawValue: 16)
+
+    init(of e: LoomCore.Element) {
+        let style = e.style
+        self = []
+        if style.hoverColor != nil { insert(.hoverColor) }
+        if !style.cursor.isEmpty || e.kind == .stepSlider { insert(.cursor) }
+        if style.onTextAction != nil { insert(.textActions) }
+        if e.kind == .text {
+            if style.hasMarkup { insert(.markupText) }
+            if style.selectable { insert(.selectableText) }
+        }
+    }
 }

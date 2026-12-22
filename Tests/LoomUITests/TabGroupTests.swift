@@ -31,6 +31,7 @@ final class TabGroupTests: XCTestCase {
         \(meta ? "meta tabGroup = \"tabs\"" : "")
         meta tabGroupState = "group"
         state locked = \(locked)
+        state waiting = false
         state group = ["selected": 0, "reorder": \(reorder), "hidden": \(hidden)]
         state tabs = ["a", "b", "c", "d"]
         state log = ""
@@ -50,7 +51,7 @@ final class TabGroupTests: XCTestCase {
                     }
                 }.id("tabs.items").frame(width: 400, height: 48)
             }.id("tabs").frame(width: 400, height: 48).margin(leading: 0, top: 100)
-                .accessibility("Tabs", role: "tabGroup").disabled(locked)
+                .accessibility("Tabs", role: "tabGroup").disabled(locked).busy(waiting)
         }
         """).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
@@ -213,6 +214,25 @@ final class TabGroupTests: XCTestCase {
         enabled.mouseUp(with: event(enabled, .leftMouseUp, item(2), at: clock))
         XCTAssertFalse(log(enabled).contains("s"))
         XCTAssertFalse(log(enabled).contains("m"))
+    }
+
+    func testAGroupInsideABusyViewIgnoresPressesAndCancelsAnActiveDrag() throws {
+        let view = try makeView()
+        view.runtime.set("waiting", .bool(true))
+        view.updateNow()
+        click(view, 2)
+        XCTAssertEqual(log(view), "")
+        XCTAssertFalse(plugin(view)?.hits(item(1)) ?? true)
+
+        let dragged = try makeView()
+        dragged.mouseDown(with: event(dragged, .leftMouseDown, item(0), at: clock))
+        dragged.mouseDragged(with: event(dragged, .leftMouseDragged, item(2), at: clock))
+        dragged.runtime.set("waiting", .bool(true))
+        dragged.updateNow()
+        XCTAssertNil(plugin(dragged)?.gesture)
+        dragged.mouseUp(with: event(dragged, .leftMouseUp, item(2), at: clock))
+        XCTAssertFalse(log(dragged).contains("s"))
+        XCTAssertFalse(log(dragged).contains("m"))
     }
 
     func testPressesOutsideTheCapsuleCornersFallThrough() throws {

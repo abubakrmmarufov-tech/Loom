@@ -13,6 +13,14 @@ final class ChartMathTests: XCTestCase {
         XCTAssertEqual(ChartMath.formatScaleNumber(0.006), "0.01")
     }
 
+    func testScaleLabelsMoveToTheNextUnitWhenRoundingReachesAThousand() {
+        XCTAssertEqual(ChartMath.formatScaleNumber(999.96), "1K")
+        XCTAssertEqual(ChartMath.formatScaleNumber(999_960), "1M")
+        XCTAssertEqual(ChartMath.formatScaleNumber(-999_960), "-1M")
+        XCTAssertEqual(ChartMath.formatScaleNumber(999_960_000), "1B")
+        XCTAssertEqual(ChartMath.formatScaleNumber(999_900), "999.9K")
+    }
+
     private final class FixedMeasurer: TextMeasurer {
         func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 40, height: 16) }
         func imageSize(_ element: Element) -> CGSize { CGSize(width: 16, height: 16) }
@@ -265,6 +273,13 @@ final class ChartMathTests: XCTestCase {
         let solo = ChartMath.alignedVerticalScales(left: left, right: right, leftVisible: true, rightVisible: false)
         XCTAssertEqual(solo.left, left)
         XCTAssertTrue(ChartMath.verticalTicks(scale: solo.right, displayedRange: solo.right.range).isEmpty)
+    }
+
+    func testNegativeTickLabelsAreShortened() {
+        let thousands = ChartMath.verticalScale(range: -25_000...0, plotHeight: 175)
+        XCTAssertEqual(ChartMath.verticalTicks(scale: thousands, displayedRange: thousands.range).map(\.label), ["-30K", "-20K", "-10K"])
+        let millions = ChartMath.verticalScale(range: -2_500_000...0, plotHeight: 175)
+        XCTAssertEqual(ChartMath.verticalTicks(scale: millions, displayedRange: millions.range).map(\.label), ["-3M", "-2M", "-1M"])
     }
 
     func testPercentAndCurrencyTickLabels() {

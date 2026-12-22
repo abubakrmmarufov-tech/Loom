@@ -3,7 +3,7 @@ import Foundation
 public enum LoomText {
     public static func isValidEmail(_ email: String) -> Bool {
         if let url = URL(string: email), url.host != nil || url.scheme != nil { return false }
-        return email.range(of: #"[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,64}"#, options: .regularExpression) != nil
+        return email.range(of: #"\A[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,64}\z"#, options: .regularExpression) != nil
     }
 
     static func changeCase(_ fn: Builtin, _ value: Value) -> Value {
@@ -43,7 +43,11 @@ public enum LoomText {
                 i += 2
             case 0xD1 where next < 0xA0, 0xD8 ... 0xDB:
                 i += 2
-            case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next), 0xE3 ... 0xE9, 0xEF where next == 0xB8:
+            case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next):
+                i += 3
+            case 0xE3 ... 0xE9:
+                i += 3
+            case 0xEF where next == 0xB8:
                 i += 3
             case 0xF0 where next == 0x9F:
                 i += 4
@@ -358,6 +362,8 @@ private enum LoomLinkDetector {
                 results.append(match.range)
             }
         }
+        #else
+        results.append(contentsOf: LoomLinkScanner.ranges(in: utf16))
         #endif
         tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
             if let match { results.append(match.range) }

@@ -111,6 +111,12 @@ final class OverrideVersioningTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: LoomScreenResolver.signatureURL(url).path))
     }
 
+    func testSignatureSidecarWithANonASCIICharacterIsRejected() {
+        let sidecar = Data((String(repeating: "0", count: 62) + "é\n").utf8)
+        XCTAssertNil(LoomOverrideSigner.decode(sidecar))
+        XCTAssertEqual(LoomOverrideSigner { [key] in key }.verify(fileName: "s.loom", data: Data(), sidecar: sidecar), .mismatch)
+    }
+
     func testWatcherMapsRecordFilesToTheirScreen() {
         XCTAssertEqual(LoomOverrideWatcher.screenId(ofFile: "main.split.loom.record"), "main.split")
         XCTAssertEqual(LoomOverrideWatcher.screenId(ofFile: "main.split.loom.record.sig"), "main.split")

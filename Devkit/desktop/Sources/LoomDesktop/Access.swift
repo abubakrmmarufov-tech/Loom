@@ -57,6 +57,14 @@ struct Access {
 
         var id: UInt64 { UInt64(UInt(bitPattern: ObjectIdentifier(element))) }
 
+        var waiting: Node {
+            var node = self
+            node.enabled = false
+            node.allowed = []
+            node.names = []
+            return node
+        }
+
         func send() {
             var flags = allowed.rawValue
             if !enabled { flags |= 1 }
@@ -78,6 +86,7 @@ struct Access {
     let texts: FieldTexts
     let place: (Element) -> Affine
     let embedded: (Element) -> Screen?
+    let busy: (Element) -> Bool
 
     func nodes(_ root: Element) -> [Node] {
         var found: [Node] = []
@@ -89,7 +98,7 @@ struct Access {
     private func visit(_ e: Element, _ found: inout [Node]) {
         let s = e.style
         if s.hidden || s.accessibilityRole == "none" || s.accessibilityRole == "sensitive" { return }
-        if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes()) }
+        if let inner = embedded(e) { return found.append(contentsOf: busy(e) ? inner.accessNodes().map(\.waiting) : inner.accessNodes()) }
         if e.kind == .segments { return found.append(contentsOf: segments(e)) }
         if let role = role(e) {
             var node = describe(e, role)

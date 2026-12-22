@@ -128,6 +128,20 @@ final class TokenFieldTests: XCTestCase {
         XCTAssertEqual(f.query, "abc")
     }
 
+    func testATokenAddedByTheScreenClearsTheBoundQuery() throws {
+        let (_, view, f) = try make(TokenFieldTests.source)
+        f.setString("abc")
+        view.updateNow()
+        view.runtime.set("toks", .list([.record(["id": .int(4), "title": .string("Dana")])]))
+        view.updateNow()
+        XCTAssertEqual(f.query, "")
+        let reported = expectation(description: "query reported")
+        DispatchQueue.main.async { reported.fulfill() }
+        wait(for: [reported], timeout: 1)
+        XCTAssertEqual(view.runtime.value(of: "q"), .string(""))
+        XCTAssertEqual(view.runtime.value(of: "seen"), .string(""))
+    }
+
     func testUpdatingTokenTitlesAndOrderMovesTheSelectionWithItsID() throws {
         let (_, view, field) = try make(TokenFieldTests.source)
         let selected = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomTokenAccessibility }.last)
@@ -256,6 +270,18 @@ final class TokenFieldTests: XCTestCase {
         let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         XCTAssertFalse(view.acceptsFirstMouse(for: down))
         XCTAssertNotNil(view.tokenRect(e, token: 3))
+    }
+
+    func testClickingATokenFocusesTheFieldSoDeleteRemovesIt() throws {
+        let (window, view, f) = try make(TokenFieldTests.source)
+        window.makeFirstResponder(nil)
+        let bob = try XCTUnwrap(f.rect(forToken: 2))
+        mouse(.leftMouseDown, view, f, NSPoint(x: bob.minX + 12, y: bob.midY))
+        mouse(.leftMouseUp, view, f, NSPoint(x: bob.minX + 12, y: bob.midY))
+        XCTAssertTrue(window.firstResponder === f.input)
+        window.firstResponder?.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "removed"), .int(2))
     }
 
     func testAnOverflowingFieldScrollsUnderTheWheelAndClipsItsInput() throws {

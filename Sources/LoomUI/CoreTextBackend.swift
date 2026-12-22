@@ -255,7 +255,7 @@ public final class LoomCoreTextBackend: LoomTextBackend {
             let font = key.nativeFont ?? LoomTextMetrics.font(request.font, theme: theme)
             let metrics = LoomTypesetter.lineHeight(font)
             let breaker = LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(attributed.text), length: attributed.text.length)
-            let result = TextSystem.quotedLines(breaker, width: request.maxWidth, limit: request.lineLimit > 0 ? request.lineLimit : Int.max,
+            let result = TextSystem.quotedLines(breaker, text: attributed.text, width: request.maxWidth, limit: request.lineLimit > 0 ? request.lineLimit : Int.max,
                                                 quotes: quotes, lineHeight: metrics.height, spacing: metrics.spacing, truncation: Int(request.truncation.rawValue),
                                                 attrs: Style(font: font), font: request.font, theme: theme)
             boxes = result.boxes
@@ -457,7 +457,7 @@ enum LoomSpanShaper {
                 emojis.append((range, id))
                 if resolvesInk { out.addAttribute(.foregroundColor, value: NSColor.clear, range: range) }
             } else if let target = run.link {
-                links.append((range, target))
+                LoomMarkdown.appendLink(target, range: range, to: &links)
                 if resolvesInk, let ink = nativeFaces?.ink(run.color ?? .token("link")) {
                     out.addAttribute(.foregroundColor, value: ink.native, range: range)
                 } else if resolvesInk {

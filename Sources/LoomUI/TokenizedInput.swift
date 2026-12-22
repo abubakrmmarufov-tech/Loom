@@ -893,6 +893,7 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         if pressed.onClear, now.onClear {
             removeTokens([pressed.token.token.id], animated: true)
         } else {
+            focus()
             selectedIndex = tokens.firstIndex(of: pressed.token.token)
         }
     }

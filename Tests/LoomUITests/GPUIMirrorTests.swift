@@ -111,6 +111,24 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(mirror.statistics.skipped, 1)
     }
 
+    func testFlatSceneClipsItsPaintButNotItsSublayers() {
+        let enabled = GPUIFlatScene.enabled
+        GPUIFlatScene.enabled = true
+        defer { GPUIFlatScene.enabled = enabled }
+        let row = FlatLayer()
+        row.frame = rect(10, 20, 50, 60)
+        root.addSublayer(row)
+        XCTAssertTrue(row.show([.fill(rect(0, -10, 50, 80), color(red), 0, ellipse: false)], size: row.bounds.size, scale: 1))
+        box(0, 62, 10, 10, green, in: row)
+        record()
+        XCTAssertEqual(sink.items, [
+            .pushClip(row.frame, .zero),
+            .quad(.init(rect: rect(10, 10, 50, 80), fill: red)),
+            .popClip,
+            .quad(.init(rect: rect(10, 82, 10, 10), fill: green)),
+        ])
+    }
+
     func testClipThatCoversTheVisibleAreaIsElided() {
         let outer = box(-10, -10, 400, 400)
         outer.masksToBounds = true
@@ -1241,14 +1259,11 @@ final class GPUIMirrorTests: XCTestCase {
         for bytesPerRow in [8, 9] {
             let first = Data((0 ..< bytesPerRow * 2).map { UInt8($0) })
             encoder.begin(sequence: 1, time: 2)
-            XCTAssertFalse(encoder.hasPixels)
             encoder.register(GPUIImageUpload(resource: .init(handle: 1), width: 2, height: 2, bytesPerRow: bytesPerRow, bgra: first))
             encoder.register(GPUIImageUpload(resource: .init(handle: 2), width: 2, height: 1, bytesPerRow: 8, bgra: second))
             encoder.draw(.popClip)
             encoder.end()
-            XCTAssertTrue(encoder.hasPixels)
             let data = encoder.take()
-            XCTAssertFalse(encoder.hasPixels)
             XCTAssertEqual(try opcodes(data), [1, 13, 13, 8, 2])
             let firstEnd = 68 + first.count
             let secondStart = firstEnd + 36

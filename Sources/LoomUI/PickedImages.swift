@@ -47,6 +47,18 @@ public final class LoomPickedImages: LoomImageSource {
         !owns(name) && fallback?.appliesTransforms(name) == true
     }
 
+    public func drawsRowThumbInWindowSpace(_ name: String) -> Bool {
+        !owns(name) && fallback?.drawsRowThumbInWindowSpace(name) == true
+    }
+
+    public func contentIdentity(_ name: String) -> String {
+        owns(name) ? name : fallback?.contentIdentity(name) ?? name
+    }
+
+    public func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> CGImage? {
+        owns(name) ? nil : fallback?.thumbnailImage(name, size: size, scale: scale)
+    }
+
     public func inlineMedia(_ id: String, size: CGSize, tint: CGColor) -> LoomInlineMedia? {
         fallback?.inlineMedia(id, size: size, tint: tint)
     }

@@ -250,10 +250,10 @@ Before an update, every vertical scroll view picks an anchor and keeps it where 
 
 ### loadMore
 
-`.loadMore(id: "items", threshold: 1500, hasMore: data.hasMore, loading: data.loading, token: count(data.rows))` on a `ScrollView`, or on a `List`, `VStack` or `LazyGrid` inside one
+`.loadMore(id: "items", threshold: 1500, hasMore: data.hasMore, loading: data.loading, token: count(data.rows))` on a `ScrollView`, or on a `List`, `VStack`, `HStack` or `LazyGrid` inside one
 
 When the end of the scroll view comes within `threshold` pt (default 1500), the screen's `on loadMore(id) { … }` runs once. It runs again after the page lands: `token` changes or `loading` goes back to false. No call while `loading` or without `hasMore`; `enabled: false` turns it off.
-A hidden target also suppresses requests, including when a parent view is hidden. It pages only at the end. Tests call `handle("loadMore", args: ["items"])`.
+A hidden target also suppresses requests, including when a parent view is hidden. It pages only at the end. On a `ScrollView(.horizontal)`, or on an `HStack` or `List(.horizontal)` inside it, that is the trailing end; a `List`, `VStack` or `LazyGrid` follows the vertical scroll view around it. Tests call `handle("loadMore", args: ["items"])`.
 
 ### reveal
 

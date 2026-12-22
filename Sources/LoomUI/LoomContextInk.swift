@@ -701,7 +701,9 @@ public final class LoomContextInk {
         let box = shape.bounds
         func point(_ unit: CGPoint) -> CGPoint { CGPoint(x: box.minX + unit.x * box.width, y: box.minY + unit.y * box.height) }
         if type == "radial" {
-            return Gradient(shape: shape, gradient: made, axis: .radial(CGPoint(x: box.midX, y: box.midY), CGSize(width: box.width / 2, height: box.height / 2)))
+            let (center, edge) = LoomEffects.radialPoints(g)
+            let radii = CGSize(width: abs(edge.x - center.x) * box.width, height: abs(edge.y - center.y) * box.height)
+            return Gradient(shape: shape, gradient: made, axis: .radial(point(center), radii))
         }
         let start: CGPoint, end: CGPoint
         if let a = LoomEffects.unitPoint(g["start"]), let b = LoomEffects.unitPoint(g["end"]) {

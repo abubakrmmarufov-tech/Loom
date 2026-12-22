@@ -128,8 +128,8 @@ public final class LoomAgentTools {
     static let editsDescription = "[{\"old\": exact text from the current source, \"new\": its replacement}, ...]; each old must occur exactly once"
 
     public func callJSON(_ name: String, _ arguments: String) -> String {
-        let args = LoomJSON.decodeUTF8(Data(arguments.utf8), maxBytes: 1 << 20, maxNodes: 32_768)?.json as? [String: Any] ?? [:]
-        let result = call(name, args)
+        let args = LoomJSON.decodeUTF8(Data(arguments.utf8), maxBytes: 1 << 20, maxNodes: 32_768)?.json as? [String: Any]
+        let result = args.map { call(name, $0) } ?? ["ok": false, "error": "arguments must be a JSON object"]
         let data = (try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)
     }
@@ -351,7 +351,7 @@ public final class LoomAgentTools {
             guard let rows = preview["elements"] as? [[String: Any]] else { throw LoomToolError("Cannot preview " + id) }
             return rows
         }
-        return try LoomElementDiff.compare(rows(before), rows(after), points: Double(count(args, "points") ?? 0), color: count(args, "color") ?? 0)
+        return try LoomElementDiff.compare(rows(before), rows(after), points: tolerance(args, "points") ?? 0, color: count(args, "color") ?? 0)
     }
 
     private func historyId(_ args: [String: Any]) throws -> String {
@@ -367,6 +367,13 @@ public final class LoomAgentTools {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded(),
               number.doubleValue >= 0, number.doubleValue <= 1_000_000 else { throw LoomToolError("\(key) must be a whole number") }
         return number.intValue
+    }
+
+    private func tolerance(_ args: [String: Any], _ key: String) throws -> Double? {
+        guard let value = args[key] else { return nil }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue >= 0, number.doubleValue <= 1_000_000 else { throw LoomToolError("\(key) must be a non-negative number") }
+        return number.doubleValue
     }
 
     public static func componentsProblem(_ source: String, host: LoomAgentHost) -> String? {

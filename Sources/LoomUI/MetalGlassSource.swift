@@ -1542,24 +1542,6 @@ fragment float4 gc_mix_frag_tex(GCOut in [[stage_in]], texture2d<float> fbIn [[t
     float4 b = before.read(uint2(in.position.xy));
     return mix(b, cur, X[0]);
 }
-fragment float4 loom_glass_diff_frag(GCOut in [[stage_in]], texture2d<float> composite [[texture(0)]],
-                                     texture2d<float> backdrop [[texture(1)]]) {
-    uint2 p = uint2(in.position.xy);
-    float4 c = composite.read(p);
-    float4 b = backdrop.read(p);
-    return all(c == b) ? float4(0.0) : c;
-}
-
-fragment float4 loom_glass_diff_keep_frag(GCOut in [[stage_in]], texture2d<float> composite [[texture(0)]],
-                                          texture2d<float> backdrop [[texture(1)]], constant float4& keep [[buffer(0)]]) {
-    uint2 p = uint2(in.position.xy);
-    float4 c = composite.read(p);
-    float4 b = backdrop.read(p);
-    float2 q = in.position.xy;
-    bool inside = q.x >= keep.x && q.y >= keep.y && q.x < keep.z && q.y < keep.w;
-    return (inside || any(c != b)) ? c : float4(0.0);
-}
-
 #include <metal_stdlib>
 using namespace metal;
 
@@ -1638,6 +1620,25 @@ fragment half4 sdf_gen_field(SdfGenOut in [[stage_in]], texture2d<uint> seeds [[
     return half4(half(d), 0.0h, 0.0h, 1.0h);
 }
 
+fragment float4 sdf_gen_path(SdfGenOut in [[stage_in]], constant float2& u [[buffer(0)]], constant float4* s [[buffer(1)]]) {
+    float2 p = in.position.xy * u.x;
+    float best = INFINITY;
+    int winding = 0;
+    for (int i = 0; i < int(u.y); ++i) {
+        float2 a = s[i].xy, e = s[i].zw - a, w = p - a;
+        float2 q = w - saturate(dot(w, e) / max(dot(e, e), 1e-12)) * e;
+        best = min(best, dot(q, q));
+        bool below = a.y <= p.y, above = s[i].w > p.y;
+        if (below == above) {
+            float side = e.x * w.y - e.y * w.x;
+            if (below && side > 0.0) ++winding;
+            if (!below && side < 0.0) --winding;
+        }
+    }
+    float d = sqrt(best);
+    return float4(winding != 0 ? -d : d, 0.0, 0.0, 1.0);
+}
+
 fragment half4 sdf_gen_blur(SdfGenOut in [[stage_in]], texture2d<half> field [[texture(0)]], constant float* u [[buffer(0)]]) {
     int2 pos = int2(in.position.xy);
     int2 dir = int2(int(u[0]), int(u[1]));
@@ -1653,19 +1654,20 @@ fragment half4 sdf_gen_blur(SdfGenOut in [[stage_in]], texture2d<half> field [[t
     return half4(half(acc / wsum), 0.0h, 0.0h, 1.0h);
 }
 
-fragment half4 sdf_gen_gradients(SdfGenOut in [[stage_in]], texture2d<half> field [[texture(0)]], texture2d<half> nfield [[texture(1)]],
-                                 constant float4& u [[buffer(0)]]) {
+fragment half4 sdf_gen_gradients(SdfGenOut in [[stage_in]], texture2d<float> field [[texture(0)]], texture2d<half> nfield [[texture(1)]],
+                                 constant float* u [[buffer(0)]]) {
     int2 pos = int2(in.position.xy);
     int2 hi = int2(nfield.get_width(), nfield.get_height()) - 1;
-    half D = field.read(uint2(pos)).x;
+    float D = float(field.read(uint2(pos)).x);
     float l = float(nfield.read(uint2(clamp(pos + int2(-1, 0), int2(0), hi))).x);
     float r = float(nfield.read(uint2(clamp(pos + int2(1, 0), int2(0), hi))).x);
     float t = float(nfield.read(uint2(clamp(pos + int2(0, -1), int2(0), hi))).x);
     float b = float(nfield.read(uint2(clamp(pos + int2(0, 1), int2(0), hi))).x);
     float2 g = float2(r - l, t - b);
     float2 n = g * rsqrt(dot(g, g));
-    half2 nn = half(u.z) * half2(n) + half(u.w);
-    return half4(half(u.x * float(D) + u.y), nn.x, nn.y, 1.0h);
+    half2 nn = half(u[2]) * half2(n) + half(u[3]);
+    if (u[4] != u[5]) D = u[4] + float(half(saturate((u[4] - D) / (u[4] - u[5])))) * (u[5] - u[4]);
+    return half4(half(u[0] * D + u[1]), nn.x, nn.y, 1.0h);
 }
 
 fragment half4 sdf_group_union(SdfGenOut in [[stage_in]], texture2d<half> acc [[texture(0)]], texture2d<half> el [[texture(1)]],
@@ -1685,6 +1687,33 @@ fragment half4 sdf_group_union(SdfGenOut in [[stage_in]], texture2d<half> acc [[
     float d = mix(db, da, h) - k * h * (1.0 - h);
     float2 n = mix(nb, na, h);
     return half4(half(d), half(n.x), half(n.y), 1.0h);
+}
+
+fragment half4 loom_sdf_rounded_frag(SdfGenOut in [[stage_in]], constant float* u [[buffer(0)]]) {
+    float2 p = float2(u[0] + in.position.x / u[2], u[1] - in.position.y / u[2]);
+    return compute_sdf_with_mode_h(p, 4, float4(u[4], u[5], u[6], u[7]), float4(1.0, 0.0, 0.0, 1.0), float4(u[8], u[9], u[10], u[11]));
+}
+
+fragment half4 loom_glass_over_frag(GCOut in [[stage_in]], texture2d<half> src [[texture(0)]], constant int2& at [[buffer(0)]]) {
+    return src.read(uint2(int2(in.position.xy) - at));
+}
+
+fragment float4 loom_glass_diff_frag(GCOut in [[stage_in]], texture2d<float> composite [[texture(0)]],
+                                     texture2d<float> backdrop [[texture(1)]]) {
+    uint2 p = uint2(in.position.xy);
+    float4 c = composite.read(p);
+    float4 b = backdrop.read(p);
+    return all(c == b) ? float4(0.0) : c;
+}
+
+fragment float4 loom_glass_diff_keep_frag(GCOut in [[stage_in]], texture2d<float> composite [[texture(0)]],
+                                          texture2d<float> backdrop [[texture(1)]], constant float4& keep [[buffer(0)]]) {
+    uint2 p = uint2(in.position.xy);
+    float4 c = composite.read(p);
+    float4 b = backdrop.read(p);
+    float2 q = in.position.xy;
+    bool inside = q.x >= keep.x && q.y >= keep.y && q.x < keep.z && q.y < keep.w;
+    return (inside || any(c != b)) ? c : float4(0.0);
 }
 
 """#
@@ -1711,7 +1740,7 @@ kernel void lg_capture(texture2d<half, access::sample> src [[texture(0)]],
         float2 hi = float2(P[6], P[7]) - 0.5;
         v = src.sample(sPix, -float2(P[9], P[10]) + clamp(pos, lo, hi));
     } else {
-        float o = 0.25 * cpx;
+        float o = cpx == 3.0 ? 0.81649658 : 0.25 * cpx;
         float oy = P[8] > 0.5 ? -o : o;
         half4 acc = fma(src.sample(sPix, -float2(P[9], P[10]) + pos + float2(-o, oy)), half4(0.25h), half4(0.0h));
         acc = fma(src.sample(sPix, -float2(P[9], P[10]) + pos + float2(o, oy)), half4(0.25h), acc);

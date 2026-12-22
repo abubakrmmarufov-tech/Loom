@@ -122,6 +122,7 @@ public final class LoomDrawer {
     public func present(in parent: NSView) {
         LoomView.liveDrawers.allObjects.filter { $0 !== self && $0.view.superview === parent }.forEach { $0.removeImmediately() }
         source.presented = self
+        isClosing = false
         view.frame = parent.bounds
         parent.addSubview(view)
         content.frame = panelFrame
@@ -213,7 +214,7 @@ public final class LoomDrawer {
         CATransaction.setDisableActions(true)
         if !entering {
             if duration > 0 {
-                CATransaction.setCompletionBlock { [weak self] in self?.finish() }
+                CATransaction.setCompletionBlock { [weak self] in if self?.isClosing == true { self?.finish() } }
             }
         }
         func change(_ layer: CALayer?, _ keyPath: String, key: String, from: Any, to: Any, timing: CAMediaTimingFunction) {

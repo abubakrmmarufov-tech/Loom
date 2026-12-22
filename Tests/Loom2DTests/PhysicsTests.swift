@@ -193,6 +193,24 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(ends, 1)
     }
 
+    func testStaticShapeAddedOverASleepingBodyTouchesIt() {
+        for sensor in [false, true] {
+            let w = P2World()
+            _ = ground(w)
+            let b = w.createBody(P2BodyDef(type: .dynamic, position: V2(0, 0.5)))
+            w.addShape(b, .circle(0.5))
+            for _ in 0..<240 { w.step(1 / 60.0) }
+            XCTAssertFalse(w.isAwake(b))
+            let area = w.createBody(P2BodyDef(type: .static, position: V2(0, 0.5)))
+            var shape = P2ShapeDef()
+            shape.sensor = sensor
+            shape.events = true
+            w.addShape(area, .box(halfWidth: 0.25, halfHeight: 0.25, center: .zero, angle: 0, radius: 0), shape)
+            w.step(1 / 60.0)
+            XCTAssertEqual(sensor ? w.sensorBeginEventsList.count : w.contactBeginEvents.count, 1, "sensor \(sensor)")
+        }
+    }
+
     func testSensorEvents() {
         let w = P2World()
         let s = w.createBody(P2BodyDef(type: .static, position: V2(0, 1)))
@@ -346,12 +364,33 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(w.queryPoint(V2(0, 3.2)), b)
     }
 
+    func testRayStartingInsideARoundedShapeSkipsIt() {
+        let w = P2World()
+        let capsule = w.createBody(P2BodyDef(type: .static))
+        w.addShape(capsule, .capsule(V2(0, 1), V2(0, 3), radius: 0.5))
+        XCTAssertNil(w.rayCastClosest(from: V2(0, 2), to: V2(0, 10)))
+        let rounded = w.createBody(P2BodyDef(type: .static, position: V2(10, 0)))
+        w.addShape(rounded, .box(halfWidth: 1, halfHeight: 1, center: .zero, angle: 0, radius: 0.2))
+        XCTAssertNil(w.rayCastClosest(from: V2(10, 0), to: V2(15, 5)))
+        XCTAssertEqual(w.rayCastClosest(from: V2(10, 5), to: V2(10, 0))?.body, rounded)
+    }
+
     func testShapeCast() {
         let w = P2World()
         _ = ground(w)
         let hit = w.shapeCast(.circle(0.5), from: P2Transform(p: V2(0, 5)), translation: V2(0, -10))
         XCTAssertNotNil(hit)
         XCTAssertEqual(hit?.fraction ?? 0, 0.45, accuracy: 0.01)
+    }
+
+    func testDestroyingBodiesReleasesGeometryRows() {
+        let w = P2World()
+        for _ in 0..<3 {
+            let b = w.createBody(P2BodyDef())
+            w.addShape(b, .box(halfWidth: 1, halfHeight: 1, center: .zero, angle: 0, radius: 0))
+            w.destroyBody(b)
+        }
+        XCTAssertEqual(w.geometryRows, 0)
     }
 
     func testCapsulesAndRoundedBoxesSettle() {

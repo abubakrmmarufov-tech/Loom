@@ -15,7 +15,7 @@ public struct LoomEditorConfiguration {
     public var themes: [(name: String, theme: LoomTheme)]
     public var widths: [CGFloat]
     public var validate: ((Document) -> String?)?
-    public var save: ((String) -> Void)?
+    public var save: ((String) throws -> Void)?
     public var revertSource: (() -> String?)?
     public var trust: LoomTrust = .user
     public var isolatedCompiler: ((String) throws -> Document)?
@@ -35,7 +35,7 @@ public struct LoomEditorConfiguration {
     public var consentKey: String?
     public var trustedSource: String?
 
-    public init(title: String, source: String, context: LoomUIContext, prelude: String? = nil, completion: LoomCompletionData = LoomCompletionData(), initialState: [String: Value] = [:], themes: [(name: String, theme: LoomTheme)] = [], widths: [CGFloat] = [380, 480, 640], validate: ((Document) -> String?)? = nil, save: ((String) -> Void)? = nil, revertSource: (() -> String?)? = nil) {
+    public init(title: String, source: String, context: LoomUIContext, prelude: String? = nil, completion: LoomCompletionData = LoomCompletionData(), initialState: [String: Value] = [:], themes: [(name: String, theme: LoomTheme)] = [], widths: [CGFloat] = [380, 480, 640], validate: ((Document) -> String?)? = nil, save: ((String) throws -> Void)? = nil, revertSource: (() -> String?)? = nil) {
         self.title = title
         self.source = source
         self.context = context
@@ -196,6 +196,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }()
     var onCompilation: ((LoomEditorView) -> Void)?
     var onSourceChange: ((String) -> Void)?
+    var onSave: ((String) -> Void)?
     private var focusedAppearance: Bool?
     private var highlightedSource = ""
     private var multilineHighlightRanges: [NSRange]?
@@ -268,8 +269,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         compile(immediately: true)
     }
 
-    init(_ config: LoomEditorConfiguration, frame: NSRect, backgroundCompilation: Bool, startsCompilation: Bool = false) {
+    init(_ config: LoomEditorConfiguration, frame: NSRect, backgroundCompilation: Bool, startsCompilation: Bool = false, unsaved: Bool = false) {
         self.backgroundCompilation = backgroundCompilation
+        self.dirty = unsaved
         self.layoutStore = config.layoutStore
         self.config = config
         self.config.completion.enableDocumentSymbolCaching()
@@ -1376,12 +1378,12 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         updateTestResults([], summary: "", running: true)
 
         var results: [LoomEditorTestResult] = []
-        if let sourceID = config.sourceID {
+        if config.compilesSource, let sourceID = config.sourceID {
             let url = URL(fileURLWithPath: sourceID)
             let sibling = url.deletingPathExtension().appendingPathExtension("test.loom")
             if FileManager.default.fileExists(atPath: sibling.path) {
                 do {
-                    let report = try LoomDeveloperTools().test(sibling)
+                    let report = try LoomDeveloperTools(trust: config.trust).test(sibling, screenSource: source)
                     for item in report.tests {
                         let loc = item.line > 0 ? "\(sibling.lastPathComponent):\(item.line)" : sibling.lastPathComponent
                         results.append(LoomEditorTestResult(name: item.name, passed: item.passed, location: loc, error: item.error ?? ""))
@@ -1638,10 +1640,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let sameNodes = selection == caretNodes
         caretNodes = selection
         refreshOutlines(reusingCaretElements: sameNodes)
-        if codeView.popup.isVisible {
-            let r = codeView.popup.range
-            if caret < r.location || caret > NSMaxRange(r) + 1 { codeView.popup.hide() }
-        }
+        codeView.hideCompletionIfCaretLeft()
         let isLargeFile = (codeView.string as NSString).length > 16_000
         pendingSignature?.cancel()
         if isLargeFile {
@@ -2596,7 +2595,10 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         guard let save = config.save else { return }
         guard config.compilesSource else {
             guard config.plainStatus?(source) == nil else { return }
-            save(source)
+            do {
+                try save(source)
+                onSave?(source)
+            } catch { showSaveFailure("\(error)") }
             return
         }
         let problem: String?
@@ -2612,17 +2614,27 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             problem = "\(error)"
         }
         if let problem = problem {
-            statusLineText = "not applied: \(problem)"
-            builtInToolbarState.install = .failed
-            syncChromeBars()
-            NSSound.beep()
+            showSaveFailure(problem)
             return
         }
-        save(codeView.string)
+        do {
+            try save(codeView.string)
+        } catch {
+            showSaveFailure("\(error)")
+            return
+        }
+        onSave?(codeView.string)
         dirty = false
         statusLineText = "✓ applied to the running screen"
         builtInToolbarState.install = .passed
         syncChromeBars()
+    }
+
+    private func showSaveFailure(_ reason: String) {
+        statusLineText = "not applied: \(reason)"
+        builtInToolbarState.install = .failed
+        syncChromeBars()
+        NSSound.beep()
     }
 
     func format() {

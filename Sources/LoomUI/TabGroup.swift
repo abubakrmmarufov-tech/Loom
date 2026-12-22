@@ -258,7 +258,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
             }
             return
         }
-        if group.style.disabled { cancelSelection(animated: false) }
+        if group.style.disabled || view.isBusy(group) { cancelSelection(animated: false) }
         let groupChanged = self.group !== group
         let container = element(groupId + ".items", in: group) ?? group
         itemsContainer = container
@@ -475,7 +475,7 @@ final class LoomTabGroupPlugin: LoomViewPlugin {
     }
 
     func hits(_ p: CGPoint) -> Bool {
-        guard group?.style.disabled != true, let local = local(p), !state().hidden, !items.isEmpty else { return false }
+        guard let group, !group.style.disabled, view?.isBusy(group) != true, let local = local(p), !state().hidden, !items.isEmpty else { return false }
         let bounds = CGRect(origin: .zero, size: size)
         return CGPath(roundedRect: bounds, cornerWidth: min(size.width, size.height) / 2, cornerHeight: min(size.width, size.height) / 2, transform: nil).contains(local)
     }

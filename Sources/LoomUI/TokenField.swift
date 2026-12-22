@@ -84,6 +84,11 @@ final class LoomTokenFieldControl: LoomNativeTextInput, LoomHostFramedControl {
         if text != reported {
             reported = text
             if field.query != text { field.setString(text) }
+        } else if field.query != text {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.report(self.field.query)
+            }
         }
         let enabled = !element.style.disabled
         if field.isEnabled != enabled { field.isEnabled = enabled }

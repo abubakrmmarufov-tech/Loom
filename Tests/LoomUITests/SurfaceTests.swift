@@ -458,6 +458,28 @@ final class SurfaceTests: XCTestCase {
         _ = window
     }
 
+    func testTransitionsDoNotStallOnLayersPausedWhileInactive() throws {
+        let (view, window) = try render("""
+        state shown = false
+        ZStack {
+            if shown {
+                Circle().frame(width: 10, height: 10).keyframes(scale: [1, 0.5], duration: 1, repeat: true).transition("fade").animation(duration: 0.3, curve: "easeOut").id("d")
+            }
+        }
+        """)
+        view.pausesWhenInactive = true
+        view.runtime.set("shown", .bool(true))
+        view.updateNow()
+        let dot = try layer(view, "d")
+        XCTAssertEqual(dot.speed, 0)
+        XCTAssertTrue(LoomView.repeatsForever(dot))
+        XCTAssertNil(dot.animation(forKey: "appear"))
+        view.runtime.set("shown", .bool(false))
+        view.updateNow()
+        XCTAssertNil(dot.animation(forKey: "retire"))
+        _ = window
+    }
+
     func testUntrustedKeyframesAreCapped() throws {
         let (view, window) = try render("""
         Rect().frame(width: 20, height: 20).keyframes(opacity: [0, 1], duration: 1000, repeat: true).id("k")

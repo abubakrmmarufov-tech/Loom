@@ -14,13 +14,13 @@ final class NativeParagraphTapTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeView() throws -> LoomView {
+    private func makeView(selectable: Bool = false) throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile("""
         state taps = 0
         state links = 0
         VStack(spacing: 0, alignment: .leading) {
             ZStack(alignment: .topLeading) {
-                Text("Plain words then [a link](https://telegram.org)").markdown().onLink { links = links + 1 }.id("text")
+                Text("Plain words then [a link](https://telegram.org)").markdown()\(selectable ? ".selectable()" : "").onLink { links = links + 1 }.id("text")
             }
             .frame(width: 300, height: 40)
             .onTap { taps = taps + 1 }
@@ -61,6 +61,29 @@ final class NativeParagraphTapTests: XCTestCase {
         click(view, linkPoint)
         XCTAssertEqual(view.runtime.value(of: "links"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
+    }
+
+    func testReturningASelectionDragToItsLinkDoesNotOpenIt() throws {
+        let view = try makeView(selectable: true)
+        let element = try XCTUnwrap(view.element(id: "text"))
+        let frame = view.rect(of: element)
+        let plain = NSAttributedString(string: "Plain words then ", attributes: [.font: NSFont.systemFont(ofSize: 13)]).size().width
+        let start = CGPoint(x: frame.minX + plain + 12, y: frame.midY)
+        XCTAssertNotNil(view.nativeParagraphLink(at: start))
+        func event(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        view.mouseDown(with: event(.leftMouseDown, start))
+        view.mouseDragged(with: event(.leftMouseDragged, CGPoint(x: frame.minX + 6, y: start.y)))
+        XCTAssertNotNil(view.selectedText)
+        view.mouseDragged(with: event(.leftMouseDragged, start))
+        view.mouseUp(with: event(.leftMouseUp, start))
+        XCTAssertNil(view.selectedText)
+        XCTAssertEqual(view.runtime.value(of: "links"), .int(0))
+        XCTAssertEqual(view.runtime.value(of: "taps"), .int(0))
+        click(view, start)
+        XCTAssertEqual(view.runtime.value(of: "links"), .int(1))
     }
 
     func testNativeParagraphClicksOutsideTappableViewsStayInert() throws {

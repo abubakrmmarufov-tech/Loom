@@ -239,6 +239,10 @@ public enum LoomEffects {
         return CGPoint(x: x, y: y)
     }
 
+    static func radialPoints(_ g: LoomRecord) -> (CGPoint, CGPoint) {
+        (unitPoint(g["start"]) ?? CGPoint(x: 0.5, y: 0.5), unitPoint(g["end"]) ?? CGPoint(x: 1, y: 1))
+    }
+
     static func conicEnd(_ center: CGPoint, angle: CGFloat) -> CGPoint {
         CGPoint(x: center.x + cos(angle) / 2, y: center.y + sin(angle) / 2)
     }
@@ -572,7 +576,7 @@ extension Renderer {
             l.shadowOpacity = Float(LoomEffects.number(LoomEffects.field(v, "opacity")) ?? 0.18)
             l.shadowRadius = radius
             l.shadowOffset = CGSize(width: LoomEffects.number(LoomEffects.field(v, "x")) ?? 0, height: LoomEffects.number(LoomEffects.field(v, "y")) ?? radius / 3)
-            l.shadowPath = s.pathData.isEmpty && LoomEffects.field(v, "path") != .bool(false) ? CGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil) : nil
+            l.shadowPath = s.pathData.isEmpty && LoomEffects.field(v, "path") != .bool(false) ? shadowPath(l, e, s) : nil
             l.masksToBounds = false
         }
         applyBlur(l, s)
@@ -581,6 +585,11 @@ extension Renderer {
         applyMask(l, s)
         applyBox(l, e, fx, s)
         if let band = fx.band { finishShimmer(l, s, band) }
+    }
+
+    func shadowPath(_ l: LoomLayer, _ e: Element, _ s: ElementStyle) -> CGPath {
+        if e.kind != .circle, s.pathData.isEmpty, let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius) { return radii.path(l.bounds) }
+        return CGPath(roundedRect: l.bounds, cornerWidth: min(l.cornerRadius, l.bounds.width / 2), cornerHeight: min(l.cornerRadius, l.bounds.height / 2), transform: nil)
     }
 
     func repaintDrawnBox(_ l: LoomLayer, _ s: ElementStyle) {
@@ -1066,8 +1075,7 @@ extension Renderer {
         }
         if g["type"]?.text == "radial" {
             layer.type = .radial
-            layer.startPoint = LoomEffects.unitPoint(g["start"]) ?? CGPoint(x: 0.5, y: 0.5)
-            layer.endPoint = LoomEffects.unitPoint(g["end"]) ?? CGPoint(x: 1, y: 1)
+            (layer.startPoint, layer.endPoint) = LoomEffects.radialPoints(g)
         } else if g["type"]?.text == "conic" {
             if #available(macOS 10.14, *) { layer.type = .conic }
             let center = LoomEffects.unitPoint(g["center"]) ?? LoomEffects.unitPoint(g["start"]) ?? CGPoint(x: 0.5, y: 0.5)

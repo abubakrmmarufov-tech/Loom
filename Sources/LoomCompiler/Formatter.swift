@@ -60,7 +60,7 @@ public enum LoomFormatter {
             }
             var level = depth
             if let c = trimmed.first, c == "}" || c == ")" || c == "]" { level = max(0, level - 1) }
-            if trimmed.hasPrefix(".") { level += 1 }
+            if trimmed.hasPrefix("."), !trimmed.hasPrefix("...") { level += 1 }
             if trimmed.isEmpty {
                 blank += 1
                 if blank <= 1 { out.append(("", ending)) }

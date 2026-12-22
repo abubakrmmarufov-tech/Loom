@@ -8,6 +8,14 @@ final class GPUIFlatScene: GPUIDrawing {
         case image(CGImage, CGRect, source: CGRect, radius: Float, opacity: Float)
         case text(GPUIText, CGRect)
         case group(Float, [Part])
+
+        func fits(in bounds: CGRect) -> Bool {
+            switch self {
+            case let .quad(quad): return bounds.contains(quad.rect)
+            case let .image(_, rect, _, _, _), let .text(_, rect): return bounds.contains(rect)
+            case let .group(_, parts): return parts.allSatisfy { $0.fits(in: bounds) }
+            }
+        }
     }
 
     static var enabled = GPUIText.enabled && ProcessInfo.processInfo.environment["LOOM_GPUI_SCENE"] != "0"
@@ -16,6 +24,7 @@ final class GPUIFlatScene: GPUIDrawing {
 
     let size: CGSize
     let parts: [Part]
+    let needsClip: Bool
     private let ops: [DrawOp]
     private let scale: CGFloat
     private let space: CGColorSpace
@@ -27,6 +36,8 @@ final class GPUIFlatScene: GPUIDrawing {
         self.scale = scale
         self.space = space
         parts = Self.parts(ops, scale: scale, space: space)
+        let bounds = CGRect(origin: .zero, size: size)
+        needsClip = !parts.allSatisfy { $0.fits(in: bounds) }
         Self.made += 1
     }
 

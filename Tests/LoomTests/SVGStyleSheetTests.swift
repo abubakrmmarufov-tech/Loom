@@ -58,6 +58,9 @@ final class SVGStyleSheetTests: XCTestCase {
                          "#g .a", ".outer > .a", ":root rect", "svg:root > g > rect", "svg rect", "ellipse, rect", "* > * > rect", "svg g > .a"] {
             XCTAssertEqual(try fill("\(selector) { fill: red }"), red, selector)
         }
+        for selector in ["[data-label='a]b']", "[data-label=\"a]b\"]"] {
+            XCTAssertEqual(try fill("\(selector) { fill: red }", "class='a' id='i' data-label='a]b'"), red, selector)
+        }
         for selector in ["Rect", ".b", ".A", "#a", "rect.b", "[height='5']", "[rx]", "svg > rect", "rect g", "rect:root", "circle rect", ".a .a", "g > g > rect"] {
             XCTAssertEqual(try fill("\(selector) { fill: red }"), black, selector)
         }
@@ -77,6 +80,7 @@ final class SVGStyleSheetTests: XCTestCase {
         XCTAssertEqual(try fill(".a { fill: red !important } #i { fill: blue }"), red)
         XCTAssertEqual(try fill(".a { fill: red ! IMPORTANT }", "class='a' style='fill: blue'"), red)
         XCTAssertEqual(try fill(".a { fill: blue !important }", "class='a' style='fill: red !important'"), red)
+        XCTAssertEqual(try fill(".a { fill: blue !important }", "class='a' style='fill: red ! IMPORTANT'"), red)
         XCTAssertEqual(try fill("g { fill: red }"), red)
         XCTAssertEqual(try fill("g { fill: blue } * { fill: red }"), red)
         XCTAssertEqual(try fill("rect { fill: blue; fill: red }"), red)

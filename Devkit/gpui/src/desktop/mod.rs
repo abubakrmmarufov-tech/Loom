@@ -8,6 +8,7 @@ mod field;
 #[cfg(feature = "capture")]
 mod lifecycle;
 mod media;
+mod pinch;
 #[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "linux")]

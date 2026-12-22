@@ -311,6 +311,29 @@ final class SecretFieldTests: XCTestCase {
         w.close()
     }
 
+    func testTheEngineFieldHidesSecureTextUntilItIsRevealed() throws {
+        for startsRevealed in [false, true] {
+            let (w, view) = try make("""
+            state password = "hunter2"
+            state revealed = \(startsRevealed)
+            VStack { TextField("Password", text: $password).secure(!revealed).id("password").frame(width: 200, height: 20) }
+            """, native: false)
+            let element = try XCTUnwrap(view.element(id: "password"))
+            XCTAssertEqual(try XCTUnwrap(view.textField(for: element)).cell is NSSecureTextFieldCell, !startsRevealed)
+            XCTAssertTrue(w.makeFirstResponder(view.textField(for: element)))
+            for revealed in [!startsRevealed, startsRevealed, !startsRevealed] {
+                view.runtime.set("revealed", .bool(revealed))
+                view.updateNow()
+                let field = try XCTUnwrap(view.textField(for: element))
+                XCTAssertEqual(field.cell is NSSecureTextFieldCell, !revealed)
+                XCTAssertEqual(field.stringValue, "hunter2")
+                XCTAssertNotNil(field.currentEditor())
+                XCTAssertEqual(view.subviews.filter { $0 is NSTextField }, [field])
+            }
+            w.close()
+        }
+    }
+
     func testTheCompilerRejectsASecretFieldWithABindingOrOnAnotherView() throws {
         XCTAssertThrowsError(try LoomCompiler.compile("state t = \"\"\nTextField(\"x\", text: $t).secretField(\"a\")"))
         XCTAssertThrowsError(try LoomCompiler.compile("state c = \"\"\nCodeField(count: 4, code: $c).secretField(\"a\")"))
@@ -340,6 +363,28 @@ final class SecretFieldTests: XCTestCase {
         XCTAssertTrue(view.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
         XCTAssertEqual(view.runtime.value(of: "submitted"), .list([.string("Ada")]))
         window.close()
+    }
+
+    func testTheEngineFieldKeepsTypedAndPastedTextWithinItsLimit() throws {
+        let (w, view) = try make("""
+        state pin = ""
+        VStack { TextField("PIN", text: $pin).limit(4).id("pin").frame(width: 200, height: 20) }
+        """, native: false)
+        let element = try XCTUnwrap(view.element(id: "pin"))
+        let field = try XCTUnwrap(view.textField(for: element))
+        XCTAssertTrue(w.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("123456", replacementRange: editor.selectedRange())
+        view.updateNow()
+        XCTAssertEqual(field.stringValue, "1234")
+        XCTAssertEqual(view.runtime.value(of: "pin"), .string("1234"))
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        editor.insertText("9", replacementRange: editor.selectedRange())
+        view.updateNow()
+        XCTAssertEqual(field.stringValue, "1234")
+        XCTAssertEqual(view.runtime.value(of: "pin"), .string("1234"))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 0))
+        w.close()
     }
 
     func testTheModifierIsAStyleProperty() throws {

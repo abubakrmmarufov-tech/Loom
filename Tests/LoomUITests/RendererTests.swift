@@ -637,6 +637,23 @@ final class DrawnTextBoxTests: XCTestCase {
         XCTAssertNotNil(box.children.first?.renderObject as? TextLayer)
     }
 
+    func testShadowFollowsCornersSetWithLabelledArguments() throws {
+        let source = """
+        VStack(spacing: 4) {
+            Rect().background("#ff0000").frame(width: 40, height: 40).cornerRadius(16, curve: "continuous").shadow(8).id("number")
+            Rect().background("#ff0000").frame(width: 40, height: 40).cornerRadius(topLeading: 16, topTrailing: 16).shadow(radius: 8).id("record")
+        }
+        """
+        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        view.updateNow()
+        for (id, roundsBottom) in [("number", true), ("record", false)] {
+            let layer = try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
+            let path = try XCTUnwrap(layer.shadowPath)
+            XCTAssertFalse(path.contains(CGPoint(x: 1, y: 1)), id)
+            XCTAssertEqual(path.contains(CGPoint(x: 1, y: 39)), !roundsBottom, id)
+        }
+    }
+
     func testDrawnBoxKeepsItsCornersWhenItsColourArrivesOrChangesLater() throws {
         let rect = """
         state fill = ""

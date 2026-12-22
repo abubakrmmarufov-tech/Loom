@@ -61,6 +61,30 @@ final class InlineForTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "flag"), .bool(false))
     }
 
+    func testLocalsOfAFoldedBranchEndWithTheBranch() throws {
+        let doc = try LoomCompiler.compile(#"""
+        state total = 0
+        VStack {
+            inline for item in [["big": true]] {
+                Button("Go") {
+                    if item.big {
+                        let step = 10
+                        total += step
+                    }
+                    let extra = 1
+                    total += extra
+                }.id("go")
+            }
+        }
+        """#)
+        let runtime = LoomRuntime(document: doc)
+        _ = runtime.flush()
+        let button = try XCTUnwrap(find("go", in: runtime))
+        runtime.perform(action: try XCTUnwrap(button.style.onTap), on: button)
+        _ = runtime.flush()
+        XCTAssertEqual(runtime.value(of: "total"), .int(11))
+    }
+
     func testSeparatorsFollowRowsHiddenAtRunTime() throws {
         let doc = try LoomCompiler.compile(#"""
         state showFirst = false

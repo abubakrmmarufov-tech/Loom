@@ -3242,7 +3242,11 @@ final class BarLayer: LoomLayer {
             trackPainted = trackColor
         }
         if linear != nil { resetLinear() }
-        if hasKnob && knob.superlayer == nil { addSublayer(knob) }
+        if !hasKnob {
+            knob.removeFromSuperlayer()
+        } else if knob.superlayer == nil {
+            addSublayer(knob)
+        }
         layoutContent()
     }
 

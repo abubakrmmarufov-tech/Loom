@@ -412,6 +412,7 @@ public struct MetalGlassRecipe: Equatable {
         var s = MetalGlassScene(name: name, canvas: canvas, scale: scale,
                                 backdropScale: Self.backdropScale(interiorBlur: i.num("BlurOpacity0") * i.num("BlurRadius"), dark: dark, clear: style == .clear, scale: scale), marginWidth: margin,
                                 smoothness: smoothness, elements: elements, inputs: i, rim: rim, tint: tint)
+        if let t = s.tint, t.fillOffset < 0 { s.tint?.fillOffset = -Self.edgeHighlight(scale: scale) }
         s.contentFill = interacting ? fill : nil
         return s
     }
@@ -1016,7 +1017,7 @@ public struct MetalGlassPyramidPlan: Equatable {
         let nTop = radiusL0 > 2 ? max(1, Int(ceil(log2(radiusL0) - 1e-9))) : 1
         self.nTop = nTop
         mips = max(1, nTop + 1 - (noBaseMip ? 1 : 0))
-        let grid = max(1, Int((min(pow(2, Double(nTop + 1)), 64) / cpx).rounded()))
+        let grid = max(1, Int((min(pow(2, Double(nTop + 1)), 64) / pow(2, floor(log2(cpx) + 1e-9))).rounded()))
         self.grid = grid
         let apron = opts.pyramidApronK * radiusL0
         self.apron = apron

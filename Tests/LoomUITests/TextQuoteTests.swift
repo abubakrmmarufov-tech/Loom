@@ -91,6 +91,12 @@ final class TextQuoteTests: XCTestCase {
         XCTAssertEqual(LoomSpans.parse(LoomParsedSpans(rich).asValueList()), rich)
     }
 
+    func testCollapsibleQuoteSurvivesTheValueListRoundTrip() {
+        let rich = LoomSpans.parse(.list([.record(["text": "x", "quote": .record(["id": "q", "color": "accent", "collapsible": true])])]))
+        XCTAssertEqual(rich.runs.first?.quote?.collapsible, true)
+        XCTAssertEqual(LoomSpans.parse(LoomParsedSpans(rich).asValueList()), rich)
+    }
+
     func testConsecutiveCodeBlocksKeepIndependentHeadersAndCopyTargets() throws {
         let spans = #"""
         [["text": "let x = 42", "quote": ["id": "1", "code": true, "header": "Swift", "link": "first"]],

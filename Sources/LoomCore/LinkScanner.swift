@@ -1,0 +1,204 @@
+import Foundation
+
+enum LoomLinkScanner {
+    static let schemes: Set<String> = ["http", "https", "ftp", "tg"]
+
+    static let zones = Set("""
+    ae ai ar at au be bg bid biz bo br bs ca cc ch cl club cm cn co com cx cz de dk edu ee es eu fi fm fr gdn gl google gov gr \
+    hk hn hr hu id ie il in info io ir is it jo jp kr la lc li link lk loan lt lu lv ly ma me ms mx my net nl no nz online org \
+    ph pk pl pn pt pw ro rs ru sa se sg si site sk so social st tech th tm tn to tr tt tv tw ua uk us uy va vip vn wang win xin xyz za \
+    рф рус укр भारत ભારત ਭਾਰਤ ไทย امارات السعودية مليسيا مصر
+    """.split(separator: " ").map(String.init))
+
+    static let zonesInAnyCase: Set<String> = ["com", "net", "org"]
+
+    static func ranges(in units: [UInt16]) -> [NSRange] {
+        var found: [NSRange] = []
+        var start = 0
+        while start < units.count {
+            if isBreak(units[start]) {
+                start += 1
+                continue
+            }
+            var end = start + 1
+            while end < units.count, !isBreak(units[end]) { end += 1 }
+            scan(units, start ..< end, into: &found)
+            start = end
+        }
+        return found
+    }
+
+    private static func scan(_ units: [UInt16], _ word: Range<Int>, into found: inout [NSRange]) {
+        var cursor = word.lowerBound
+        var free = word.lowerBound
+        while cursor < word.upperBound {
+            guard isHostUnit(units[cursor]) else {
+                cursor += 1
+                continue
+            }
+            let atom = cursor ..< atomEnd(units, from: cursor, before: word.upperBound)
+            let link: Range<Int>?
+            if hasSchemeMark(units, at: atom.upperBound, before: word.upperBound) {
+                link = schemeLink(units, atom, word)
+                if link == nil { return }
+            } else if atom.upperBound < word.upperBound, units[atom.upperBound] == 64 {
+                link = mailLink(units, at: atom.upperBound, from: free, before: word.upperBound)
+            } else {
+                link = hostLink(units, atom, word)
+            }
+            if let link {
+                found.append(NSRange(location: link.lowerBound, length: link.count))
+                free = link.upperBound
+            }
+            cursor = max(atom.upperBound, free)
+        }
+    }
+
+    private static func schemeLink(_ units: [UInt16], _ atom: Range<Int>, _ word: Range<Int>) -> Range<Int>? {
+        var start = atom.upperBound
+        while start > atom.lowerBound, isASCIIAlphanumeric(units[start - 1]) { start -= 1 }
+        guard schemes.contains(text(units, start ..< atom.upperBound)) else { return nil }
+        let host = atom.upperBound + 3
+        guard host < word.upperBound, isASCIIAlphanumeric(units[host]) || units[host] == 91 || units[host] >= 0x80 else { return nil }
+        return start ..< tailEnd(units, from: host, before: word.upperBound)
+    }
+
+    private static func mailLink(_ units: [UInt16], at sign: Int, from limit: Int, before end: Int) -> Range<Int>? {
+        var start = sign
+        while start > limit, isMailUnit(units[start - 1]) { start -= 1 }
+        while start < sign, !isHostUnit(units[start]), units[start] != 95 { start += 1 }
+        guard start < sign, units[sign - 1] != 46, sign + 1 < end, isHostUnit(units[sign + 1]),
+              let domain = domain(units, (sign + 1) ..< atomEnd(units, from: sign + 1, before: end)) else { return nil }
+        guard start - limit >= 7, text(units, (start - 7) ..< start) == "mailto:" else { return start ..< domain.upperBound }
+        let asks = domain.upperBound < end && units[domain.upperBound] == 63
+        return (start - 7) ..< (asks ? tailEnd(units, from: domain.upperBound, before: end) : domain.upperBound)
+    }
+
+    private static func hostLink(_ units: [UInt16], _ atom: Range<Int>, _ word: Range<Int>) -> Range<Int>? {
+        if atom.lowerBound > word.lowerBound, units[atom.lowerBound - 1] == 64 { return nil }
+        guard let domain = domain(units, atom), isKnown(units, domain) else { return nil }
+        var end = domain.upperBound
+        guard end == atom.upperBound else { return domain }
+        if end < word.upperBound, units[end] == 58 {
+            var port = end + 1
+            while port < word.upperBound, isDigit(units[port]) { port += 1 }
+            if (2 ... 6).contains(port - end), port == word.upperBound || !isHostUnit(units[port]) { end = port }
+        }
+        guard end < word.upperBound, units[end] == 35 || units[end] == 47 || units[end] == 63 else { return domain.lowerBound ..< end }
+        return domain.lowerBound ..< tailEnd(units, from: end, before: word.upperBound)
+    }
+
+    private static func domain(_ units: [UInt16], _ atom: Range<Int>) -> Range<Int>? {
+        var end = atom.upperBound
+        while units[end - 1] == 45 { end -= 1 }
+        var labels: [ArraySlice<UInt16>] = []
+        for label in units[atom.lowerBound ..< end].split(separator: 46, omittingEmptySubsequences: false) + [[]] {
+            if let first = label.first, let last = label.last {
+                guard isHostUnit(first), isHostUnit(last) else { return nil }
+                labels.append(label)
+            } else {
+                if labels.count > 1 { return labels[0].startIndex ..< labels[labels.count - 1].endIndex }
+                labels.removeAll()
+            }
+        }
+        return nil
+    }
+
+    private static func isKnown(_ units: [UInt16], _ domain: Range<Int>) -> Bool {
+        let labels = units[domain].split(separator: 46).map { String(decoding: $0, as: UTF16.self) }
+        let zone = labels[labels.count - 1]
+        return zones.contains(zone) || zonesInAnyCase.contains(zone.lowercased()) || (labels.count > 2 && labels[0].lowercased() == "www")
+    }
+
+    private static func tailEnd(_ units: [UInt16], from start: Int, before limit: Int) -> Int {
+        var open: [UInt16] = []
+        var end = start
+        while end < limit {
+            let unit = units[end]
+            if let opening = openingBracket(for: unit) {
+                guard open.last == opening else { break }
+                open.removeLast()
+            } else if unit == 40 || unit == 91 || unit == 123 {
+                open.append(unit)
+            }
+            end += 1
+        }
+        while end > start, isTrailing(units[end - 1]) { end -= 1 }
+        return end
+    }
+
+    private static func openingBracket(for unit: UInt16) -> UInt16? {
+        switch unit {
+        case 41: return 40
+        case 93: return 91
+        case 125: return 123
+        default: return nil
+        }
+    }
+
+    private static func atomEnd(_ units: [UInt16], from start: Int, before limit: Int) -> Int {
+        var end = start
+        var labelUsesHighScripts: Bool?
+        while end < limit {
+            let unit = units[end]
+            if unit == 46 {
+                labelUsesHighScripts = nil
+                end += 1
+                continue
+            }
+            if unit == 45 || unit == 95 {
+                end += 1
+                continue
+            }
+            guard isHostUnit(unit) else { break }
+            if !isDigit(unit) {
+                let usesHighScripts = unit >= 0x2E80
+                if let current = labelUsesHighScripts, current != usesHighScripts { break }
+                labelUsesHighScripts = usesHighScripts
+            }
+            end += 1
+        }
+        return end
+    }
+
+    private static func hasSchemeMark(_ units: [UInt16], at index: Int, before limit: Int) -> Bool {
+        index + 2 < limit && units[index] == 58 && units[index + 1] == 47 && units[index + 2] == 47
+    }
+
+    private static func text(_ units: [UInt16], _ range: Range<Int>) -> String {
+        String(decoding: units[range], as: UTF16.self).lowercased()
+    }
+
+    private static func isDigit(_ unit: UInt16) -> Bool { unit >= 48 && unit <= 57 }
+
+    private static func isASCIIAlphanumeric(_ unit: UInt16) -> Bool {
+        isDigit(unit) || (unit >= 65 && unit <= 90) || (unit >= 97 && unit <= 122)
+    }
+
+    private static func isHostUnit(_ unit: UInt16) -> Bool {
+        if unit < 0x80 { return isASCIIAlphanumeric(unit) }
+        return UnicodeScalar(unit)?.properties.isAlphabetic == true
+    }
+
+    private static func isMailUnit(_ unit: UInt16) -> Bool {
+        switch unit {
+        case 37, 38, 39, 43, 45, 46, 95: return true
+        default: return unit < 0x2E80 && isHostUnit(unit)
+        }
+    }
+
+    private static func isTrailing(_ unit: UInt16) -> Bool {
+        switch unit {
+        case 33, 39, 40, 44, 46, 58, 59, 63, 91, 123, 0x2019, 0x2026: return true
+        default: return false
+        }
+    }
+
+    private static func isBreak(_ unit: UInt16) -> Bool {
+        switch unit {
+        case 0 ... 32, 34, 60, 62, 96, 0x7F ... 0xA0, 0xAB, 0xBB, 0x1680, 0x2000 ... 0x200C, 0x200E, 0x200F, 0x201C ... 0x201F, 0x2028 ... 0x202F,
+             0x2039, 0x203A, 0x205F ... 0x2064, 0x3000 ... 0x3020, 0xFE30 ... 0xFE4F, 0xFEFF ... 0xFF0F, 0xFF1A ... 0xFF20, 0xFF3B ... 0xFF40, 0xFF5B ... 0xFF65: return true
+        default: return false
+        }
+    }
+}

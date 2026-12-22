@@ -49,7 +49,7 @@ public final class LoomDeveloperTools {
         strings = root.flatMap { root in profile.tooling.stringsPath.map { LoomDirectoryHost.loadStrings(root.appendingPathComponent($0)) } } ?? [:]
     }
 
-    public func test(_ path: URL, filter: String? = nil, scenario selected: String? = nil) throws -> LoomTestReport {
+    public func test(_ path: URL, filter: String? = nil, scenario selected: String? = nil, screenSource: String? = nil) throws -> LoomTestReport {
         let files = try Self.testFiles(path)
         guard !files.isEmpty else { throw LoomToolError("no .test.loom files in \(path.path)") }
         var results: [LoomTestReport.Result] = []
@@ -64,7 +64,7 @@ public final class LoomDeveloperTools {
                 let registry = try fixtureRegistry(for: screen)
                 let doc: Document
                 do {
-                    doc = try compileFixtureScreen(screen, registry: registry)
+                    doc = try compileFixtureScreen(screen, source: screenSource, registry: registry)
                 } catch let error as CompileError {
                     results.append(.init(file: error.file ?? screen.path, name: "\(file.lastPathComponent) did not run, the screen does not compile",
                                          scenario: selected, line: error.line, error: error.message))
@@ -279,8 +279,8 @@ public final class LoomDeveloperTools {
         themes.isEmpty && profile.name == LoomHostProfile.engine.name ? Self.standaloneTheme : nil
     }
 
-    func compileFixtureScreen(_ file: URL, registry: LoomLibraries) throws -> Document {
-        let source = try String(contentsOf: file, encoding: .utf8)
+    func compileFixtureScreen(_ file: URL, source text: String? = nil, registry: LoomLibraries) throws -> Document {
+        let source = try text ?? String(contentsOf: file, encoding: .utf8)
         do {
             return try compile(file, source: source, registry: registry)
         } catch let error as CompileError where error.isViewlessModule {

@@ -85,6 +85,26 @@ final class SliderDirectionTests: XCTestCase {
         XCTAssertEqual(double(knob, "v"), 75, accuracy: 1)
     }
 
+    func testAProgressBarReusingASliderLayerHasNoKnob() throws {
+        let view = try view("""
+        state slider = true
+        state bar = false
+        state v = 0.5
+        VStack(spacing: 10) {
+            if slider { Slider(v).frame(width: 200, height: 20).id("s") }
+            if bar { ProgressBar(value: 0.5).frame(width: 200, height: 4).id("p") }
+        }
+        """, rtl: false)
+        let used = try XCTUnwrap(view.element(id: "s")?.renderObject as? BarLayer)
+        view.runtime.set("slider", .bool(false))
+        view.updateNow()
+        view.runtime.set("bar", .bool(true))
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "p")?.renderObject as? BarLayer)
+        XCTAssertTrue(layer === used)
+        XCTAssertNil(layer.knob.superlayer)
+    }
+
     func testArrowKeysMoveTheKnobTheWayTheyPoint() throws {
         let view = try view(sliders(", step: 10"), rtl: true)
         view.focus(try XCTUnwrap(view.element(id: "s")))

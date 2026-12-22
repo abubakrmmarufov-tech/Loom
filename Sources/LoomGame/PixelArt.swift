@@ -70,7 +70,7 @@ public struct LoomPixelArt: Equatable {
         var s = Substring(text)
         if s.hasPrefix("#") { s = s.dropFirst() }
         if s.count == 3 || s.count == 4 { s = Substring(s.map { "\($0)\($0)" }.joined()) }
-        guard s.count == 6 || s.count == 8, let n = UInt32(s, radix: 16) else { return nil }
+        guard s.count == 6 || s.count == 8, s.allSatisfy(\.isHexDigit), let n = UInt32(s, radix: 16) else { return nil }
         return s.count == 6 ? n << 8 | 0xFF : n
     }
 

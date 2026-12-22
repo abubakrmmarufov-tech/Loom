@@ -57,6 +57,7 @@ final class LoomReorder {
     weak var container: Element?
     let from: Int
     var hole: Int
+    var order: [Int]?
     var range: ClosedRange<Int>
     var down: CGPoint
     let rowTop: CGFloat
@@ -67,7 +68,7 @@ final class LoomReorder {
     let hold: Bool
     var holding: DispatchWorkItem?
     var pointer: CGPoint = .zero
-    var slots: [(top: CGFloat, bottom: CGFloat)] = []
+    var slots: [CGRect] = []
     var active = false
     var followed = false
     var landing = false
@@ -83,7 +84,7 @@ final class LoomReorder {
 
     init(forEach: Element, group: Element, container: Element, from: Int, down: CGPoint, rowTop: CGFloat, rowBottom: CGFloat, horizontal: Bool, hold: Bool, grid: Bool = false, lazy: Bool = false) {
         self.grid = grid
-        self.lazy = lazy || grid
+        self.lazy = lazy
         self.forEach = forEach
         self.group = group
         self.container = container
@@ -126,7 +127,12 @@ extension LoomView {
     }
 
     func movable(_ group: Element) -> Bool {
-        !group.style.moveDisabled && !group.children.contains { $0.style.moveDisabled }
+        !group.style.moveDisabled && !group.children.contains {
+            switch $0.kind {
+            case .conditional, .group, .bind: !movable($0)
+            default: $0.style.moveDisabled
+            }
+        }
     }
 
     func reorderIndex(_ fe: Element, _ group: Element) -> Int? {
@@ -166,14 +172,14 @@ extension LoomView {
         return r
     }
 
-    private func localSlot(_ group: Element, in container: Element, horizontal: Bool) -> (top: CGFloat, bottom: CGFloat)? {
-        var top = CGFloat.infinity, bottom = -CGFloat.infinity
+    private func localSlot(_ group: Element, in container: Element) -> CGRect? {
+        var slot = CGRect.null
         for c in group.layoutChildren {
-            let left = c.mirroredInParent ? LayoutEngine.mirrorWidth(container) - c.frame.maxX : c.frame.minX
-            top = min(top, horizontal ? left : c.frame.minY)
-            bottom = max(bottom, horizontal ? left + c.frame.width : c.frame.maxY)
+            var f = c.frame
+            if c.mirroredInParent { f.origin.x = LayoutEngine.mirrorWidth(container) - f.maxX }
+            slot = slot.union(f)
         }
-        return top <= bottom ? (top, bottom) : nil
+        return slot.isNull ? nil : slot
     }
 
     static func lineIsHorizontal(_ container: Element) -> Bool {
@@ -187,7 +193,7 @@ extension LoomView {
         guard let (fe, group) = reorderItem(at: p), let container = group.layoutChildren.first?.layoutParent, let rect = slotRect(group), let from = reorderIndex(fe, group), let range = moveRange(fe, around: from) else { return }
         let horizontal = LoomView.lineIsHorizontal(container)
         let hold = fe.style.hold
-        let r = LoomReorder(forEach: fe, group: group, container: container, from: from, down: p, rowTop: horizontal ? rect.minX : rect.minY, rowBottom: horizontal ? rect.maxX : rect.maxY, horizontal: horizontal, hold: hold, grid: fe.isLazyGrid, lazy: fe.isLazy)
+        let r = LoomReorder(forEach: fe, group: group, container: container, from: from, down: p, rowTop: horizontal ? rect.minX : rect.minY, rowBottom: horizontal ? rect.maxX : rect.maxY, horizontal: horizontal, hold: hold, grid: fe.isLazyGrid || container.kind == .grid && group.layoutChildren.count == 1, lazy: fe.isLazy)
         r.pointer = p
         r.range = range
         reorder = r
@@ -252,13 +258,14 @@ extension LoomView {
     private func beginReorder(_ r: LoomReorder) -> Bool {
         guard let fe = r.forEach, let group = r.group, let container = r.container, let rect = slotRect(group) else { return false }
         if !r.lazy {
-            r.slots = fe.children.compactMap { localSlot($0, in: container, horizontal: r.horizontal) }
+            r.slots = fe.children.compactMap { localSlot($0, in: container) }
             guard r.slots.count == fe.children.count else { return false }
         }
         let lift = LoomLift(host: raisedLayerHost(forLift: true))
         lift.plateFrame = rect
         r.startOrigin = lift.plate.position
         r.lift = lift
+        r.order = fe.displayOrder
         addSubview(lift.host)
         r.active = true
         renderer.lifted = group
@@ -360,17 +367,20 @@ extension LoomView {
             index = i
         } else if r.slots.isEmpty {
             return
-        } else if y < r.slots[0].top {
+        } else if r.grid {
+            guard let i = r.slots.firstIndex(where: { $0.contains(CGPoint(x: x, y: y)) }) else { return }
+            index = i
+        } else if y < r.main(r.slots[0]).0 {
             index = 0
-        } else if y >= r.slots[r.slots.count - 1].bottom {
+        } else if y >= r.main(r.slots[r.slots.count - 1]).1 {
             index = r.slots.count - 1
         } else {
             var a = 0, b = r.slots.count
             while a < b {
                 let m = (a + b) / 2
-                if r.slots[m].bottom <= y { a = m + 1 } else { b = m }
+                if r.main(r.slots[m]).1 <= y { a = m + 1 } else { b = m }
             }
-            if a < r.slots.count, y >= r.slots[a].top { index = a }
+            if a < r.slots.count, y >= r.main(r.slots[a]).0 { index = a }
         }
         index = min(max(index, r.range.lowerBound), r.range.upperBound)
         if r.lazy {
@@ -381,6 +391,7 @@ extension LoomView {
         }
         guard index != r.hole, runtime.moveRow(fe, from: r.hole, to: index) else { return }
         r.hole = index
+        r.order = fe.displayOrder
         r.sliding = true
         updateForReorder(animation: r.slide.duration, curve: r.slide)
         r.sliding = false
@@ -446,8 +457,13 @@ extension LoomView {
     }
 
     func syncReorder() {
-        guard let r = reorder, r.active else { return }
-        guard let fe = r.forEach, let group = r.group, group.parent === fe, reorderIndex(fe, group) == r.hole else {
+        guard let r = reorder else { return }
+        if !r.landing, let group = r.group, isBusy(group) {
+            cancelReorder(revert: true)
+            return
+        }
+        guard r.active else { return }
+        guard let fe = r.forEach, let group = r.group, group.parent === fe, reorderIndex(fe, group) == r.hole, fe.displayOrder == r.order else {
             cancelReorder(revert: false)
             return
         }

@@ -155,6 +155,20 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(rig.settled)
     }
 
+    func testCameraIsNotSettledWhileTheLastShakeIsStillDrawn() {
+        var rig = LoomCameraRig()
+        rig.smoothing = 0
+        rig.seed(7)
+        rig.reset(to: .zero)
+        rig.shake(1)
+        while rig.trauma > 0 { rig.step(target: .zero, velocity: .zero, dt: 1 / 60) }
+        XCTAssertNotEqual(rig.interpolated(0.5), .zero)
+        XCTAssertFalse(rig.settled)
+        rig.step(target: .zero, velocity: .zero, dt: 1 / 60)
+        XCTAssertEqual(rig.interpolated(0.5), .zero)
+        XCTAssertTrue(rig.settled)
+    }
+
     func testCameraDeadZoneBoundsLookAheadAndShake() {
         var cam = LoomCameraRig()
         cam.smoothing = 0
@@ -211,6 +225,12 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(shaky.settled)
         let mid = shaky.interpolated(0.5)
         XCTAssertEqual(mid, .zero)
+    }
+
+    func testPixelColorRefusesASignInPlaceOfAHexDigit() {
+        XCTAssertNil(LoomPixelArt.color("#+fffff"))
+        XCTAssertNil(LoomPixelArt.color("+fffffff"))
+        XCTAssertEqual(LoomPixelArt.color("#fff"), 0xFFFF_FFFF)
     }
 
     func sheet() -> LoomSpriteSheet {

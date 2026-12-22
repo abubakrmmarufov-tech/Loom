@@ -487,12 +487,11 @@ final class LoomGlassSegmentedControl {
             dirty = true
         }
         if let selected, selected != appliedSelection {
-            if selected == releasedSelection {
-                releasedSelection = nil
-            } else if !model.pressing {
+            if selected != releasedSelection && !model.pressing {
                 model.setSelected(selected, animated: appliedSelection != nil, time: receiptTime(), frames: selectionFrames)
                 animate()
             }
+            releasedSelection = nil
             appliedSelection = selected
         }
         dirty = true

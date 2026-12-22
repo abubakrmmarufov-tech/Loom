@@ -177,3 +177,20 @@ extension LoomView {
         return true
     }
 }
+
+enum LoomSecureField {
+    static func configure(_ field: NSTextField, secure: Bool) {
+        let value = field.stringValue
+        let enabled = field.isEnabled
+        let cell: NSTextFieldCell = secure ? NSSecureTextFieldCell(textCell: value) : NSTextFieldCell(textCell: value)
+        cell.isEditable = true
+        cell.isSelectable = true
+        cell.isEnabled = enabled
+        cell.isBordered = false
+        cell.drawsBackground = false
+        cell.focusRingType = .none
+        cell.usesSingleLineMode = true
+        cell.isScrollable = true
+        field.cell = cell
+    }
+}

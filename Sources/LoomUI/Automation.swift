@@ -149,7 +149,7 @@ extension LoomView {
             copied += Double(g.lastCopiedLayers)
         }
         for c in b.controls.values { gpu += c.lastGPUSeconds }
-        return ["groups": Double(b.groups.count), "controls": Double(b.controls.count), "captureSeconds": capture, "gpuSeconds": gpu,
+        return ["groups": Double(b.groups.count), "shared": Double(b.groups.values.filter { $0.contentKey != nil }.count), "controls": Double(b.controls.count), "captureSeconds": capture, "gpuSeconds": gpu,
                 "copiedLayers": copied, "passes": Double(b.passes), "watching": b.stopFrames == nil ? 0 : 1, "busy": b.busy ? 1 : 0, "idleFrames": Double(b.idleFrames)]
     }
 

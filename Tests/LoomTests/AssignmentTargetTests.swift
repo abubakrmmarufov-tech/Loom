@@ -162,6 +162,28 @@ final class AssignmentTargetTests: XCTestCase {
         }
     }
 
+    func testStateOperationsOnAVarShadowingStateAreRejected() {
+        let changes = ["flag.toggle()", "items.append(1)", "items.remove(0)", "items[0] = 1", "rows[0].on = true"]
+        for change in changes {
+            for suspension in ["", "await time.sleep(1)\n"] {
+                XCTAssertThrowsError(try LoomCompiler.compile("""
+                import time
+                state flag = false
+                state items = [0]
+                state rows = [["on": false]]
+                Button("Go") {
+                    var flag = false
+                    var items = [2]
+                    var rows = [["on": false]]
+                    \(suspension)\(change)
+                }
+                """), change) { error in
+                    XCTAssertTrue("\(error)".contains("is a local var here"), "\(error)")
+                }
+            }
+        }
+    }
+
     func testVariablesNamedLikeActionWordsCanBeChanged() throws {
         let runtime = try run("""
         state animate = false

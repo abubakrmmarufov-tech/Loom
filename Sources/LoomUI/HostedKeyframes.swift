@@ -70,7 +70,7 @@ public enum LoomHostedKeyframes {
         guard !present.isEmpty else { return false }
         var mask: CAShapeLayer?
         if present.contains("strokeEnd") {
-            guard layer.mask == nil, layer.bounds.width > 0, case let .record(spec)? = record["strokeMask"],
+            guard layer.mask == nil || layer.mask?.name == strokeMaskName, layer.bounds.width > 0, case let .record(spec)? = record["strokeMask"],
                   let data = spec["path"]?.asString, let path = LoomEffects.path(data) else { return false }
             let box = CGFloat(max(1, spec["box"]?.asDouble ?? Double(layer.bounds.width)))
             let scale = layer.bounds.width / box
