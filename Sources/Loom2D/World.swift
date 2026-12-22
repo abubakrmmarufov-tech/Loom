@@ -535,6 +535,8 @@ public final class P2World {
                           box.overlaps(shapeAABB(id, sims[other.body].transform)) else { return }
                     wake(other.body)
                 }
+            } else if sims[body].type == .static {
+                wakeOverlaps(of: shape)
             }
             shape = shapes[shape].next
         }
