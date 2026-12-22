@@ -325,8 +325,7 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     private static func modifiers(_ mask: UInt32) -> Value {
-        let names: [(bit: UInt32, name: String)] = [(1, "shift"), (8, "cmd"), (4, "option"), (2, "ctrl")]
-        return .list(names.filter { mask & $0.bit != 0 }.map { .string($0.name) })
+        LoomDocumentKey.modifiers(shift: mask & 1 != 0, command: mask & 8 != 0, option: mask & 4 != 0, control: mask & 2 != 0)
     }
 
     private static func draggable(_ e: Element) -> Bool { e.style.onDrag != nil && !e.style.disabled }
@@ -1384,9 +1383,6 @@ final class Screen: LoomRuntimeDelegate {
     }
 
     static let keys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z", "space"]
-    private static let documented = ["enter": "return", "backspace": "delete", "delete": "forwardDelete", "left": "left", "right": "right", "up": "up", "down": "down",
-                                     "home": "home", "end": "end", "escape": "escape", "pageup": "pageUp", "pagedown": "pageDown", "space": "space"]
-
     var openMenu: EditMenu? { painter.menu }
     var editing: Bool { painter.field?.element != nil || nested.values.contains(where: \.editing) }
 
@@ -1408,7 +1404,7 @@ final class Screen: LoomRuntimeDelegate {
 
     func takes(_ name: String, modifiers: UInt32) -> Bool {
         if let hoveredChild, hoveredChild.takes(name, modifiers: modifiers) { return true }
-        guard let name = Self.documented[name] else { return false }
+        guard let name = LoomDocumentKey(rawValue: name)?.name else { return false }
         hideTooltips()
         loom_host_redraw()
         passed = false
