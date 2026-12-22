@@ -40,6 +40,25 @@ final class FieldTests: XCTestCase {
         return screen
     }
 
+    func testBackspaceRunsOnRemoveOnlyInAnEmptyField() throws {
+        let document = try LoomCompiler.compile(#"VStack { TextField("Name").id("name").onRemove { emit("removed") } }"#)
+        let size = CGSize(width: 300, height: 100)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var events: [String] = []
+        screen.emitted = { name, _ in
+            events.append(name)
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "name"))
+        screen.type("a")
+        for name in ["left", "right", "backspace"] { screen.key(name, modifiers: 0) }
+        XCTAssertEqual(screen.text("name"), "")
+        XCTAssertEqual(events, [])
+        for name in ["left", "delete", "backspace"] { screen.key(name, modifiers: 0) }
+        XCTAssertEqual(events, ["removed"])
+    }
+
     func testHostReplacementUsesTheNewUTF16Caret() throws {
         let screen = try nameScreen()
         XCTAssertTrue(screen.focus(on: "name"))
