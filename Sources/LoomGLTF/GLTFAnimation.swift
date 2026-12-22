@@ -204,6 +204,7 @@ struct GLTFAnimationSet {
 
     static func unionTimes(_ samplers: [GLTFSamplerData], maxKeys: Int) -> [Float] {
         var ts: [Float] = []
+        var stepTimes: Set<Float> = []
         var cubic = false
         for s in samplers {
             ts.append(contentsOf: s.times)
@@ -214,6 +215,7 @@ struct GLTFAnimationSet {
                     guard gap > 0 else { continue }
                     let stepTime = s.times[k]
                     ts.append(min(stepTime.nextDown, stepTime - min(1e-4, gap * 0.5)))
+                    if stepTime - s.times[0] > 1e-6 { stepTimes.insert(stepTime) }
                 }
             }
         }
@@ -221,7 +223,15 @@ struct GLTFAnimationSet {
         ts.sort()
         var unique: [Float] = []
         unique.reserveCapacity(ts.count * (cubic ? 2 : 1))
-        for t in ts where unique.isEmpty || t - unique[unique.count - 1] > 1e-6 { unique.append(t) }
+        var clusterStart = ts[0]
+        for t in ts {
+            if unique.isEmpty || t - clusterStart > 1e-6 {
+                unique.append(t)
+                clusterStart = t
+            } else if stepTimes.contains(t) {
+                unique[unique.count - 1] = t
+            }
+        }
         if cubic && unique.count > 1 {
             var dense: [Float] = []
             dense.reserveCapacity(unique.count * 2)

@@ -244,6 +244,49 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(track.translations, [0, 0, 0, 0, 0, 0, 1, 0, 0])
     }
 
+    private func sampler(_ times: [Float], _ interpolation: GLTFInterpolation) -> GLTFSamplerData {
+        GLTFSamplerData(times: times, values: [], interpolation: interpolation, comps: 1)
+    }
+
+    func testStepOneULPAfterLinearKeyKeepsStepValue() throws {
+        let linearKey = Float(31) / 30
+        let stepKey = linearKey.nextUp
+        var w = triangleWriter()
+        let moveTimes = w.floats([0, linearKey, 3], type: "SCALAR")
+        let positions = w.floats([0, 0, 0, 1, 0, 0, 2, 0, 0], type: "VEC3")
+        let scaleTimes = w.floats([0, stepKey], type: "SCALAR")
+        let scales = w.floats([1, 1, 1, 3, 3, 3], type: "VEC3")
+        w.animations = [[
+            "samplers": [
+                ["input": moveTimes, "output": positions, "interpolation": "LINEAR"],
+                ["input": scaleTimes, "output": scales, "interpolation": "STEP"],
+            ],
+            "channels": [
+                ["sampler": 0, "target": ["node": 0, "path": "translation"]],
+                ["sampler": 1, "target": ["node": 0, "path": "scale"]],
+            ],
+        ]]
+        var options = GLTFImportOptions.standard
+        options.limits.maxTotalKeyframes = 4
+        let payload = try GLTFImporter.payload(from: w.glb(), options: options)
+        let track = try XCTUnwrap(payload.animations.first?.tracks.first)
+        XCTAssertEqual(track.times, [0, stepKey - 1e-4, stepKey, 3])
+        XCTAssertEqual(track.scales, [1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3])
+        XCTAssertEqual(track.translations[6], 1, accuracy: 1e-6)
+    }
+
+    func testStepMergePreservesNeighbouringKeysAndHolds() {
+        let step = 1 + 6 * Float.ulpOfOne
+        let next = 1 + 12 * Float.ulpOfOne
+        let late = Float(1).nextUp
+        let chained = [sampler([0, 1, next, 3], .linear), sampler([0, step], .step)]
+        let closeSteps = [sampler([0, 1, late], .step)]
+        let lateStart = [sampler([0, 3], .linear), sampler([1, late], .step)]
+        XCTAssertEqual(GLTFAnimationSet.unionTimes(chained, maxKeys: 8), [0, step - 1e-4, step, next, 3])
+        XCTAssertEqual(GLTFAnimationSet.unionTimes(closeSteps, maxKeys: 8), [0, 1 - 1e-4, late])
+        XCTAssertEqual(GLTFAnimationSet.unionTimes(lateStart, maxKeys: 8), [0, 1, 3])
+    }
+
     func testCappedAnimationSamplingSkipsSourceKeys() throws {
         var w = triangleWriter()
         let input = w.floats((0 ... 12).map(Float.init), type: "SCALAR")
