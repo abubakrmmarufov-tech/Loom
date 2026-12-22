@@ -46,11 +46,52 @@ final class PressTests: XCTestCase {
             events.append(([name] + args.map(\.text)).joined(separator: " "))
             return true
         }
+        screen.clock.uptime = { 0 }
         screen.frame(size, scale: 1, time: 0)
         screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.frame(size, scale: 1, time: 5)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        let edge = CGPoint(x: 52, y: 52)
+        screen.move(edge, held: true)
+        screen.frame(size, scale: 1, time: 0.349)
+        XCTAssertEqual(events, ["press true"])
+        screen.frame(size, scale: 1, time: 0.35)
+        XCTAssertEqual(events, ["press true", "hold"])
+        screen.up(edge, button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, ["press true", "hold", "press false"])
+    }
+
+    func testMovingThreePointsCancelsALongPress() throws {
+        let document = try LoomCompiler.compile("""
+        Rect().frame(width: 100, height: 100).onLongPress { emit("hold") }
+        """)
+        let size = CGSize(width: 100, height: 100)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        var events: [String] = []
+        screen.emitted = { name, _ in events.append(name); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(CGPoint(x: 50, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 50, y: 53), held: true)
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    func testASecondPressStartsItsOwnDelay() throws {
+        let document = try LoomCompiler.compile("""
+        Rect().frame(width: 100, height: 100).onLongPress(delay: 0.5) { emit("hold") }
+        """)
+        let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        var events: [String] = []
+        screen.emitted = { name, _ in events.append(name); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 0.25)
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 0.6)
+        XCTAssertTrue(events.isEmpty)
+        screen.frame(size, scale: 1, time: 0.75)
+        XCTAssertEqual(events, ["hold"])
     }
 
     func testTapListsTheHeldModifiers() throws {

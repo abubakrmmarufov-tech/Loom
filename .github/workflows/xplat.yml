@@ -1,11 +1,12 @@
-name: Exercise all four fixes with upstream through Loom 918
+name: Verify long presses against upstream and all five changes together
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 env:
-  BASE: b5250d84d6795e90e86d35107ca23c2b2b687983
+  BASE: dadd4589adb2f4de00a1449070121806295faeb1
+  CANDIDATE: 537898186cd62a01d8934a1897e112e850173160
 jobs:
   desktop:
     strategy:
@@ -17,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.CANDIDATE }}
           fetch-depth: 10
           persist-credentials: false
       - name: Check candidate and safety
@@ -62,14 +64,27 @@ jobs:
           swift --version
           rustc --version
           ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Verify all four fixes with the latest input changes
+      - name: Reproduce with original Screen and new tests
         working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
-          for name in testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw; do
-            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
+          git restore --source="$BASE" -- Sources/LoomDesktop/Screen.swift
+          trap 'git restore --source=HEAD -- Sources/LoomDesktop/Screen.swift' EXIT
+          if swift test --filter 'PressTests' 2>&1 | tee "$RUNNER_TEMP/before.log"; then
+            echo "Expected the original implementation to fail"
+            exit 1
+          fi
+          for test in PressIsReleasedAfterALongPress MovingThreePointsCancelsALongPress ASecondPressStartsItsOwnDelay; do
+            grep -E "test${test}.*XCTAssert(Equal|True) failed" "$RUNNER_TEMP/before.log"
           done
+      - name: Test the exact candidate
+        if: success() || failure()
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          git diff --exit-code -- Sources/LoomDesktop/Screen.swift
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/after.log"
+          grep -E 'testASecondPressStartsItsOwnDelay.*passed' "$RUNNER_TEMP/after.log"
       - name: Replay input at four scales
         if: success() || failure()
         working-directory: Devkit/desktop
@@ -82,3 +97,14 @@ jobs:
           export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
           python3 Tests/ime/check.py replay "$bin"
           python3 Tests/selection/check.py "$bin"
+      - name: Exercise the five changes together
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          git fetch --depth=1 --no-tags origin "$GITHUB_SHA"
+          git checkout --detach "$GITHUB_SHA"
+          git diff --stat "$CANDIDATE" HEAD
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
+          for name in testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw testASecondPressStartsItsOwnDelay; do
+            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
+          done

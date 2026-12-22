@@ -4721,7 +4721,6 @@ public final class LoomRuntime {
         }
     }
 
-    /// A key that is the row's item or one field of it, read as eval's fast path reads it, without running eval.
     /// Only for app documents: untrusted ones count every evaluation against their limits.
     @inline(__always)
     private func plainRowKey(_ node: Node, _ x: Int32, _ item: Value) -> Value? {
@@ -4731,6 +4730,12 @@ public final class LoomRuntime {
             return item
         case let .operand(.localField(l, site)) where l == Int(node.locals):
             return rowFieldValue(item, site)
+        case .none:
+            let code = exprs[Int(x)].code
+            guard code.count == 4, case let .push(.string(prefix)) = code[0],
+                  case let .local(slot) = code[1], Int(slot) == Int(node.locals),
+                  case let .field(site) = code[2], case .concat(2) = code[3] else { return nil }
+            return VM.joined(prefix, rowFieldValue(item, site).text)
         default:
             return nil
         }
@@ -6895,6 +6900,29 @@ public final class LoomRuntime {
         }
     }
 
+    private func singleHeaderIndex(_ node: Node) -> Int? {
+        var index: Int?
+        for id in node.children {
+            let child = nodes[Int(id)]
+            switch child.kind {
+            case .conditional:
+                guard index == nil, child.children.count == 1,
+                      case let .expr(x)? = child.prop(.condition) else { return nil }
+                switch exprs[Int(x)].fast {
+                case let .binary(.local(slot), .constant(.int(value)), .eq),
+                     let .binary(.constant(.int(value)), .local(slot), .eq):
+                    guard slot == Int(node.locals) + 1 else { return nil }
+                    index = value
+                default: return nil
+                }
+            case .bind, .group: return nil
+            default:
+                if child.prop(.sticky) != nil || child.prop(.section) != nil { return nil }
+            }
+        }
+        return index
+    }
+
     private func stickyRows(_ e: Element, node: Node, items: [Value], range: Range<Int>) -> StickyRows {
         let template = stickyTemplate(e.node, node)
         var rows = StickyRows()
@@ -6907,6 +6935,13 @@ public final class LoomRuntime {
                 } else {
                     rows.sections.append(index)
                 }
+            }
+            return rows
+        }
+        if template.readsIndex, trust == .app, profiler == nil, let index = singleHeaderIndex(node) {
+            if range.contains(index) {
+                let locals = rowLocals(e, node: node, item: items[index], index: index)
+                noteStickyRow(node, template: template, index: index, locals: locals, rows: &rows)
             }
             return rows
         }

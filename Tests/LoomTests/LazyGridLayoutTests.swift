@@ -210,6 +210,73 @@ final class LazyGridLayoutTests: XCTestCase {
         XCTAssertEqual(rows.stickyRows, [])
     }
 
+    func testSingleIndexHeadersOnlyEvaluateTheCandidateRow() throws {
+        for condition in ["i == 2", "2 == i"] {
+            let document = try LoomCompiler.compile("""
+            state items = []
+            ScrollView {
+                List {
+                    for item, i in items key item.id {
+                        if \(condition) { Text("Header").sticky(item.head).section() }
+                        Text("Row")
+                    }
+                }
+            }
+            """)
+            let items = (0..<500).map { cell($0, head: $0 == 2) }
+            let rt = LoomRuntime(document: document, initialState: ["items": .list(items)], trust: .app)
+            let rows = try forEach(rt)
+            XCTAssertEqual(rows.stickyRows, [2])
+            XCTAssertEqual(rows.sectionRows, [2])
+            XCTAssertLessThan(rt.stats.evaluations, 20)
+            rt.set("items", .list(Array(items.prefix(2))))
+            _ = rt.flush()
+            XCTAssertEqual(rows.sectionRows, [])
+            rt.set("items", .list(Array(items.reversed())))
+            _ = rt.flush()
+            XCTAssertNil(rows.stickyRows)
+            XCTAssertEqual(rows.sectionRows, [2])
+        }
+    }
+
+    func testIndexHeaderDoesNotHideOtherSections() throws {
+        let document = try LoomCompiler.compile("""
+        state items = range(5)
+        ScrollView {
+            List {
+                for item, i in items key item {
+                    if i == 1 { Text("Header").sticky() } else { Text("Other").section(i == 3) }
+                    Text("Row").section(i == 1)
+                }
+            }
+        }
+        """)
+        let rt = LoomRuntime(document: document, trust: .app)
+        let rows = try forEach(rt)
+        XCTAssertEqual(rows.stickyRows, [1])
+        XCTAssertEqual(rows.sectionRows, [1, 3])
+    }
+
+    func testPrefixedRowKeysReadTheItemFieldWithoutEvaluatingEveryRow() throws {
+        let document = try LoomCompiler.compile("""
+        state items = []
+        ScrollView {
+            List {
+                for item in items key "row:\\(item.id)" { Text("Row") }
+            }
+        }
+        """)
+        let items = (0..<500).map { cell($0) } + [.record(["id": "東京"])]
+        let rt = LoomRuntime(document: document, initialState: ["items": .list(items)], trust: .app)
+        let rows = try forEach(rt)
+        let before = rt.stats.evaluations
+        XCTAssertEqual(rt.lazyIndex(of: .string("row:東京"), in: rows), 500)
+        XCTAssertEqual(rt.lazyIndex(of: .string("row:42"), in: rows), 42)
+        XCTAssertEqual(rt.stats.evaluations, before)
+        let row = try XCTUnwrap(rt.realize(rows, row: 42))
+        XCTAssertEqual(rt.rowKey(of: row), .string("row:42"))
+    }
+
     func testHeadersThatReadNeighboursFollowListOps() throws {
         let conditions = [
             ("i == 0 || item.h != items[i - 1].h", true),
