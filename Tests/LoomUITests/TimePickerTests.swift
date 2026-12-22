@@ -126,6 +126,17 @@ final class TimePickerTests: XCTestCase {
         w.close()
     }
 
+    func testEscapeGivesTheKeyboardBackToTheView() throws {
+        let (w, view) = try make()
+        let p = try picker(view)
+        view.focus(view.element(id: "t"))
+        XCTAssertTrue(w.firstResponder === p.responder)
+        key(53, p)
+        XCTAssertTrue(w.firstResponder === view)
+        XCTAssertNil(view.focused)
+        w.close()
+    }
+
     func testTypedDigitsReplaceThenAppendAndMoveRight() throws {
         let (w, view) = try make()
         let p = try picker(view)

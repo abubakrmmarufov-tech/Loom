@@ -115,6 +115,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         var spec: Value
         var size: CGSize
         var layoutCenter: CGPoint
+        var layoutStart = CGPoint.zero
         var dynamic: Bool
         var drag: Bool
         var shown: Bool
@@ -635,13 +636,18 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         }
         if bodies[i].layoutCenter != layout, bodies[i].joint != .null { followLayout(bodies[i].id, start) }
         bodies[i].layoutCenter = layout
-        if !bodies[i].dynamic {
-            let p = V2(Float(start.x), Float(start.y)) / config.scale
-            if world.position(bodies[i].id) != p {
-                world.setTransform(bodies[i].id, position: p, angle: world.angle(bodies[i].id))
-                wakeDeformables()
-            }
-        }
+        let type = world.bodyType(bodies[i].id)
+        let p = V2(Float(start.x), Float(start.y)) / config.scale
+        let moved = type == .static ? world.position(bodies[i].id) != p : type == .kinematic && bodies[i].layoutStart != start && game.controllerIndex(bodies[i].id) == nil
+        bodies[i].layoutStart = start
+        guard moved else { return }
+        world.setTransform(bodies[i].id, position: p, angle: world.angle(bodies[i].id))
+        wakeDeformables()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        view?.refreshTransform(e)
+        CATransaction.commit()
+        startIfNeeded()
     }
 
     private func addBody(_ e: Element, origin: CGPoint, spec r: LoomRecord) -> Bool {
@@ -689,7 +695,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         }
         if platformer { addController(body: id, element: e, spec: r, size: e.frame.size) }
         let i = bodies.count
-        bodies.append(Body(id: id, element: e, spec: e.style.body, size: e.frame.size, layoutCenter: layout, dynamic: type != .static, drag: r["drag"]?.isTruthy ?? false, shown: false, joint: e.style.joint, jointsBuilt: e.style.joint == .null, plain: !(view?.hasLocalTransform(e) ?? false),
+        bodies.append(Body(id: id, element: e, spec: e.style.body, size: e.frame.size, layoutCenter: layout, layoutStart: start, dynamic: type != .static, drag: r["drag"]?.isTruthy ?? false, shown: false, joint: e.style.joint, jointsBuilt: e.style.joint == .null, plain: !(view?.hasLocalTransform(e) ?? false),
                            category: sd.categoryBits, mask: sd.maskBits, gravityScale: d.gravityScale,
                            breakImpulse: clamp(r["breakImpulse"], typeName == "breakable" ? 1 : 0, 0...1_000_000),
                            awakeLast: world.isAwake(id)))
@@ -699,6 +705,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         if e.style.joint != .null { pendingJoints = true }
         index[key] = i
         byBody[id] = i
+        if let l = e.renderObject as? CALayer, l.opacity == 0 { l.opacity = Float(e.style.opacity) }
         return true
     }
 
@@ -1438,7 +1445,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
     public func perform(_ name: String, _ args: [Value]) {
         guard owner == nil, !secondaries.isEmpty else { return performHere(name, args) }
         if LoomPhysicsPlugin.everyWorld.contains(name) {
-            for w in worlds { w.performHere(name, args) }
+            for w in worlds.reversed() { w.performHere(name, args) }
             return
         }
         world(for: name, args).performHere(name, args)

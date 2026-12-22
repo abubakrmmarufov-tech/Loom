@@ -324,11 +324,11 @@ extension LoomScreenResolver {
         let trust = documentTrust
         let modules = moduleResolver(folder: folder, active: active)
         var key = Data(served.text.utf8)
-        for module in used {
+        for module in catalog.closure(of: id).sorted() {
             key.append(0)
             key.append(Data(module.utf8))
             key.append(0)
-            key.append(active[module]?.data ?? Data())
+            key.append(active[module]?.data ?? Data((catalog.source(of: module)?.text ?? "").utf8))
         }
         let compile = {
             try LoomCompilation.document(served.text, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: served.url.path)

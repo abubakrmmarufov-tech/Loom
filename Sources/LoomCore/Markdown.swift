@@ -8,7 +8,7 @@ public struct LoomMarkdown {
     public static let linksOnly = "links"
 
     public static func needsParsing(_ text: String, bold: Bool = true) -> Bool {
-        mayHoldMarkers(text, rich: false, bold: bold) && (text.contains("[") || (bold && text.contains("**")))
+        mayHoldMarkers(text, rich: false, bold: bold) && (text.utf8.contains(UInt8(ascii: "[")) || (bold && text.contains("**")))
     }
 
     static func mayHoldMarkers(_ text: String, rich: Bool, bold: Bool = true) -> Bool {
@@ -129,7 +129,7 @@ public struct LoomMarkdown {
         var opens: [Int] = []
         var targets = LinkTargets()
         for i in units.indices where i >= start {
-            if units[i] == 91, opens.isEmpty || !isEscaped(i) {
+            if units[i] == 91, !isEscaped(i) {
                 opens.append(i)
                 continue
             }

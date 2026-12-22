@@ -467,6 +467,26 @@ final class RenderedTextFindTests: XCTestCase {
         XCTAssertTrue(NSApp === application)
     }
 
+    func testLazyProjectionFormatsRowsWithTheContextLocaleAndTimeZone() throws {
+        let document = try LoomCompiler.compile("""
+        ScrollView { List(spacing: 0) {
+            for i in range(0, 100) key i {
+                Text(str(formatDate(1710498030, "MMMM")) + " " + str(dateParts(1710498030).hour) + "h").frame(height: 32).selectable()
+            }
+        } }.id("scroll")
+        """, trust: .app)
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.locale = Locale(identifier: "ru_RU")
+        context.timeZone = TimeZone(identifier: "Asia/Tokyo")
+        let view = LoomView(document: document, context: context, frame: CGRect(x: 0, y: 0, width: 360, height: 100), trust: .app, startsSources: false)
+        view.updateNow()
+        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let search = try XCTUnwrap(view.makeTextSearch(in: list, query: "март 19h"))
+        while search.status == .searching { search.advance(maximumRows: 8) }
+        XCTAssertEqual(search.status, .complete)
+        XCTAssertEqual(search.matches.count, 100)
+    }
+
     func testLazyProjectionBudgetCancelAndStateInvalidation() throws {
         let view = try view("""
         state value = "old"

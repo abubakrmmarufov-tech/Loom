@@ -3523,6 +3523,10 @@ public final class LoomRuntime {
             performAsync(action: action, on: element, initialLocals: initialLocals)
             return
         }
+        runTurn(act.ops, locals: (element.map { Array($0.scope) } ?? []) + arguments)
+    }
+
+    private func runTurn(_ ops: [ActionOp], locals: [Value]) {
         meterEnter()
         defer { meterLeave() }
         let outer = running
@@ -3531,8 +3535,8 @@ public final class LoomRuntime {
             actionSteps = 0
             if trust < .app { beginRestrictedAction() }
         }
-        var locals = (element.map { Array($0.scope) } ?? []) + arguments
-        run(act.ops, locals: &locals)
+        var locals = locals
+        run(ops, locals: &locals)
         if !outer { running = false }
     }
 
@@ -3785,17 +3789,7 @@ public final class LoomRuntime {
         let previous = isHandlingDirectInput
         isHandlingDirectInput = false
         defer { isHandlingDirectInput = previous }
-        meterEnter()
-        defer { meterLeave() }
-        let outer = running
-        if !outer {
-            running = true
-            actionSteps = 0
-            if trust < .app { beginRestrictedAction() }
-        }
-        var captured = locals
-        run(ops, locals: &captured)
-        if !outer { running = false }
+        runTurn(ops, locals: locals)
         delegate?.loomRuntimeNeedsFlush(self)
     }
 
@@ -4899,7 +4893,7 @@ public final class LoomRuntime {
         if document.actions[Int(a)].isAsync {
             performAsync(action: a, on: e, initialLocals: locals)
         } else {
-            run(document.actions[Int(a)].ops, locals: &locals)
+            runTurn(document.actions[Int(a)].ops, locals: locals)
         }
     }
 

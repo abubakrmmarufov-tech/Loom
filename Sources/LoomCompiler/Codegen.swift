@@ -1678,7 +1678,11 @@ struct Codegen {
         } catch let e as SVGError {
             throw error("\(e)", loc)
         }
-        for w in compiled.warnings { warnings.append(error("svg: \(w)", loc)) }
+        for w in compiled.warnings {
+            var warning = error("svg: \(w)", loc)
+            warning.file = scope.module == 0 ? nil : modules?.sources[scope.module]
+            warnings.append(warning)
+        }
         if let i = vectorIndex[compiled.vector.digest], vectors[i] == compiled.vector { return i }
         guard vectors.count < 4096 else { throw error("more than 4096 Svg drawings in one document", loc) }
         vectors.append(compiled.vector)
@@ -2649,7 +2653,7 @@ struct Codegen {
         }
     }
 
-    private mutating func internExpr(_ code: [Instr]) -> Int32 {
+    mutating func internExpr(_ code: [Instr]) -> Int32 {
         let entry = IndexedExpression(code: code, index: Int32(exprs.count))
         let (inserted, expression) = exprIndex.insert(entry)
         if inserted { exprs.append(Expr(code: code)) }
@@ -2712,8 +2716,8 @@ struct Codegen {
     private func checkEnumComparison(_ a: ExprAST, _ b: ExprAST, scope: Scope) throws {
         let left = typeOf(a, scope).unwrapped
         let right = typeOf(b, scope).unwrapped
-        if case .enumeration? = declaration(left), case .enumCase = b { try requireType(b, left, scope: scope, loc: nil) }
-        if case .enumeration? = declaration(right), case .enumCase = a { try requireType(a, right, scope: scope, loc: nil) }
+        if case .enumeration? = declaration(left), case .enumCase = b { try requireType(b, left, scope: scope, loc: Self.location(of: a)) }
+        if case .enumeration? = declaration(right), case .enumCase = a { try requireType(a, right, scope: scope, loc: Self.location(of: b)) }
     }
 
     mutating func emit(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {

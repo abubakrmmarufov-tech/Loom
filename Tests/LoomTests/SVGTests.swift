@@ -364,6 +364,15 @@ final class SVGTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile(#"Svg("""<html/>""")"#))
     }
 
+    func testWarningIdentifiesTheModuleFile() throws {
+        var warnings: [CompileError] = []
+        _ = try LoomCompiler.compile("import \"./icons.loom\"\nBadge()", modules: { _, _ in
+            LoomModuleSource(id: "/modules/icons.loom", text: #"component Badge() { Svg("""<svg viewBox="0 0 4 4"><text>A</text></svg>""") }"#)
+        }, warnings: { warnings.append($0) })
+        XCTAssertEqual(warnings.map(\.file), ["/modules/icons.loom"])
+        XCTAssertEqual(warnings.map(\.line), [1])
+    }
+
     func testUntrustedLimits() throws {
         let many = "<svg viewBox=\"0 0 10 10\">" + String(repeating: "<rect width=\"1\" height=\"1\"/>", count: 2_500) + "</svg>"
         XCTAssertNoThrow(try vector(many, limits: .app))

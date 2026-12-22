@@ -1084,7 +1084,7 @@ public final class LoomUserPrelude {
         }
         locked { compileCount += 1 }
         let stored = store(compiled, key: key, id: screen.id, modules: recorder.recorded, host: host)
-        record(screen, key: key, stored, generation: generation, prewarm: pass.open.contains(screen.id) ? host : nil, into: preparation)
+        record(screen, key: key, stored, rebuilt: !recorder.recorded.isEmpty, generation: generation, prewarm: pass.open.contains(screen.id) ? host : nil, into: preparation)
         if case .failure = stored { return .failed }
         return .compiled
     }
@@ -1116,7 +1116,7 @@ public final class LoomUserPrelude {
         return .skipped
     }
 
-    private func record(_ screen: Screen, key: String, _ compiled: Compiled, generation: Int, prewarm host: Host? = nil, into preparation: Preparation? = nil) {
+    private func record(_ screen: Screen, key: String, _ compiled: Compiled, rebuilt: Bool = false, generation: Int, prewarm host: Host? = nil, into preparation: Preparation? = nil) {
         let entry = Entry(servedKey: screen.servedKey, key: key, compiled: compiled)
         if let preparation {
             preparation.record(screen.id, entry)
@@ -1126,10 +1126,10 @@ public final class LoomUserPrelude {
             guard self.generation == generation, components != nil else { return false }
             rewarming.remove(screen.id)
             ineligible.remove(screen.id)
-            guard entries[screen.id] != entry else { return false }
+            guard rebuilt || entries[screen.id] != entry else { return false }
             entries[screen.id] = entry
             prewarmEpoch &+= 1
-            if resolved[screen.id]?.key != key { dropRetained(screen.id) }
+            if rebuilt || resolved[screen.id]?.key != key { dropRetained(screen.id) }
             return true
         }
         guard changed else { return }

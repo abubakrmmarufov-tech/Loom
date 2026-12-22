@@ -187,7 +187,6 @@ extension LoomView {
     }
 
     func reorderMouseDown(_ p: CGPoint) {
-        if let r = reorder, r.landing { return }
         reorder?.holding?.cancel()
         reorder = nil
         guard let (fe, group) = reorderItem(at: p), let container = group.layoutChildren.first?.layoutParent, let rect = slotRect(group), let from = reorderIndex(fe, group), let range = moveRange(fe, around: from) else { return }

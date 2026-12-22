@@ -116,6 +116,31 @@ final class UserPreludeTests: XCTestCase {
         try resolver().writeComponents(source)
     }
 
+    func testAChangedModuleReplacesTheDecodedScreen() throws {
+        try writeComponents("let pageInset = 30")
+        let folder = directory.deletingLastPathComponent().appendingPathComponent("served")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let module = folder.appendingPathComponent("row.loom")
+        try "component FeedRow() { Text(\"Old\") }".write(to: module, atomically: true, encoding: .utf8)
+        let screen = "import \"./row.loom\"\nVStack {\n    FeedRow()\n    Text(pageInset)\n}"
+        let sourceID = folder.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent("news.home.loom").path
+        let modules = LoomModules.fileResolver(root: folder)
+        let store = LoomUserPrelude()
+        let resolver = resolver(store)
+        let cache: URL = cacheDirectory
+        store.install(resolver: resolver, abi: "abi-1", cacheDirectory: cache, servedKey: { _ in "" }, screens: { completion in
+            completion([LoomUserPrelude.Screen(id: "news.home", sourceID: sourceID, modules: modules, source: { Data(screen.utf8) })])
+        })
+        XCTAssertTrue(store.waitUntilIdle())
+        let bundled = try LoomCompilation.document(screen, prelude: prelude, libraries: OverrideAccessTests.libraries(), trust: .app, modules: modules, sourceID: sourceID)
+        XCTAssertEqual(text(resolver.resolve(id: "news.home", bundled: bundled).0), "Old")
+
+        try "component FeedRow() { Text(\"New\") }".write(to: module, atomically: true, encoding: .utf8)
+        store.refresh()
+        XCTAssertTrue(store.waitUntilIdle())
+        XCTAssertEqual(text(resolver.resolve(id: "news.home", bundled: bundled).0), "New")
+    }
+
     func testWithoutComponentsNothingIsReadOrCompiledAndResolveIsUnchanged() throws {
         let store = LoomUserPrelude()
         let resolver = install(store)

@@ -338,6 +338,14 @@ final class LoomMockSession {
                         }
                         return { subscription.cancelled = true }
                     }
+                case .async where scripted == nil && name == "time.sleep":
+                    libraries.implementAsync(name) { [weak self] arguments, call in
+                        guard let self else { return }
+                        self.record(name, arguments)
+                        let milliseconds = arguments.first?.asDouble ?? 0
+                        guard milliseconds.isFinite && milliseconds > 0 else { return call.reply(.bool(true)) }
+                        self.schedule(min(3_600_000, milliseconds)) { call.reply(.bool(true)) }
+                    }
                 case .async where scripted != nil || missing:
                     libraries.implementAsync(name) { [weak self] arguments, call in
                         guard let self else { return }

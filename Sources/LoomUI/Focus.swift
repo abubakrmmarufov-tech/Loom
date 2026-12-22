@@ -11,14 +11,14 @@ extension LoomView {
         return false
     }
 
-    func focusables() -> [Element] {
+    func focusables(keeping kept: Element? = nil) -> [Element] {
         var out: [Element] = []
         func visit(_ e: Element) {
             if e.style.hidden { return }
             let field = e.kind == .textField || e.kind.isFieldInput
-            if field ? !e.style.disabled : isInteractive(e) {
+            if e === kept || !e.style.disabled && (field || isInteractive(e)) {
                 out.append(e)
-                if e.kind == .button || e.style.onTap != nil { return }
+                if !e.style.disabled, e.kind == .button || e.style.onTap != nil { return }
             }
             if e.kind == .fits {
                 if let chosen = e.chosenAlternative { visit(chosen) }
@@ -70,7 +70,7 @@ extension LoomView {
     }
 
     public func moveFocus(forward: Bool) {
-        let items = focusables()
+        let items = focusables(keeping: focused)
         guard !items.isEmpty else { return }
         var index = items.firstIndex { $0 === focused } ?? (forward ? -1 : items.count)
         index = (index + (forward ? 1 : -1) + items.count) % items.count

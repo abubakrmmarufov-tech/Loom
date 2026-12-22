@@ -41,6 +41,51 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(field.edit.text, "123")
     }
 
+    func testFocusSkipsFieldsInsideHiddenContainers() throws {
+        let document = try LoomCompiler.compile("""
+        state hidden = true
+        VStack {
+            TextField("First").id("first")
+            VStack { TextField("Middle").id("middle") }.hidden(hidden)
+            TextField("Last").id("last")
+        }
+        """)
+        let size = CGSize(width: 300, height: 200)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertFalse(screen.focus(on: "middle"))
+        XCTAssertTrue(screen.focus(on: "first"))
+        screen.key("tab", modifiers: 0)
+        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Last")
+        XCTAssertTrue(screen.focus(on: "last"))
+        screen.key("tab", modifiers: 1)
+        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "First")
+
+        screen.change(0) { $0.set("hidden", .bool(false)) }
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertTrue(screen.focus(on: "middle"))
+        screen.change(0) { $0.set("hidden", .bool(true)) }
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertFalse(screen.editing)
+    }
+
+    func testFocusLeavesAnInactiveAlternative() throws {
+        let document = try LoomCompiler.compile("""
+        ViewThatFits {
+            VStack { TextField("Wide").id("wide") }.frame(minWidth: 500)
+            TextField("Narrow").id("narrow")
+        }
+        """)
+        let size = CGSize(width: 300, height: 100)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertFalse(screen.focus(on: "wide"))
+        XCTAssertTrue(screen.focus(on: "narrow"))
+        screen.frame(CGSize(width: 600, height: 100), scale: 1, time: 1)
+        XCTAssertFalse(screen.editing)
+        XCTAssertTrue(screen.focus(on: "wide"))
+    }
+
     func testAPressOnTheTitleBarKeepsTheFieldFocused() throws {
         let document = try LoomCompiler.compile("""
         VStack { TextField("Name").id("name") }

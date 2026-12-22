@@ -123,7 +123,7 @@ public final class LoomLazyTextSearch {
             let index = processedRows
             processedRows += 1
             guard remainingGlyphs > 0, results.count < maximumResults else { omitted = true; status = .incomplete; return }
-            let environment = LoomFindProjectionEnvironment(functions: runtime.document.functions, projection: projection)
+            let environment = LoomFindProjectionEnvironment(functions: runtime.document.functions, projection: projection, live: runtime.environment)
             guard let projected = runtime.projectLazyRow(list, index: index, environment: environment, maximumElements: 2048, batch: batch), !environment.unsupported else {
                 omitted = true
                 continue
@@ -334,11 +334,15 @@ public final class LoomLazyTextSearch {
 private final class LoomFindProjectionEnvironment: LoomEnvironment {
     let functions: [String]
     let projection: LoomTextFindProjection
+    let loomLocale: Locale
+    let loomTimeZone: TimeZone
     var unsupported = false
 
-    init(functions: [String], projection: LoomTextFindProjection) {
+    init(functions: [String], projection: LoomTextFindProjection, live: LoomEnvironment?) {
         self.functions = functions
         self.projection = projection
+        loomLocale = live?.loomLocale ?? LoomEnvironmentDefaults.locale
+        loomTimeZone = live?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone
     }
 
     func localized(_ key: String) -> String {

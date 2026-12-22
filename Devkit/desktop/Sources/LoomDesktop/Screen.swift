@@ -62,9 +62,7 @@ final class Screen: LoomRuntimeDelegate {
     init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil) throws {
         let prelude = try Prelude.cached(options.prelude)
         let scenario = try Scenario(options.mock, name: options.scenario)
-        var themeName = options.themeName
-        if scenario.theme == "dark" { themeName = "Night" }
-        var palette = try Palette(file: options.theme, name: themeName)
+        var palette = try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: scenario.theme))
         images = try Images(icons: options.icons, media: options.media)
         environment = try Environment(options.strings)
         for (key, value) in scenario.strings { environment.strings[key] = value.text }
@@ -179,7 +177,7 @@ final class Screen: LoomRuntimeDelegate {
             if e?.parent == nil && e !== root || e?.style.selectable != true || e.map({ type.placed($0).text }) != selection.text { painter.selection = nil }
         }
         if let field = painter.field {
-            if field.element?.parent == nil && field.element !== root || field.element?.style.disabled == true {
+            if field.element?.style.disabled == true || !fieldIsVisible(field.element) {
                 focus(nil)
             } else if field.sync() {
                 onFieldSync?(field, false)
@@ -842,9 +840,19 @@ final class Screen: LoomRuntimeDelegate {
         loom_host_redraw()
     }
 
+    private func fieldIsVisible(_ e: Element?) -> Bool {
+        guard var child = e else { return false }
+        while !child.style.hidden {
+            if child === runtime.root { return true }
+            guard let parent = child.parent, parent.hostsChosenAlternative(child) else { return false }
+            child = parent
+        }
+        return false
+    }
+
     private func forEachVisibleField(_ body: (Element) -> Void) {
         func visit(_ e: Element) {
-            if Field.takes(e), !e.style.hidden, !e.isInactiveAlternative { body(e) }
+            if Field.takes(e), fieldIsVisible(e) { body(e) }
         }
         visit(runtime.root)
         runtime.root.forEachDescendant(visit)

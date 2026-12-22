@@ -891,6 +891,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let font = appliedTheme.font(e.effectiveFont)
             LoomCoreTextBackend.Label(e.style.placeholder, font: font, color: appliedTheme.color(nil, default: "secondary")).applyPlaceholder(to: field)
             field.textColor = NSColor(cgColor: appliedTheme.color(e.effectiveForeground, default: "text"))
+            applyCaretColor(e, field)
             themeStats.natives += 1
         }
         for (id, e) in renderer.controls where e.kind == .textField && natives[id] == nil && fields[id] == nil {
@@ -2608,8 +2609,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             reusableMedia = [:]
         }
         for (id, e) in renderer.controls where e.kind == .textField && !renderer.nativeKinds.contains(e.kind) {
-            let raisedParent = raisedView == nil && scrollRaisedViews.isEmpty ? nil : raisedParent(for: e)
-            let raisedSpace = (raisedParent as? LoomRaisedView)?.space
+            let presentationHost = renderer.presentationHost(for: e)
+            let raisedParent = (presentationHost as NSView?) ?? (raisedView == nil && scrollRaisedViews.isEmpty ? nil : raisedParent(for: e))
+            let raisedSpace = presentationHost?.layer ?? (raisedParent as? LoomRaisedView)?.space
             let container = hostedViewsFollowScroll && raisedParent == nil ? mediaContainer(for: e, placed: &placedContainers) : nil
             guard let rect = container.flatMap({ renderer.layerFrame(e, in: $0.content) }) ?? raisedSpace.flatMap({ renderer.layerFrame(e, in: $0) }) ?? renderer.layerFrameInRoot(e) else { continue }
             live.insert(id)
@@ -2656,6 +2658,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             let parent: NSView = raisedParent ?? container?.view.document ?? self
             if field.superview !== parent {
+                if let editor = field.currentEditor() {
+                    selection = editor.selectedRange
+                    field.stringValue = editor.string
+                    _ = field.abortEditing()
+                }
                 if parent === self, let raisedView { addSubview(field, positioned: .below, relativeTo: raisedView) } else { parent.addSubview(field) }
             }
             let stamp = NativeStamp(style: e.styleStamp, theme: appliedTheme.identity, size: .zero)
@@ -4117,6 +4124,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func mouseDown(with event: NSEvent) {
+        if let r = reorder, r.landing {
+            landReorder(r, emit: true)
+            updateNow()
+        }
         let p = convert(event.locationInWindow, from: nil)
         if colorPickerMouseDown(p) || timePickerMouseDown(p) || codeFieldMouseDown(p) || keyEntryMouseDown(event, p) || tokenFieldMouseDown(p) || searchFieldMouseDown(p) { return }
         if renderer.scrolls.values.contains(where: { ($0.renderObject as? ScrollLayer)?.activeNavigation != nil }),

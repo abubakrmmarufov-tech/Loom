@@ -46,7 +46,7 @@ final class RichSpanTests: XCTestCase {
             targets.append(target)
         }
         LoomMarkdown.forEachLinkRun(input as String, collect)
-        input.append("[\u{301}x\\\\]y](地\\\\)図)")
+        input.append("[\u{301}x\\\\\\]y](地\\\\\\)図)")
         LoomMarkdown.forEachLinkRun(input as String, collect)
         XCTAssertEqual(labels, [prefix, prefix, "\u{301}x\\]y"])
         XCTAssertEqual(targets, [nil, nil, "地\\)図"])

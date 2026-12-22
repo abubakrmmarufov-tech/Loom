@@ -106,4 +106,15 @@ final class TransitionSideCurveTests: XCTestCase {
         XCTAssertEqual(a.duration, 0.25)
         XCTAssertEqual(a.timingFunction, CAMediaTimingFunction(name: .easeOut))
     }
+
+    func testASideWithoutACurveKeepsTheViewsCubicBezier() throws {
+        let view = try make("fade|fade", animation: ".animation(duration: 0.25, curve: cubicBezier(0.5, 0, 0.25, 1))")
+        let out = try retire(view)
+        let timing = try XCTUnwrap(out.timingFunction)
+        var first: [Float] = [0, 0], second: [Float] = [0, 0]
+        timing.getControlPoint(at: 1, values: &first)
+        timing.getControlPoint(at: 2, values: &second)
+        XCTAssertEqual(first, [0.5, 0])
+        XCTAssertEqual(second, [0.25, 1])
+    }
 }

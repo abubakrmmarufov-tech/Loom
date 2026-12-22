@@ -188,6 +188,15 @@ final class OverrideHistoryTests: XCTestCase {
         XCTAssertThrowsError(try rename(#""\(name) \(format("\(n + 1)"))""#))
     }
 
+    func testStructuralRenameKeepsCallsOfAFunctionWithTheStateName() throws {
+        let source = "state items = [1, 2]\nstate count = 0\nText(str(count(items) + count)).id(\"label\")\nText(\"\\(count(items))\")"
+        let result = try LoomElementSource.edit(source, ["op": "rename", "from": "count", "toName": "total"])
+        XCTAssertTrue(result.contains("state total = 0"), result)
+        XCTAssertTrue(result.contains("str(count(items) + total)"), result)
+        XCTAssertTrue(result.contains("\"\\(count(items))\""), result)
+        _ = try LoomCompiler.compile(result)
+    }
+
     func testStructuralRenameKeepsOptionalFieldNames() throws {
         let source = "state name = \"a\"\nstate user = [name: \"b\"]\nText(user?.name ?? name).id(\"label\")"
         let result = try LoomElementSource.edit(source, ["op": "rename", "element": "label", "from": "name", "toName": "caption"])

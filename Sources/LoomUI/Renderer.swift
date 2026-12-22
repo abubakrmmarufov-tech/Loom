@@ -1108,8 +1108,11 @@ final class Renderer {
     }
 
     static func motionTiming(_ e: Element) -> CAMediaTimingFunction {
-        if let curve = e.style.animationCurve, case let .timing(name) = curve.kind { return curve.timingFunction(name) }
-        return CAMediaTimingFunction(name: .easeInEaseOut)
+        switch e.style.animationCurve?.kind {
+        case let .timing(name)?: return LoomCurve.standard.timingFunction(name)
+        case let .bezier(a, b, c, d)?: return CAMediaTimingFunction(controlPoints: Float(a), Float(b), Float(c), Float(d))
+        default: return CAMediaTimingFunction(name: .easeInEaseOut)
+        }
     }
 
     static func isSoft(_ kind: Substring) -> Bool {

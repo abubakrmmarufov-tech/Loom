@@ -275,7 +275,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
                 if action == Self.pageLeftAction { view.scrollAxis(element, to: element.scrollOffset.x - page, animated: true) }
                 if action == Self.pageRightAction { view.scrollAxis(element, to: element.scrollOffset.x + page, animated: true) }
             } else {
-                let page = max(1, element.frame.height - 24)
+                let page = element.pageDistance
                 if action == Self.pageUpAction { view.scrollAxis(element, to: element.scrollOffset.y - page, animated: true) }
                 if action == Self.pageDownAction { view.scrollAxis(element, to: element.scrollOffset.y + page, animated: true) }
             }

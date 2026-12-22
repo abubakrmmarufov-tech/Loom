@@ -214,6 +214,7 @@ public final class LoomTextKitEditor: NSObject, LoomDocumentTextInput {
         history.removeAllActions()
         mutateStorage { textStorage.setAttributedString(text) }
         setSelection(NSRange(location: textStorage.length, length: 0), user: false)
+        updateTypingAttributes()
         textDidChange()
     }
 

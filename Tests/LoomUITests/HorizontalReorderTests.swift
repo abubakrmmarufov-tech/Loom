@@ -66,6 +66,30 @@ final class HorizontalReorderTests: XCTestCase {
         }
     }
 
+    func testATapWhileADroppedRowSettlesStillRuns() throws {
+        let view = try makeView("""
+        state rows = ["a", "b", "c"]
+        VStack(spacing: 0) {
+            for row in rows key row {
+                Rect().frame(height: 20).fillWidth().background(.accent).id(row)
+            }.onMove { emit("move", from, to) }
+            Rect().frame(height: 20).fillWidth().background(.accent).id("button").onTap { emit("tap") }
+        }
+        """)
+        let first = try center(view, "a")
+        let second = try center(view, "b")
+        let third = try center(view, "c")
+        let button = try center(view, "button")
+        view.mouseDown(with: event(.leftMouseDown, first, in: view))
+        view.mouseDragged(with: event(.leftMouseDragged, second, in: view))
+        view.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: third.x, y: third.y + 5), in: view))
+        view.mouseUp(with: event(.leftMouseUp, NSPoint(x: third.x, y: third.y + 5), in: view))
+        XCTAssertTrue(view.reorder?.landing == true)
+        view.mouseDown(with: event(.leftMouseDown, button, in: view))
+        view.mouseUp(with: event(.leftMouseUp, button, in: view))
+        XCTAssertEqual(events, ["move:0,2", "tap:"])
+    }
+
     func testAChipFixedInsideAnIfDoesNotLift() throws {
         let view = try makeView(HorizontalReorderTests.source.replacingOccurrences(of: """
         Text(chip.id).frame(width: 60, height: 30).background(.accent).cornerRadius(15).id(chip.id).moveDisabled(chip.fixed)

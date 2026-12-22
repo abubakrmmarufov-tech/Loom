@@ -36,6 +36,10 @@ extension Element {
         let maxY = maxScrollOffset
         return y > maxY ? y - maxY : 0
     }
+
+    var pageDistance: CGFloat {
+        max(1, frame.height - contentInsetTop - contentInsetBottom - 24)
+    }
 }
 
 final class LoomLayerScrollMotion {
@@ -416,7 +420,7 @@ final class LoomLayerScrollMotion {
             knobDrag = (e, 0.5)
             return scrollerMouseDragged(at: p)
         } else {
-            let page = max(1, r.height - 24)
+            let page = e.pageDistance
             view.scroll(e, toOffset: e.scrollOffset.y + (p.y < knob.minY ? -page : page), animated: true)
         }
         return true
@@ -448,7 +452,7 @@ final class LoomLayerScrollMotion {
 
     func keyDown(_ event: NSEvent) -> Bool {
         guard let view, let e = view.layerScrollTarget(at: nil), e.maxScrollOffset > 0 else { return false }
-        let page = max(1, e.frame.height - 24)
+        let page = e.pageDistance
         let y = e.scrollOffset.y
         let target: CGFloat
         switch event.keyCode {

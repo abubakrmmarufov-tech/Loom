@@ -45,4 +45,25 @@ final class CaretColorTests: XCTestCase {
         let plainEditor = try XCTUnwrap(plain.currentEditor() as? NSTextView)
         XCTAssertNotEqual(plainEditor.insertionPointColor.cgColor, view.theme.colorOrNil(.token("red")))
     }
+
+    func testThemeChangeRecoloursTheCursorOfTheFieldBeingEdited() throws {
+        let doc = try LoomCompiler.compile("""
+        state code = ""
+        TextField("Code", text: $code).caretColor(.text).fillWidth()
+        """)
+        let view = LoomView(document: try Document(data: doc.encoded()), theme: .light, frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        windows.append(window)
+        view.updateNow()
+
+        let code = try field(view, "Code")
+        XCTAssertTrue(window.makeFirstResponder(code))
+        let editor = try XCTUnwrap(code.currentEditor() as? NSTextView)
+        XCTAssertEqual(editor.insertionPointColor.cgColor, LoomTheme.light.colorOrNil(.token("text")))
+
+        view.theme = .dark
+        XCTAssertEqual(editor.insertionPointColor.cgColor, LoomTheme.dark.colorOrNil(.token("text")))
+    }
 }

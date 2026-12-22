@@ -25,7 +25,8 @@ struct Options {
     var prelude: URL?
     var scenario: String?
     var theme: URL?
-    var themeName = "Day"
+    private var defaultThemeName = "Day"
+    private var explicitThemeName: String?
     var icons: URL?
     var strings: URL?
     var media: URL?
@@ -54,6 +55,10 @@ struct Options {
     static func defaults(_ file: URL) throws -> [String: Defaults] {
         guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
         return try JSONDecoder().decode([String: Defaults].self, from: Data(contentsOf: file))
+    }
+
+    func resolvedTheme(mockTheme: String?) -> String {
+        explicitThemeName ?? (mockTheme == "dark" ? "Night" : defaultThemeName)
     }
 
     struct Defaults: Decodable {
@@ -96,11 +101,11 @@ struct Options {
             case "--theme":
                 if let mark = value.range(of: ".json:") {
                     theme = URL(fileURLWithPath: String(value[..<mark.lowerBound]) + ".json")
-                    themeName = String(value[mark.upperBound...])
+                    explicitThemeName = String(value[mark.upperBound...])
                 } else if value.hasSuffix(".json") {
                     theme = URL(fileURLWithPath: value)
                 } else {
-                    themeName = value
+                    explicitThemeName = value
                 }
             case "--icons": icons = URL(fileURLWithPath: value)
             case "--strings": strings = URL(fileURLWithPath: value)
@@ -161,7 +166,7 @@ struct Options {
                 scenario = scenario ?? own.scenario
             }
             background = own.background
-            if let theme = own.theme, !arguments.contains("--theme") { themeName = theme }
+            if let theme = own.theme, !arguments.contains("--theme") { defaultThemeName = theme }
             if size == nil, let width = own.width, let height = own.height { size = CGSize(width: width, height: height) }
         }
         if mock == nil, FileManager.default.fileExists(atPath: beside.path) { mock = beside }

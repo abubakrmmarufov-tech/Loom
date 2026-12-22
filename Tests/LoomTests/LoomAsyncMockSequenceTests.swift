@@ -117,5 +117,35 @@ final class LoomAsyncMockSequenceTests: XCTestCase {
         XCTAssertTrue(result.ok, result.message)
         XCTAssertEqual(result.payload["passed"] as? Int, 2, result.message)
     }
+
+    func testAwaitedSleepRunsOnTheTestClock() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-async-sleep-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        try """
+        import time
+        state status = "idle"
+        on save() {
+            status = "saved"
+            await time.sleep(500)
+            status = "idle"
+        }
+        Text(status).id("status")
+        """.write(to: folder.appendingPathComponent("toast.loom"), atomically: true, encoding: .utf8)
+        try """
+        test "the message hides after half a second" {
+            handle("save")
+            advance(499)
+            expect(element("status").text == "saved")
+            advance(1)
+            expect(element("status").text == "idle")
+            expectCall("time.sleep", args: [500])
+        }
+        """.write(to: folder.appendingPathComponent("toast.test.loom"), atomically: true, encoding: .utf8)
+
+        let result = LoomDeveloperCommand(currentDirectory: folder).run(["test", "toast.loom"])
+        XCTAssertTrue(result.ok, result.message)
+        XCTAssertEqual(result.payload["passed"] as? Int, 1, result.message)
+    }
 }
 #endif

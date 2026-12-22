@@ -191,6 +191,22 @@ final class LimitsTests: XCTestCase {
         XCTAssertLessThan(t, LoomRuntimeLimits.evaluationSeconds + 2)
     }
 
+    func testAMoveRunsAfterAnActionThatStoppedAtALimit() throws {
+        let r = try runtime("""
+        state items = ["a", "b"]
+        state moved = 0
+        state delay = 1000
+        on late() { after(delay) { moved = 0 } }
+        VStack { for item in items { Text(item) }.onMove { moved = to } }
+        """, trust: .user)
+        r.handle("late")
+        XCTAssertEqual(r.lastActionError, "timer limit")
+        var loop: Element?
+        r.root.forEachDescendant { if $0.kind == .forEach { loop = $0 } }
+        r.performMove(try XCTUnwrap(loop), from: 0, to: 1)
+        XCTAssertEqual(r.value(of: "moved"), .int(1))
+    }
+
     func testBitmapLimits() {
         XCTAssertNil(LoomRuntimeLimits.bitmap(width: .nan, height: 10, scale: 2))
         XCTAssertNil(LoomRuntimeLimits.bitmap(width: .infinity, height: 10, scale: 2))

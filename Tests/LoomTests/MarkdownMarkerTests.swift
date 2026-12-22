@@ -9,7 +9,7 @@ final class MarkdownMarkerTests: XCTestCase {
             XCTAssertTrue(LoomMarkdown.mayHoldMarkers(text, rich: true), text.debugDescription, file: file, line: line)
         }
         for bold in [false, true] {
-            XCTAssertEqual(LoomMarkdown.needsParsing(text, bold: bold), text.contains("[") || (bold && text.contains("**")), text.debugDescription, file: file, line: line)
+            XCTAssertEqual(LoomMarkdown.needsParsing(text, bold: bold), text.utf8.contains(UInt8(ascii: "[")) || (bold && text.contains("**")), text.debugDescription, file: file, line: line)
         }
     }
 

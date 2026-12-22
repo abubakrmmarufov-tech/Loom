@@ -239,9 +239,9 @@ extension LoomElementSource {
     }
 
     private func refers(to name: String, _ tokens: [Token], at index: Int) -> Bool {
-        guard tokens[index].kind == .ident(name) else { return false }
+        guard tokens[index].kind == .ident(name), tokens[index + 1].kind != .symbol("(") else { return false }
         guard index > 0 else { return true }
-        if tokens[index - 1].kind == .symbol(".") || tokens[index - 1].kind == .symbol("?.") { return false }
+        if tokens[index - 1].kind == .symbol(".") || tokens[index - 1].kind == .symbol("?.") || tokens[index - 1].kind == .ident("func") { return false }
         if tokens[index + 1].kind == .symbol(":"), case let .symbol(opening) = tokens[index - 1].kind, ["(", ",", "[", "{"].contains(opening) { return false }
         return true
     }

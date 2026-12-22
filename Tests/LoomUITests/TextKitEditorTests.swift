@@ -437,6 +437,15 @@ final class TextKitEditorTests: XCTestCase {
         XCTAssertEqual(view.selectedRange(), NSRange(location: 3, length: 0))
     }
 
+    func testReplacedTextDropsTheOldTypingAttributes() {
+        let (editor, view, _) = makeEditor()
+        editor.setAttributedText(NSAttributedString(string: "bold", attributes: [.font: NSFont.boldSystemFont(ofSize: 15)]))
+        editor.select(NSRange(location: 4, length: 0))
+        editor.setAttributedText(NSAttributedString())
+        view.insertText("next", replacementRange: notFound)
+        XCTAssertEqual(editor.textStorage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, font)
+    }
+
     func testCommandHandlerRunsFirst() {
         let (editor, view, _) = makeEditor()
         var sent = 0

@@ -219,6 +219,23 @@ final class ModuleOverrideTests: XCTestCase {
         XCTAssertThrowsError(try importedText())
     }
 
+    func testAnUpdatedBundledModuleReachesAScreenWithAnotherModuleChanged() throws {
+        let host = try makeHost()
+        var resolver = host.resolver
+        resolver.cache = LoomOverrideCompileCache()
+        let result = edit(LoomAgentTools(host: host), "news.post", "Text(\"AVATAR\")\n", "")
+        XCTAssertNil(result["errors"], "\(result)")
+        let bundled = try XCTUnwrap(host.bundledDocument(of: "news.home"))
+        let before = resolver.resolve(id: "news.home", bundled: bundled)
+        let url = try XCTUnwrap(LoomScreenResolver.sources?.url(of: "news.list"))
+        try list.replacingOccurrences(of: "./post.loom", with: "./news.post.loom")
+            .replacingOccurrences(of: "Text(\"body\")", with: "Text(\"body\")\nText(\"footer\")")
+            .write(to: url, atomically: true, encoding: .utf8)
+        let after = resolver.resolve(id: "news.home", bundled: bundled)
+        XCTAssertEqual(after.1, before.1)
+        XCTAssertGreaterThan(after.0.nodes.count, before.0.nodes.count)
+    }
+
     func testAModuleEditThatBreaksAnImporterIsRefused() throws {
         let host = try makeHost()
         let tools = LoomAgentTools(host: host)

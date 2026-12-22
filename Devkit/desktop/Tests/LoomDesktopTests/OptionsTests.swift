@@ -3,6 +3,14 @@ import XCTest
 @testable import LoomDesktop
 
 final class OptionsTests: XCTestCase {
+    func testDarkMockDoesNotOverrideAnExplicitThemeName() throws {
+        XCTAssertEqual(try Options(["screen.loom"]).resolvedTheme(mockTheme: "dark"), "Night")
+        XCTAssertEqual(try Options(["screen.loom"]).resolvedTheme(mockTheme: nil), "Day")
+        XCTAssertEqual(try Options(["screen.loom", "--theme", "Day"]).resolvedTheme(mockTheme: "dark"), "Day")
+        XCTAssertEqual(try Options(["screen.loom", "--theme", "themes.json:Custom"]).resolvedTheme(mockTheme: "dark"), "Custom")
+        XCTAssertEqual(try Options(["screen.loom", "--theme", "themes.json"]).resolvedTheme(mockTheme: "dark"), "Night")
+    }
+
     func testCustomMockDoesNotInheritFixtureScenario() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -105,6 +105,39 @@ final class PresentationHostTests: XCTestCase {
         XCTAssertGreaterThan(host.foreground.zPosition, box.view.layer?.zPosition ?? 0)
     }
 
+    func testAPresentedTextFieldMovesIntoItsHostAndBackWithItsSelection() throws {
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state name = "Ada"
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                TextField("Name", text: $name).frame(width: 160, height: 20).id("name")
+            }.frame(width: 200, height: 120).background("#ffffff").margin(leading: 50, top: 40).id("container")
+        }
+        """), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        windows.append(window)
+        view.updateNow()
+        let field = try XCTUnwrap(view.textField(for: try XCTUnwrap(view.element(id: "name"))))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        field.currentEditor()?.selectedRange = NSRange(location: 1, length: 0)
+        let container = try XCTUnwrap(view.element(id: "container"))
+        let host = LoomPresentationHost(frame: view.layoutFrame(of: container))
+        view.addSubview(host)
+        view.setPresentationHosts([(container, host)])
+        view.updateNow()
+        XCTAssertTrue(field.superview === host)
+        XCTAssertEqual(field.frame.minX, 8)
+        XCTAssertEqual(field.frame.width, 144)
+        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 1, length: 0))
+        view.setPresentationHosts([])
+        view.updateNow()
+        XCTAssertTrue(field.superview === view)
+        XCTAssertEqual(field.frame.minX, 58)
+        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 1, length: 0))
+    }
+
     func testAPresentedSubtreeWithoutAboveNativesPartsAddsNoForegroundLayer() throws {
         let view = LoomView(document: try LoomCompiler.compile("""
         ZStack(alignment: .topLeading) {

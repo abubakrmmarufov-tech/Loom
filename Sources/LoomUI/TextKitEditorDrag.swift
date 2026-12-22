@@ -90,7 +90,10 @@ extension LoomTextKitEditor {
             succeeded = editAsOneStep {
                 guard edit(.other, replacing: dragged, with: NSAttributedString(), checks: true) else { return false }
                 if index >= NSMaxRange(dragged) { index -= dragged.length }
-                return edit(.other, replacing: NSRange(location: index, length: 0), with: inserted, checks: true)
+                if edit(.other, replacing: NSRange(location: index, length: 0), with: inserted, checks: true) { return true }
+                _ = edit(.other, replacing: NSRange(location: dragged.location, length: 0), with: inserted, checks: false)
+                setSelection(dragged, user: false)
+                return false
             }
         } else {
             guard let text = readText(from: pasteboard, rich: allowsRichPaste) else { return false }

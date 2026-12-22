@@ -229,6 +229,17 @@ final class LayerScrollTests: XCTestCase {
         XCTAssertFalse(added[0] is CASpringAnimation, "an explicit timing function is kept")
     }
 
+    func testAPageStaysWithinTheContentInsets() throws {
+        let (view, window) = try make(source(".contentInsets(top: 136, bottom: 20)"))
+        defer { window.close() }
+        let scroll = try XCTUnwrap(view.firstScroll())
+        let pageDown = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: true, keyCode: 121))
+        XCTAssertTrue(view.layerScrollMotion.keyDown(pageDown))
+        XCTAssertEqual(scroll.scrollOffset.y, 220)
+        XCTAssertTrue(view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 390)))
+        XCTAssertEqual(scroll.scrollOffset.y, 440)
+    }
+
     func testTheKnobWidensUnderThePointer() throws {
         let (view, _) = try make(source())
         let scroll = try XCTUnwrap(view.firstScroll())

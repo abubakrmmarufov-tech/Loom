@@ -84,6 +84,24 @@ final class FocusableOptOutTests: XCTestCase {
         XCTAssertNil(view.focused)
     }
 
+    func testTabSkipsDisabledViewsAndMovesOnFromOneThatBecameDisabled() throws {
+        let view = try makeView("""
+        VStack {
+            Button("First") {}.id("first")
+            Button("Save") {}.disabled(tabbable).id("save")
+            Rect().frame(width: 32, height: 32).onTap { taps += 1 }.disabled(true).id("row")
+            Toggle(value: false).onTap { taps += 1 }.disabled(true).id("toggle")
+            Button("Last") {}.id("last")
+        }
+        """)
+        view.focus(view.element(id: "save"))
+        view.runtime.set("tabbable", .bool(true))
+        view.updateNow()
+        XCTAssertEqual(view.focusables().map { $0.style.id }, ["first", "last"])
+        tab(view)
+        XCTAssertEqual(view.focused?.style.id, "last")
+    }
+
     func testTheModifierRemovesTheWholeSubtree() throws {
         let view = try makeView("""
         VStack {

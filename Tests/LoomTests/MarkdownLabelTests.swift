@@ -30,6 +30,28 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(parsed.links.map(\.target), [#"file:\server\share)x"#])
     }
 
+    func testEscapedOpeningBracketsDoNotStartLinks() {
+        for source in [#"\[x](y)"#, #"a\[x](y)"#] {
+            let escaped = LoomMarkdown.parse(source)
+            XCTAssertEqual(escaped.string, source)
+            XCTAssertTrue(escaped.links.isEmpty)
+        }
+
+        let unescaped = LoomMarkdown.parse(#"\\[x](y)"#)
+        XCTAssertEqual(unescaped.string, #"\\x"#)
+        XCTAssertEqual(unescaped.links.map(\.range), [NSRange(location: 2, length: 1)])
+        XCTAssertEqual(unescaped.links.map(\.target), ["y"])
+    }
+
+    func testEscapedBackslashesCanPrecedeEscapedTerminators() {
+        let slashes = String(repeating: "\\", count: 3)
+        let source = "[\u{301}x" + slashes + "]y](地" + slashes + ")図)"
+        let parsed = LoomMarkdown.parse(source)
+        XCTAssertEqual(parsed.string, "\u{301}x\\]y")
+        XCTAssertEqual(parsed.links.map(\.range), [NSRange(location: 0, length: 5)])
+        XCTAssertEqual(parsed.links.map(\.target), ["地\\)図"])
+    }
+
     func testEvenBackslashesDoNotEscapeBracketsOrTargetEnds() {
         let linked = LoomMarkdown.parse(#"[a\\](x)"#)
         XCTAssertEqual(linked.string, #"a\"#)

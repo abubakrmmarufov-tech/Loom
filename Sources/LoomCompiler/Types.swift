@@ -422,7 +422,7 @@ extension Codegen {
             guard actual != .unknown, actual != .null else { return }
             switch (pattern, actual) {
             case let (.named(name), _) where types.generics.contains(name):
-                if let first = bindings[name], first != actual { throw error("type parameter \(name) is both \(first) and \(actual)", loc) }
+                if let first = bindings[name], canonical(first) != canonical(actual) { throw error("type parameter \(name) is both \(first) and \(actual)", loc) }
                 bindings[name] = actual
             case let (.list(a), .list(b)): try bind(a, b)
             case let (.optional(a), _): try bind(a, actual.unwrapped)

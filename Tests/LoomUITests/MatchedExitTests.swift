@@ -41,4 +41,27 @@ final class MatchedExitTests: XCTestCase {
         view.updateNow()
         XCTAssertFalse(old.isHidden)
     }
+
+    func testAMatchedViewWithACornerAnchorStartsAtTheOldFrame() throws {
+        let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        state big = false
+        ZStack(alignment: .topLeading) {
+            Rect().fill(.green).frame(width: 100, height: 100)
+            if big {
+                Rect().fill(.blue).frame(width: 80, height: 80).anchor(.topLeading).matchedGeometry("m").animation(duration: 0.3).id("new")
+            } else {
+                Rect().fill(.red).frame(width: 40, height: 40).matchedGeometry("m").animation(duration: 0.3).id("old")
+            }
+        }
+        """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        view.structuralAnimation = 0
+        view.updateNow()
+        view.runtime.set("big", .bool(true))
+        view.updateNow()
+        let layer = try XCTUnwrap(view.element(id: "new")?.renderObject as? LoomLayer)
+        let move = try XCTUnwrap(layer.animation(forKey: "loom.matched.position") as? CABasicAnimation)
+        let from = try XCTUnwrap((move.fromValue as? NSValue)?.pointValue)
+        XCTAssertEqual(from.x, layer.position.x, accuracy: 0.5)
+        XCTAssertEqual(from.y, layer.position.y, accuracy: 0.5)
+    }
 }

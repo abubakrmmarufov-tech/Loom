@@ -290,8 +290,29 @@ final class LanguageFeaturesTests: XCTestCase {
         for comparison in ["tab == .missing", ".missing != tab"] {
             XCTAssertThrowsError(try compile("\(declarations)\nText(\(comparison))")) { error in
                 XCTAssertTrue(String(describing: error).contains("unknown case missing on Tab"))
+                XCTAssertEqual((error as? CompileError)?.line, 3, comparison)
             }
         }
+    }
+
+    func testFunctionsThatTakeAClosureKeepTheirLetBindings() throws {
+        let document = try compile("""
+        state name = "Hi"
+        state shown = "state"
+        func decorate(label: string, format: fn) {
+            let shown: string = label + "!"
+            return format(shown)
+        }
+        VStack {
+            Text(decorate(name, x => "[" + x + "]"))
+            Text(decorate("Bye", x => x + x))
+        }
+        """)
+        let runtime = LoomRuntime(document: document)
+        XCTAssertEqual(text(runtime), ["[Hi!]", "Bye!Bye!"])
+        runtime.set("name", .string("Hello"))
+        _ = runtime.flush()
+        XCTAssertEqual(text(runtime), ["[Hello!]", "Bye!Bye!"])
     }
 
     func testStandardLibraryValuesAndRegexBounds() throws {
@@ -889,6 +910,24 @@ final class LanguageFeaturesTests: XCTestCase {
         """#
         let document = try LoomCompiler.compile(source, modules: resolver)
         XCTAssertEqual(text(LoomRuntime(document: document)), ["Generic", "List", "Record"])
+    }
+
+    func testAGenericParameterAcceptsAnImportedTypeUnderBothOfItsNames() throws {
+        let module = """
+        type Note { text: string }
+        func draft() -> Note = ["text": "Draft"]
+        """
+        let resolver: LoomModuleResolver = { path, _ in LoomModuleSource(id: path, text: module) }
+        let document = try LoomCompiler.compile("""
+        import "./notes.loom"
+        state saved: Note = ["text": "Saved"]
+        func pick<T>(first: T, second: T) -> T = second
+        VStack {
+            Text(pick(saved, draft()).text)
+            Text(pick(draft(), saved).text)
+        }
+        """, modules: resolver)
+        XCTAssertEqual(text(LoomRuntime(document: document)), ["Draft", "Saved"])
     }
 
     func testImportedFunctionKeepsGenericKeysAndValuesDistinctFromQualifiedTypes() throws {

@@ -145,6 +145,11 @@ private func replicaSample(_ layer: CALayer, time: Double, delay: Double) -> CAL
     sample.cornerRadius = base.cornerRadius
     sample.maskedCorners = base.maskedCorners
     sample.masksToBounds = base.masksToBounds
+    sample.shadowColor = base.shadowColor
+    sample.shadowOpacity = base.shadowOpacity
+    sample.shadowRadius = base.shadowRadius
+    sample.shadowOffset = base.shadowOffset
+    sample.shadowPath = base.shadowPath
     sample.isGeometryFlipped = base.isGeometryFlipped
     sample.contents = base.contents
     sample.contentsScale = base.contentsScale
