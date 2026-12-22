@@ -1,0 +1,128 @@
+diff --git a/Sources/LoomCore/FieldEditModel.swift b/Sources/LoomCore/FieldEditModel.swift
+index ffd4ede..c977c3c 100644
+--- a/Sources/LoomCore/FieldEditModel.swift
++++ b/Sources/LoomCore/FieldEditModel.swift
+@@ -118,10 +118,7 @@ public struct LoomFieldEditor: Equatable, Sendable {
+ 
+     @discardableResult
+     public mutating func endSession() -> LoomFieldEditResult {
+-        let ended = LoomFieldEditResult(markedChanged: edit.marked != nil, committed: edit.marked != nil || batchCommitted)
+-        beginSession(0)
+-        if ended.committed { commitCount += 1 }
+-        return ended
++        apply(commits: edit.marked != nil || batchCommitted) { $0.beginSession(0) }
+     }
+ 
+     @discardableResult
+@@ -154,13 +151,15 @@ public struct LoomFieldEditor: Equatable, Sendable {
+ 
+     @discardableResult
+     public mutating func setComposingRegion(utf16Start: Int, utf16End: Int, session: UInt64? = nil) -> LoomFieldEditResult {
+-        apply(session, commits: false) { $0.edit.compose($0.span(utf16Start, utf16End)) }
++        var result = apply(session, commits: false) { $0.edit.compose($0.span(utf16Start, utf16End)) }
++        if result.markedChanged, edit.marked == nil { result.committed = recordCommit() }
++        return result
+     }
+ 
+     @discardableResult
+     public mutating func setComposingText(_ raw: String, newCursorPosition: Int, session: UInt64? = nil) -> LoomFieldEditResult {
+         applyInput(raw, session: session, commits: false) { editor, insert in
+-            editor.insert(insert, over: editor.edit.marked ?? editor.edit.selection, cursor: newCursorPosition) { edit, made, _ in
++            editor.insert(insert, over: editor.edit.marked ?? editor.edit.selection, cursor: newCursorPosition, composing: true) { edit, made, _ in
+                 if edit.marked == nil, made.isEmpty { edit.replace(with: "") } else { edit.mark(with: made) }
+             }
+         }
+@@ -266,8 +265,8 @@ public struct LoomFieldEditor: Equatable, Sendable {
+         return apply(commits: commits) { change(&$0, insert) }
+     }
+ 
+-    private mutating func insert(_ insert: String, over range: Range<Int>, cursor: Int, _ change: (inout LoomTextEdit, String, Range<Int>) -> Void) {
+-        let made = edit.fitted(insert, range)
++    private mutating func insert(_ insert: String, over range: Range<Int>, cursor: Int, composing: Bool = false, _ change: (inout LoomTextEdit, String, Range<Int>) -> Void) {
++        let made = composing ? insert : edit.fitted(insert, range)
+         change(&edit, made, range)
+         let start = range.lowerBound, end = start + made.utf16.count
+         guard cursor != 1 else { return edit.place(end) }
+diff --git a/Sources/LoomCore/LoomTextEdit.swift b/Sources/LoomCore/LoomTextEdit.swift
+index 263c185..cb03aa7 100644
+--- a/Sources/LoomCore/LoomTextEdit.swift
++++ b/Sources/LoomCore/LoomTextEdit.swift
+@@ -255,13 +255,23 @@ public struct LoomTextEdit: Equatable, Sendable {
+         let range = snapped(range)
+         guard !range.isEmpty else { return unmark() }
+         if origin == nil { origin = snapshot }
++        let previous = marked
+         marked = range
++        if let previous, !range.contains(previous) {
++            trim(previous)
++            if marked?.isEmpty == true { finish() }
++        }
+     }
+ 
+-    public mutating func unmark() {
+-        guard let range = marked else { return }
++    private mutating func trim(_ range: Range<Int>) {
++        guard limit > 0 else { return }
+         let end = range.lowerBound + fitted(self[range], range).utf16.count
+         if end < range.upperBound { erase(end..<range.upperBound) }
++    }
++
++    public mutating func unmark() {
++        guard let range = marked else { return }
++        trim(range)
+         finish()
+     }
+ 
+diff --git a/Tests/LoomTests/FieldEditModelTests.swift b/Tests/LoomTests/FieldEditModelTests.swift
+index 955cddc..c635b16 100644
+--- a/Tests/LoomTests/FieldEditModelTests.swift
++++ b/Tests/LoomTests/FieldEditModelTests.swift
+@@ -83,6 +83,48 @@ final class FieldEditModelTests: XCTestCase {
+         XCTAssertEqual(editor.commitCount, 1)
+     }
+ 
++    func testLimitAllowsTheWholeDraftUntilCommit() {
++        var field = LoomFieldEditor(text: "ab", limit: 3)
++        field.setComposingText("zhong", newCursorPosition: 1)
++        XCTAssertEqual(field.text, "abzhong")
++        XCTAssertEqual(field.markedText, "zhong")
++        XCTAssertEqual(field.caret, 7)
++        XCTAssertEqual(field.commitCount, 0)
++        field.commitText("中国", newCursorPosition: 1)
++        XCTAssertEqual(field.text, "ab中")
++        XCTAssertNil(field.marked)
++        XCTAssertEqual(field.caret, 3)
++        field.revert()
++        XCTAssertEqual(field.text, "ab")
++        XCTAssertEqual(field.edit.undoDepth, 0)
++    }
++
++    func testFinishTrimsOnlyTheDraftAndPreservesHistoryAtCapacity() {
++        var field = LoomFieldEditor(text: "a", limit: 1)
++        field.setComposingText("ni", newCursorPosition: 1)
++        XCTAssertEqual(field.markedText, "ni")
++        let finished = field.finishComposingText()
++        XCTAssertTrue(finished.textChanged && finished.selectionChanged)
++        XCTAssertEqual(field.text, "a")
++        XCTAssertEqual(field.caret, 1)
++        XCTAssertEqual(field.edit.undoDepth, 0)
++    }
++
++    func testMovingTheMarkedRegionCannotLeaveAnOverLimitDraft() {
++        var field = LoomFieldEditor(text: "ab", limit: 3)
++        field.setSelection(utf16Start: 1, utf16End: 1)
++        field.setComposingText("zhong", newCursorPosition: 1)
++        field.setComposingRegion(utf16Start: 6, utf16End: 7)
++        XCTAssertEqual(field.text, "azb")
++        XCTAssertEqual(field.markedText, "b")
++        XCTAssertEqual(field.caret, 2)
++        field.commitText("B", newCursorPosition: 1)
++        XCTAssertEqual(field.text, "azB")
++        field.revert()
++        XCTAssertEqual(field.text, "ab")
++        XCTAssertEqual(field.caret, 1)
++    }
++
+     func testCJKCompositionAndFinish() {
+         var editor = LoomFieldEditor(sessionID: 2)
+         for prefix in ["n", "ni", "nih", "niha", "nihao"] {

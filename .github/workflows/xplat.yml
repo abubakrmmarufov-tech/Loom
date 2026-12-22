@@ -1,4 +1,4 @@
-name: Reproduce portable input truncation and test the first proposed fix
+name: Verify the portable editor across drafts, mapped selections and undo
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -38,18 +38,21 @@ jobs:
             exit 1
           fi
           grep -E 'IndependentPreeditTests.swift:.*XCTAssert.*failed' "$RUNNER_TEMP/preedit.log"
-      - name: Check the minimal change in isolation
+      - name: Reproduce the region move after just bypassing the composition limit
         working-directory: qa
         run: |
           set -eo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("Sources/LoomCore/FieldEditModel.swift")
-          code = path.read_text()
-          code = code.replace("cursor: newCursorPosition) { edit, made, _ in", "cursor: newCursorPosition, composing: true) { edit, made, _ in",1)
-          code = code.replace("cursor: Int, _ change:", "cursor: Int, composing: Bool = false, _ change:")
-          code = code.replace("let made = edit.fitted(insert, range)", "let made = composing ? insert : edit.fitted(insert, range)")
-          path.write_text(code)
-          PY
-          diff -u ../Sources/LoomCore/FieldEditModel.swift Sources/LoomCore/FieldEditModel.swift || test "$?" = 1
-          swift test
+          git -C .. apply Verification/Field.patch
+          cp ../Tests/LoomTests/FieldEditModelTests.swift Tests/LoomTests/
+          cp ../Sources/LoomCore/FieldEditModel.swift Sources/LoomCore/
+          if swift test --filter testMovingTheMarkedRegionCannotLeaveAnOverLimitDraft 2>&1 | tee "$RUNNER_TEMP/moved.log"; then
+            exit 1
+          fi
+          grep -E 'FieldEditModelTests.swift:.*XCTAssert.*failed' "$RUNNER_TEMP/moved.log"
+      - name: Validate the complete Swift change
+        working-directory: qa
+        run: |
+          set -eo pipefail
+          cp ../Sources/LoomCore/LoomTextEdit.swift Sources/LoomCore/
+          swift test 2>&1 | tee "$RUNNER_TEMP/verified.log"
+          grep -E 'Executed 58 tests, with 0 failures' "$RUNNER_TEMP/verified.log"
