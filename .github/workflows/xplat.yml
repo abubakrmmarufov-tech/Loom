@@ -1,96 +1,53 @@
-name: Check the direct Swift field driver and exercise shaped characters at one and two scales
+name: Recheck the layout discrepancy on upstream after the baseline alignment fix
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 jobs:
-  native:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_PROFILE_TEST_DEBUG: 0
-      CARGO_INCREMENTAL: '0'
-      CARGO_NET_RETRY: 5
+  portable:
+    name: Swift 6.2 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 5
+          repository: TelegramMessenger/Loom
+          ref: 52f1a85c4199f37a7952f6405858ed9b689f19da
           persist-credentials: false
-      - name: Check source integrity and contribution rules
-        run: |
-          set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 51f02c2061468426eaa875de52937211735747d8
-          cp Verification/DirectionProbe.rs "$RUNNER_TEMP/DirectionProbe.rs"
-          cp Verification/BidiReplay.py "$RUNNER_TEMP/BidiReplay.py"
-          git restore --source=HEAD^2 --worktree --staged -- .
-          git diff --exit-code HEAD^2
-          git diff --check HEAD^2^ HEAD^2
-          scripts/unsafe-diff.sh HEAD^2^ HEAD^2
-          git diff --stat HEAD^2^ HEAD^2
-      - name: Install Linux desktop libraries and fonts
-        run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb xauth fonts-noto-core
-          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-          fc-match :lang=he
-          fc-match :lang=ar
-          rustc --version
-          cargo --version
-          echo "toolchain=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@v4
-        id: rust
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            Devkit/gpui/target/debug
-          key: bidi-test-v2-${{ runner.os }}-${{ env.toolchain }}-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
-      - uses: swift-actions/setup-swift@v3
+      - name: Import Swift signing keys for Swiftly
         if: runner.os == 'Linux'
+        shell: bash
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os != 'Windows'
         with:
           swift-version: '6.2.3'
-      - name: Build the native capture library for Swift
-        id: build
-        if: success() || failure()
-        working-directory: Devkit/gpui
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - run: swift --version
+      - name: Build portable modules and run LoomTests
+        shell: bash
         run: |
           set -eo pipefail
-          cargo rustc --locked --lib --crate-type cdylib --features capture -- -C 'link-arg=-Wl,-soname,libloom_gpui.so'
-          ls -l target/debug/libloom_gpui.so
-          echo "LOOM_HOST_LIBRARY=$PWD/target/debug" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$PWD/target/debug:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-      - name: Check every Swift package test in Devkit desktop
-        if: (success() || failure()) && steps.build.outcome == 'success'
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          xvfb-run -a swift test 2>&1 | tee "$RUNNER_TEMP/desktop.log"
-          grep -E "Test Suite 'All tests' passed" "$RUNNER_TEMP/desktop.log"
-          grep -E "Test Suite 'FieldTests' passed" "$RUNNER_TEMP/desktop.log"
-      - name: Replay input at four scales
-        if: (success() || failure()) && steps.build.outcome == 'success'
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          if [[ ! -f "$bin/LoomDesktop" ]]; then swift build --product LoomDesktop; fi
-          cp -R demo fixtures "$bin/"
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          python3 Tests/ime/check.py replay "$bin"
-          python3 Tests/selection/check.py "$bin"
-      - name: Run independent keyboard and screenshot verification
-        if: (success() || failure()) && steps.build.outcome == 'success'
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          test -f "$bin/LoomDesktop" || swift build --product LoomDesktop
-          cp -R demo fixtures "$bin/"
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          sha256sum "$RUNNER_TEMP/BidiReplay.py"
-          python3 "$RUNNER_TEMP/BidiReplay.py" "$bin" 2>&1 | tee "$RUNNER_TEMP/replay.log"
-          grep -E '^[0-9]+ of [0-9]+ checks passed, [1-9][0-9]+ replays' "$RUNNER_TEMP/replay.log"
+          flags=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          fi
+          for target in LoomGeometry LoomCore LoomCompiler LoomCoreAnimation; do
+            swift build --target "$target" "${flags[@]}"
+          done
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            swift test --filter 'LoomTests|Loom3DPhysicsTests'
+          else
+            swift test --filter LoomTests "${flags[@]}"
+          fi
