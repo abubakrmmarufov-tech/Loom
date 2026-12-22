@@ -97,6 +97,7 @@ struct FieldSpot {
     var offset: Int
     var line: Int
     var column: Double?
+    var side = CaretSide.previous
 }
 
 struct FieldLayout {
@@ -132,19 +133,25 @@ struct FieldLayout {
 
     private func byte(_ offset: Int) -> Int { secure ? edit.characters(before: offset) * 3 : edit.bytes(before: offset) }
 
+    private func offset(byte: Int) -> Int { secure ? edit.offset(character: byte / 3) : edit.character(at: edit.offset(byte: byte)) }
+
     private func lead(_ line: Int) -> Double { left + block.lead(line, width: Double(area.width), align: align) }
 
     private func line(_ offset: Int, _ byte: Int) -> Int {
         if let spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }
-        return (0..<block.lines).last { block.start($0) <= byte } ?? 0
+        return line(at: byte)
     }
+
+    private func line(at byte: Int) -> Int { (0..<block.lines).last { block.start($0) <= byte } ?? 0 }
+
+    private func side(_ offset: Int, _ line: Int) -> CaretSide { spot.flatMap { $0.offset == offset && $0.line == line ? $0.side : nil } ?? .previous }
 
     func caret(_ offset: Int) -> CGRect {
         if !cells.isEmpty { return cells[max(0, min(cells.count - 1, offset))] }
         let byte = edit.text.isEmpty ? 0 : byte(offset)
         let line = line(offset, byte)
         let baseline = block.baselines.indices.contains(line) ? block.baselines[line] : 0
-        let x = lead(line) + block.x(line, byte)
+        let x = lead(line) + (edit.text.isEmpty ? 0 : block.x(line, byte, side(offset, line)))
         return CGRect(x: !wraps ? x : min(x, max(left, Double(area.maxX) - 1)), y: top + baseline - block.ascent, width: 1, height: block.ascent + block.descent)
     }
 
@@ -160,8 +167,9 @@ struct FieldLayout {
 
     private func spot(_ line: Int, x: Double) -> FieldSpot {
         guard !edit.text.isEmpty else { return FieldSpot(offset: 0, line: 0) }
-        let byte = block.byte(line, x - lead(line))
-        return FieldSpot(offset: secure ? edit.offset(character: byte / 3) : edit.character(at: edit.offset(byte: byte)), line: line)
+        let x = x - lead(line), byte = block.byte(line, x)
+        let offset = offset(byte: byte)
+        return FieldSpot(offset: offset, line: line, side: block.side(line, self.byte(offset), near: x))
     }
 
     func character(under p: CGPoint) -> Int {
@@ -170,8 +178,7 @@ struct FieldLayout {
         let before = edit.before(offset), start = byte(before), end = byte(offset)
         guard start >= block.start(line) else { return offset }
         if line + 1 < block.lines, end >= block.start(line + 1) { return before }
-        let from = block.x(line, start), to = block.x(line, end), x = Double(p.x) - lead(line)
-        return x >= min(from, to) && x < max(from, to) ? before : offset
+        return block.precedes(line, end, Double(p.x) - lead(line)) ? before : offset
     }
 
     func edge(_ offset: Int, end: Bool) -> FieldSpot {
@@ -188,6 +195,56 @@ struct FieldLayout {
         var found = spot(target, x: column)
         found.column = column
         return found
+    }
+
+    func step(_ offset: Int, right: Bool) -> FieldSpot {
+        guard cells.isEmpty, block.lines > 0, !edit.text.isEmpty else { return step(offset, forward: right, line: 0) }
+        let line = line(offset, byte(offset)), from = FieldSpot(offset: offset, line: line, side: side(offset, line))
+        guard let reached = beside(from, right: right) else {
+            let next = entry(line + (right != readsRightToLeft(line) ? 1 : -1), right: right) ?? from
+            return next.offset == offset ? beside(next, right: right) ?? next : next
+        }
+        guard beside(reached, right: right) == nil, right != readsRightToLeft(line),
+              let next = entry(line + 1, right: right), next.offset == reached.offset else { return reached }
+        return next
+    }
+
+    private func step(_ offset: Int, forward: Bool, line: Int) -> FieldSpot {
+        FieldSpot(offset: forward ? edit.after(offset) : edit.before(offset), line: line, side: forward ? .previous : .next)
+    }
+
+    private func beside(_ spot: FieldSpot, right: Bool) -> FieldSpot? {
+        let runs = block.runs(spot.line), byte = byte(spot.offset)
+        guard let at = runs.index(at: byte, spot.side) else { return nil }
+        let forward = right != runs[at].rightToLeft
+        if byte != (forward ? runs[at].bytes.upperBound : runs[at].bytes.lowerBound) { return step(spot.offset, forward: forward, line: spot.line) }
+        let next = at + (right ? 1 : -1)
+        guard runs.indices.contains(next) else { return nil }
+        let onward = right != runs[next].rightToLeft
+        return step(offset(byte: onward ? runs[next].bytes.lowerBound : runs[next].bytes.upperBound), forward: onward, line: spot.line)
+    }
+
+    private func entry(_ line: Int, right: Bool) -> FieldSpot? {
+        guard (0..<block.lines).contains(line) else { return nil }
+        let runs = block.runs(line)
+        guard let run = right ? runs.first : runs.last else { return nil }
+        let opening = right != run.rightToLeft
+        return FieldSpot(offset: offset(byte: opening ? run.bytes.lowerBound : run.bytes.upperBound), line: line, side: opening ? .next : .previous)
+    }
+
+    private func readsRightToLeft(_ line: Int) -> Bool {
+        var first = line
+        while first > 0, block.start(first) == block.end(first - 1) { first -= 1 }
+        let text = edit.text, start = text.utf8.index(text.startIndex, offsetBy: block.start(first), limitedBy: text.endIndex) ?? text.endIndex
+        guard let letter = text[start...].firstIndex(where: \.isLetter) ?? text.firstIndex(where: \.isLetter) else { return false }
+        let byte = text.utf8.distance(from: text.startIndex, to: letter), runs = block.runs(self.line(at: byte))
+        return runs.index(at: byte, .next).map { runs[$0].rightToLeft } ?? false
+    }
+
+    func collapse(_ range: Range<Int>, right: Bool) -> FieldSpot {
+        let from = byte(range.lowerBound), to = byte(range.upperBound), first = line(at: from), last = line(at: to)
+        let reversed = first == last ? block.x(first, from, .next) > block.x(last, to, .previous) : readsRightToLeft(first)
+        return right != reversed ? FieldSpot(offset: range.upperBound, line: last) : FieldSpot(offset: range.lowerBound, line: first, side: .next)
     }
 
     var page: Int { max(1, Int((Double(area.height) - Field.margin * 2) / max(1, block.height)) - 1) }

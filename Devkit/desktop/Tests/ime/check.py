@@ -22,6 +22,8 @@ REPLAYS = {
     "emoji": (["--commit", "👨‍👩‍👧", "--commit", "😀", "--key", "backspace", "--key", "left", "--key", "right"], '"👨‍👩‍👧"', 8, 8, 3),
     "selection": (["--commit", "abc", "--key", "shift-left", "--preedit", "に", "--commit", "二"], '"ab二"', 3, 3, 2),
     "preedit-caret": (["--commit", "東京", "--preedit", "にほん@1,1"], '"東京にほん"', 3, 3, 1),
+    "hebrew arrows": (["--commit", "שלום", "--key", "right", "--key", "shift-right"], '"שלום"', 3, 2, 1),
+    "mixed arrows": (["--commit", "abשלgh", "--key", "home", *["--key", "right"] * 4], '"abשלgh"', 2, 2, 1),
 }
 
 ROWS = "abcd\nabcd\nabcd"
@@ -140,6 +142,10 @@ def replay(app):
         same = cold.group(2, 3, 4, 7) == warm.group(2, 3, 4, 7)
         failed |= not same
         print("same" if same else "DIFFERENT", "caret after retyping equivalent text")
+        ending, opening = [float(match[7]) for match in draw([*start, "--commit", "שלום", "--key", "home"], 1)][-2:]
+        placed = opening > ending + 10
+        failed |= not placed
+        print("same" if placed else "DIFFERENT", "hebrew text starts at its right edge", ending, opening)
         note = ["--click", "200,175", "--commit"]
         start = "cmd-up" if sys.platform == "darwin" else "ctrl-home"
         for name, (text, keys, anchor, caret_at) in LINES.items():

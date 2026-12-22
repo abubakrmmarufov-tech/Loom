@@ -71,6 +71,10 @@ swift test --filter LoomDesktopTests
 
 `swift test` needs `libloom_gpui` on the library search path, built with the capture feature.
 
+## Right-to-left text
+
+A line's caret places, clicks and highlights follow the order its glyphs are painted in. `loom_text_run` lists the parts of a line that read in one direction, from left to right. Where two directions meet, one offset has a place in each part: a click keeps the nearer one and typing keeps the caret at the letter before it. Left and right move by what is seen, first to the edge of the line and then to the next or previous line by the direction of the paragraph. Backspace, delete, word moves, Home and End follow the order of the text. Android reads every line from left to right.
+
 ## Input methods
 
 Text fields take composition from the system: `zwp_text_input_v3` on Wayland, IMM32 on Windows, NSTextInputClient on macOS. Every offset that crosses `loom_host.h` counts UTF-16 units and never splits a character's surrogates. Each focus starts a new session number and edits from an older session are dropped. Blur keeps the marked text, Escape removes it, and one composition is one undo step. A secure field turns the input method off and never passes its text to the system.
