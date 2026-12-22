@@ -1,83 +1,93 @@
-name: Compare Swift 6.2 type checking for equivalent track counts
+name: Compare the glass snapshot on the same Mac and verify typed counts
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
-env:
-  BASE: 68045f8ee83c9cc9da532dd6138a1e916901a949
 jobs:
-  desktop:
+  check:
+    runs-on: macos-26-intel
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+        xcode: ["26.2", "26.6"]
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: aa64da04be988b84d0401a27c92de99a1b4fccff
-          fetch-depth: 10
+          fetch-depth: 8
           persist-credentials: false
-      - name: Import Swift signing keys
-        timeout-minutes: 5
+      - name: Isolate production sources and select unmodified XCTest files
+        env:
+          XCODE: ${{ matrix.xcode }}
         run: |
-          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.2.3'
-      - name: Compare five track count expressions
-        run: |
+          set -eo pipefail
+          sudo xcode-select --switch "/Applications/Xcode_${XCODE}.app"
+          xcodebuild -version
           swift --version
-          cat >Counts.swift <<'SWIFT'
-          func grouped(_ x: [[Double]?]) -> Int {
-              let rx = x[0], ry = x[1], rsx = x[2], rsy = x[3]
-              let bx = x[4], by = x[5], bw = x[6], bh = x[7]
-              let rowCount = max(rx?.count ?? 0, ry?.count ?? 0, rsx?.count ?? 0, rsy?.count ?? 0)
-              let bubbleCount = max(bx?.count ?? 0, by?.count ?? 0, bw?.count ?? 0, bh?.count ?? 0)
-              return max(rowCount, bubbleCount)
-          }
-          func annotated(_ x: [[Double]?]) -> Int {
-              let rx = x[0], ry = x[1], rsx = x[2], rsy = x[3]
-              let bx = x[4], by = x[5], bw = x[6], bh = x[7]
-              let rowCount: Int = max(rx?.count ?? 0, ry?.count ?? 0, rsx?.count ?? 0, rsy?.count ?? 0)
-              let bubbleCount: Int = max(bx?.count ?? 0, by?.count ?? 0, bw?.count ?? 0, bh?.count ?? 0)
-              return max(rowCount, bubbleCount)
-          }
-          func paired(_ x: [[Double]?]) -> Int {
-              let rx = x[0], ry = x[1], rsx = x[2], rsy = x[3]
-              let bx = x[4], by = x[5], bw = x[6], bh = x[7]
-              let rowCount = max(max(rx?.count ?? 0, ry?.count ?? 0), max(rsx?.count ?? 0, rsy?.count ?? 0))
-              let bubbleCount = max(max(bx?.count ?? 0, by?.count ?? 0), max(bw?.count ?? 0, bh?.count ?? 0))
-              return max(rowCount, bubbleCount)
-          }
-          func helper(_ x: [[Double]?]) -> Int {
-              let rx = x[0], ry = x[1], rsx = x[2], rsy = x[3]
-              let bx = x[4], by = x[5], bw = x[6], bh = x[7]
-              func length(_ a: [Double]?, _ b: [Double]?) -> Int {
-                  max(a?.count ?? 0, b?.count ?? 0)
-              }
-              return max(length(rx, ry), length(rsx, rsy), length(bx, by), length(bw, bh))
-          }
-          func four(_ x: [[Double]?]) -> Int {
-              let rx = x[0], ry = x[1], rsx = x[2], rsy = x[3]
-              let bx = x[4], by = x[5], bw = x[6], bh = x[7]
-              let rowPosition = max(rx?.count ?? 0, ry?.count ?? 0)
-              let rowScale = max(rsx?.count ?? 0, rsy?.count ?? 0)
-              let bubblePosition = max(bx?.count ?? 0, by?.count ?? 0)
-              let bubbleSize = max(bw?.count ?? 0, bh?.count ?? 0)
-              return max(rowPosition, rowScale, bubblePosition, bubbleSize)
-          }
-          let values: [[Double]?] = [nil, [], [0], [1,2,3]]
-          for value in 0..<65536 {
-              var a = [[Double]?]()
-              for i in 0..<8 { a.append(values[(value >> (2*i)) & 3]) }
-              let expected = a.compactMap { $0?.count }.max() ?? 0
-              for f in [grouped, annotated, paired, helper, four] { precondition(f(a) == expected) }
-          }
-          print("65536 comparisons passed for all 5 variants")
+          test "$(git rev-parse HEAD^2)" = 29661026a58c7fccda97f9fcfb20719079867171
+          git diff --check e26bbd47e5b6eb7e0c8d1c7bf1f7ddb2a1debd69 HEAD^2
+          scripts/unsafe-diff.sh e26bbd47e5b6eb7e0c8d1c7bf1f7ddb2a1debd69 HEAD^2
+          git diff --stat e26bbd47e5b6eb7e0c8d1c7bf1f7ddb2a1debd69 HEAD^2
+          git restore --source=HEAD^2 --staged --worktree -- .
+          git diff --exit-code HEAD^2
+          cat >>Package.swift <<'SWIFT'
+
+          package.targets.removeAll { $0.type == .test && $0.name != "LoomUITests" }
+          package.targets.first { $0.name == "LoomUITests" }!.sources = ["GlassWaveTests.swift", "ViewportImageTests.swift", "LazyAppearanceTests.swift"]
           SWIFT
-          swiftc -swift-version 5 -Xfrontend -debug-time-function-bodies Counts.swift -o counts
-          ./counts
+          git diff HEAD^2 -- Package.swift
+          system_profiler SPDisplaysDataType | grep -E 'Chipset Model|Metal Support' || true
+      - name: Record the baseline on Swift 6.3.3 without the compiler patch
+        if: matrix.xcode == '26.6'
+        run: |
+          set -eo pipefail
+          git restore --source=e26bbd47e5b6eb7e0c8d1c7bf1f7ddb2a1debd69 --staged --worktree -- Sources Tests
+          git diff --exit-code e26bbd47e5b6eb7e0c8d1c7bf1f7ddb2a1debd69 -- Sources Tests
+          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter GlassWaveTests.testASnapshotOfTheGlassIsThePlainWave 2>&1 | tee "$RUNNER_TEMP/original.log" || grep -E 'GlassWaveTests.swift:.*the wave is drawn' "$RUNNER_TEMP/original.log"
+          grep -E 'GlassWaveTests testASnapshotOfTheGlassIsThePlainWave.*(passed|failed)' "$RUNNER_TEMP/original.log"
+      - name: Compile Swift 6.2 with type-check timing diagnostics
+        if: matrix.xcode == '26.2'
+        run: |
+          set -eo pipefail
+          git diff --exit-code HEAD^2 -- Sources Tests
+          swift build --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=500 2>&1 | tee "$RUNNER_TEMP/build.log"
+          grep -E '(GlassWave|Renderer|GPUICapture).swift:.*warning: expression took' "$RUNNER_TEMP/build.log" | sort -u || true
+      - name: Check all viewport and glass tests on the candidate and compare failures
+        if: success() || failure()
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD^2 --staged --worktree -- Sources Tests
+          git diff --exit-code HEAD^2 -- Sources Tests
+          flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          if [[ "$XCODE" == "26.2" ]]; then
+            flags+=(-Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=500)
+          fi
+          result=0
+          swift test "${flags[@]}" --filter 'GlassWaveTests|ViewportImageTests' 2>&1 | tee "$RUNNER_TEMP/edited.log" || result=$?
+          grep -E 'testHostedFlightAnimatesViewportContentsRectWithoutSnapping.*passed' "$RUNNER_TEMP/edited.log"
+          grep -E 'testSlotsNeverOverlapAndMapsShareARow.*passed' "$RUNNER_TEMP/edited.log"
+          if [[ -f "$RUNNER_TEMP/original.log" ]]; then
+            for f in original edited; do
+              grep -F 'GlassWaveTests.swift:' "$RUNNER_TEMP/$f.log" | grep 'the wave is drawn' >"$RUNNER_TEMP/$f.errors" || true
+            done
+            diff -u "$RUNNER_TEMP/original.errors" "$RUNNER_TEMP/edited.errors"
+            echo "Same snapshot assertion text before and after"
+          fi
+          exit "$result"
+      - name: Check shared appearance tracking on the same deployment target
+        if: success() || failure()
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD --staged --worktree -- Sources Tests
+          git diff --exit-code HEAD -- Sources Tests
+          flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          if [[ "$XCODE" == "26.2" ]]; then
+            flags+=(-Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=500)
+          fi
+          swift test "${flags[@]}" --filter 'LazyAppearanceTests|ViewAppearanceTests' 2>&1 | tee "$RUNNER_TEMP/lifecycle.log"
+          grep -E 'testAConditionalViewAppearsAndDisappearsOncePerCreation.*passed' "$RUNNER_TEMP/lifecycle.log"
