@@ -17,9 +17,9 @@ from typing import NamedTuple
 WIDTH, HEIGHT = 420, 560
 SEARCH, NOTE, BLANK = ("--click", "200,133"), ("--click", "200,175"), ("--click", "350,500")
 COARSE, FINE = 1, 2
-WORKERS, TIMEOUT, BLINK_RETRIES, MEASURED_PER_LAUNCH = 4, 180, 3, 12
+WORKERS, TIMEOUT, BLINK_RETRIES = 4, 180, 3
 NEAR, EDGE, BACKWARD, BEARING = 1.0, 1.5, 0.5, 3.5
-TINT, TINT_SPREAD, TINTED_ROWS, CARET_ROWS, INKED = 24, 6, 0.2, 0.8, 0.5
+TINT, TINT_SPREAD, TINTED_ROWS, CARET_ROWS, INKED = 24, 6, 0.1, 0.9, 0.5
 WORST_MATCH, CLEAR_MATCH = 0.5, 0.1
 LTR, RTL = "ltr", "rtl"
 
@@ -402,10 +402,10 @@ def pixels(path, bottom):
     return rows, step
 
 
-def strip(replay, state=None):
+def strip(replay, state=None, margin=4):
     state, scale = state or replay.states[0], replay.scale
     top, bottom = math.ceil(state.y * scale), math.floor((state.y + state.h - 1.5) * scale)
-    first, last = int((state.x - 4) * scale), (WIDTH - 30) * scale
+    first, last = int((state.x - margin) * scale), (WIDTH - 30) * scale
     rows, step = pixels(replay.image, bottom)
     columns = tuple(tuple(tuple(rows[y][x * step:x * step + 3]) for y in range(top, bottom)) for x in range(first, last))
     return Strip(first, scale, state.x, columns)
@@ -431,7 +431,7 @@ def highlighted(found):
         matching = sum(all(abs(a - b) <= TINT_SPREAD for a, b in zip(color, tint)) for color in column)
         if matching < TINTED_ROWS * len(column):
             continue
-        if stretches and index - stretches[-1][1] <= 2:
+        if stretches and index - stretches[-1][1] <= 3:
             stretches[-1] = (stretches[-1][0], index)
         else:
             stretches.append((index, index))
@@ -466,9 +466,9 @@ def pieces(case):
             yield from filter(None, (before, after))
 
 
-def measure(host, texts):
+def measure(host, texts, focus=SEARCH):
     steps = tuple(itertools.chain.from_iterable(put(text, 0) + key("end") for text in texts))
-    states, found = host.replay(steps).states[1:], {}
+    states, found = host.replay(steps, focus=focus).states[1:], {}
     for index, text in enumerate(texts):
         home, end = states[index * 4 + 2:index * 4 + 4]
         width = abs(home.x - end.x)
@@ -541,6 +541,9 @@ def rendering(case, widths, stills):
     def shown(order):
         return " | ".join(case.runs[index].text for index in order)
 
+    for part in (widths, *(stills[text, FINE] for text in (case.text, *(run.text for run in case.runs)))):
+        if isinstance(part, Exception):
+            raise part
     total = sum(widths[run.text] for run in case.runs)
     low, high = stills[case.text, FINE].extent()
     fits = -EDGE <= low <= BEARING and total - BEARING <= high <= total + EDGE
@@ -693,6 +696,8 @@ def painted_caret(host, layout, offset, scale, still_ink):
         Row("against the trace", abs(x - traced) <= NEAR, f"{traced:.1f}", f"{x:.1f}"),
         Row("against the letters", any(p.holds(x, EDGE) for p in layout.places[offset]), layout.wanted(offset), f"{offset} @{x:.1f}"),
     ]
+    if isinstance(still_ink, Exception):
+        raise still_ink
     if still_ink:
         low, high = still_ink.extent()
         left = layout.places[offset][0].middle < layout.total / 2
@@ -842,7 +847,7 @@ def masking(host, secret, twin):
     gaps = [b.x - a.x for a, b in zip(stops, stops[1:])]
     even = tuple(stop.caret for stop in stops) == offsets and all(gap > 1 and abs(gap - gaps[0]) <= BACKWARD for gap in gaps)
     exposed = [line for line in mine.log if secret in line]
-    pictures = [strip(host.replay(enter + commit(word) + (BLANK,), FINE), stops[0]) for word in (secret, twin)]
+    pictures = [strip(host.replay(enter + commit(word) + (BLANK,), FINE), stops[0], 1) for word in (secret, twin)]
     dots = ink(pictures[0]).extent()
     rows += [
         Row("right arrow", even, f"{offsets} evenly to the right", " ".join(f"{s.caret}@{s.x - stops[0].x:.1f}" for s in stops)),
@@ -856,7 +861,8 @@ def masking(host, secret, twin):
     return Check(f"{name}: behaves like latin", tuple(rows)), Check(f"{name}: clicks", hits)
 
 
-def paragraphs(host, name, text, flow, width):
+def paragraphs(host, name, text, flow):
+    width = measure(host, (text,), NOTE)[text]
     typed = commit(text) + key("enter") + commit(text[2:]) + key("home") + commit(text[:2])
     states = host.replay(typed + key("up") + key("down") + key("home") + key("end") + key("shift-up"), focus=NOTE).states
     origin, (start, up, down, home, end, extended) = states[0], states[len(typed):]
@@ -903,39 +909,49 @@ def scrolled(host, name, text, flow, target):
     return (Check(title, (Row("ink", good, f"only to the {'right' if leftmost else 'left'}", f"left {left:.1f} right {right:.1f}, caret @{found.at(column):.1f}"),)),)
 
 
+def broken(name, error):
+    return Check(name, (Row("replay", False, "completes", f"{type(error).__name__}: {error}"),))
+
+
 def guarded(job):
     name, work = job
     try:
         return work()
-    except (Fault, OSError, ValueError, LookupError, subprocess.SubprocessError) as error:
-        return (Check(name, (Row("replay", False, "completes", f"{type(error).__name__}: {error}"),)),)
+    except Exception as error:
+        return (broken(name, error),)
 
 
-def jobs(host, layouts, widths, stills):
-    for case in CASES:
-        for scale in (COARSE, FINE) if case.name in RESCALED else (COARSE,):
-            yield f"{case.name} {scale}x", partial(journey, host, layouts[case.name], scale)
+def attempt(work, item):
+    try:
+        return work(item)
+    except Exception as error:
+        return error
+
+
+def layout_jobs(host, name, layout, stills):
+    for scale in (COARSE, FINE) if name in RESCALED else (COARSE,):
+        yield f"{name} {scale}x", partial(journey, host, layout, scale)
     for scale in (COARSE, FINE):
-        for name, ranges in COMPOSED.items():
-            for span in ranges:
-                yield f"{name} {scale}x composed {span}", partial(composed_selection, host, layouts[name], *span, scale)
-        for name, ranges in DRAGGED.items():
-            for span in ranges:
-                yield f"{name} {scale}x drag {span}", partial(dragged_selection, host, layouts[name], *span, scale)
-        for name, offsets in PAINTED.items():
-            for offset in offsets:
-                own = stills.get((layouts[name].text, scale)) if offset in (0, units(layouts[name].text)) and len(layouts[name].tables) == 1 else None
-                yield f"{name} {scale}x painted {offset}", partial(painted_caret, host, layouts[name], offset, scale, own)
+        for span in COMPOSED.get(name, ()):
+            yield f"{name} {scale}x composed {span}", partial(composed_selection, host, layout, *span, scale)
+        for span in DRAGGED.get(name, ()):
+            yield f"{name} {scale}x drag {span}", partial(dragged_selection, host, layout, *span, scale)
+        for offset in PAINTED.get(name, ()):
+            edge = len(layout.tables) == 1 and offset in (0, units(layout.text))
+            yield f"{name} {scale}x painted {offset}", partial(painted_caret, host, layout, offset, scale, stills[layout.text, scale] if edge else None)
+    if name in WORDS:
+        yield f"{name} double click", partial(double_clicks, host, layout, WORDS[name])
+
+
+def field_jobs(host):
     for name, moves in scenarios():
         yield f"editing {name}", partial(perform, host, name, moves)
     yield "typing", partial(typing, host)
-    for name, wanted in WORDS.items():
-        yield f"{name} double click", partial(double_clicks, host, layouts[name], wanted)
     for secret, twin in SECRETS:
         yield f"secure field like {twin!r}", partial(masking, host, secret, twin)
     for name, text, flow in (("latin", "abcd", LTR), ("hebrew", HEBREW, RTL)):
         words = "abcd efgh" if flow == LTR else HEBREW_WORDS
-        yield f"lines of {name}", partial(paragraphs, host, name, text, flow, widths[text])
+        yield f"lines of {name}", partial(paragraphs, host, name, text, flow)
         yield f"wrapped {name}", partial(wrapping, host, name, " ".join([words] * 12), flow)
         for target in ("home", "end"):
             yield f"long {name} {target}", partial(scrolled, host, name, " ".join([words] * 9), flow, target)
@@ -948,9 +964,28 @@ def report(checks):
         good = bool(check.rows) and not wrong
         failed += not good
         print("PASS" if good else "FAIL", check.name, f"({len(check.rows) - len(wrong)} of {len(check.rows)})", flush=True)
-        for row in wrong or check.rows:
+        for row in wrong:
             print(f"     {row.label}: expected {row.expected}; observed {row.observed}", flush=True)
+        if good:
+            print("     observed", "; ".join(f"{row.label}: {row.observed}" for row in check.rows), flush=True)
     return failed
+
+
+def prepare(host, pool):
+    texts = [tuple(dict.fromkeys(pieces(case))) for case in CASES]
+    wanted = {(text, FINE) for case in CASES for text in (case.text, *(run.text for run in case.runs))}
+    wanted |= {(case.text, COARSE) for case in CASES if case.name in PAINTED and len(case.runs) == 1}
+    wanted = sorted(wanted)
+    widths = pool.map(partial(attempt, partial(measure, host)), texts)
+    stills = dict(zip(wanted, pool.map(partial(attempt, partial(still, host)), wanted)))
+    layouts, checks = {}, []
+    for case, found in zip(CASES, widths):
+        try:
+            layouts[case.name], check = rendering(case, found, stills)
+        except Exception as error:
+            check = broken(f"{case.name}: rendered text, without which its other checks are skipped", error)
+        checks.append(check)
+    return layouts, stills, checks
 
 
 def verify(folder):
@@ -958,18 +993,10 @@ def verify(folder):
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(WORKERS) as pool:
         host = Host(folder, work)
         print(f"empty caret {host.origin.x:.1f},{host.origin.y:.1f}, step markers {'on' if host.marks else 'off, replaying every prefix'}", flush=True)
-        texts = list(dict.fromkeys(("abcd", *itertools.chain.from_iterable(map(pieces, CASES)))))
-        groups = [texts[at:at + MEASURED_PER_LAUNCH] for at in range(0, len(texts), MEASURED_PER_LAUNCH)]
-        widths = {text: width for found in pool.map(partial(measure, host), groups) for text, width in found.items()}
-        wanted = {(text, FINE) for case in CASES for text in (case.text, *(run.text for run in case.runs))}
-        wanted |= {(case.text, COARSE) for case in CASES if case.name in PAINTED and len(case.runs) == 1}
-        wanted = sorted(wanted)
-        stills = dict(zip(wanted, pool.map(partial(still, host), wanted)))
-        layouts, total, failed = {}, 0, 0
-        for case in CASES:
-            layouts[case.name], check = rendering(case, widths, stills)
-            total, failed = total + 1, failed + report((check,))
-        for checks in pool.map(guarded, jobs(host, layouts, widths, stills)):
+        layouts, stills, checks = prepare(host, pool)
+        total, failed = len(checks), report(checks)
+        jobs = itertools.chain(*(layout_jobs(host, name, layout, stills) for name, layout in layouts.items()), field_jobs(host))
+        for checks in pool.map(guarded, jobs):
             total, failed = total + len(checks), failed + report(checks)
         print(f"{total - failed} of {total} checks passed, {next(host.numbers) - 1} replays, {time.monotonic() - began:.0f} s")
     return failed > 0

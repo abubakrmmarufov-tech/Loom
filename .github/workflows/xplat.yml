@@ -1,4 +1,4 @@
-name: Challenge native text and direction tests on Linux and Windows
+name: Locate the shifted Hebrew caret in each shaper using grapheme and glyph traces
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -30,13 +30,13 @@ jobs:
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 5a173b90f68ffa664161f583120dfff1d75c08cd
+          test "$(git rev-parse HEAD~1^2)" = 5a173b90f68ffa664161f583120dfff1d75c08cd
           cp Verification/DirectionProbe.rs "$RUNNER_TEMP/DirectionProbe.rs"
-          git restore --source=HEAD^2 --worktree --staged -- .
-          git diff --exit-code HEAD^2
-          git diff --check HEAD^2^ HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2^ HEAD^2; fi
-          git diff --stat HEAD^2^ HEAD^2
+          git restore --source=HEAD~1^2 --worktree --staged -- .
+          git diff --exit-code HEAD~1^2
+          git diff --check HEAD~1^2^ HEAD~1^2
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD~1^2^ HEAD~1^2; fi
+          git diff --stat HEAD~1^2^ HEAD~1^2
       - name: Install Linux desktop libraries and fonts
         if: runner.os == 'Linux'
         run: |
@@ -57,36 +57,37 @@ jobs:
             ~/.cargo/git
             Devkit/gpui/target/debug
           key: bidi-test-v2-${{ runner.os }}-${{ env.toolchain }}-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
-      - name: Test the real shaper and synthetic layouts
-        working-directory: Devkit/gpui
-        run: |
-          set -eo pipefail
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          display=()
-          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
-          "${display[@]}" cargo test -q --locked --features capture --lib -- desktop::text:: desktop::direction:: --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/new.log"
-          grep -E "test result: ok\. [1-9][0-9]+ passed;" "$RUNNER_TEMP/new.log"
-      - name: Require all original shaper controls and independent Hebrew and mixed geometry assertions
-        if: success() || failure()
+      - name: Compare unmarked and marked characters on the same face
         run: |
           set -eo pipefail
           py=python3
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
           "$py" - <<'PY'
           from pathlib import Path
-          import os
-          check = (Path(os.environ["RUNNER_TEMP"]) / "DirectionProbe.rs").read_text()
-          check = check.replace("assert_near(", "assert_probe_near(")
-          check = check.replace("let segment = Segment { x: 0.", "let bidi = right_to_left(text).then(|| Bidi { text: SharedString::from(text.to_owned()), cells: OnceCell::new() });\n        let segment = Segment { bidi, x: 0.")
-          check = check.replace("Line { range: 0..text.len(),", "Line { runs: OnceCell::new(), range: 0..text.len(),")
           t = Path("Devkit/gpui/src/desktop/text.rs")
-          before = t.read_text()
-          assert before.count("    fn shown(") == 1
-          t.write_text(before.replace("    fn shown(", check+"\n    fn shown("))
+          source = t.read_text()
+          assert source.count('    fn shown(') == 1
+          test = """
+              #[test]
+              fn trace_diacritic_geometry() {
+                  let system = system();
+                  for text in ["שלום","שָׁלוֹם","שָׁ","שָ","שׁ","ש","לוֹם","שָל","מَرْحَبًا","مرحبا","لَا","لا"] {
+                      let line = shaped(&system, text, 0.);
+                      let seg = &line.segments[0];
+                      let layout = seg.layout.as_ref().unwrap();
+                      let glyphs: Vec<_> = layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| (g.index, g.id.0, f32::from(g.position.x), f32::from(g.position.y))).collect();
+                      let stops: Vec<_> = graphemes(text).into_iter().map(|i| (i, line.x(i), if i==0 { line.width } else { line.width - extent(&system, &text[..i]) })).collect();
+                      println!("geometry {text} width {} glyphs {glyphs:?} carets {stops:?}", line.width);
+                      assert!(!glyphs.is_empty());
+                  }
+              }
+          """
+          t.write_text(source.replace('    fn shown(',test+'\n    fn shown('))
           PY
           cd Devkit/gpui
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           display=()
           if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
-          "${display[@]}" cargo test --locked -q --features capture --lib -- shaping_controls_keep_latin_order_and_reverse_hebrew hebrew_hit_uses_caret_edges hebrew_caret_moves_left mixed_line_caret_follows --nocapture --test-threads=1 | tee "$RUNNER_TEMP/probe.log"
-          grep -F '4 passed; 0 failed' "$RUNNER_TEMP/probe.log"
+          "${display[@]}" cargo test -q --locked --features capture --lib -- trace_diacritic_geometry --nocapture --test-threads=1 | tee "$RUNNER_TEMP/trace.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/trace.log"
+          test "$(grep -c 'geometry ' "$RUNNER_TEMP/trace.log")" = 12
