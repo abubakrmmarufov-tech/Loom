@@ -196,6 +196,39 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(several.text, "a\nb\nc\n\t")
     }
 
+    func testFilteredPastePreservesSelectionAndRedo() {
+        var edit = LoomTextEdit("hello world")
+        edit.replace(with: "!")
+        edit.revert()
+        edit.select(6..<11, reversed: true)
+
+        edit.replace(with: "\r\n")
+
+        XCTAssertEqual(edit.text, "hello world")
+        XCTAssertEqual(edit.anchor, 11)
+        XCTAssertEqual(edit.caret, 6)
+        XCTAssertEqual(edit.undoDepth, 0)
+        edit.redo()
+        XCTAssertEqual(edit.text, "hello world!")
+    }
+
+    func testFilteredMarkPreservesPreeditButEmptyMarkClearsIt() {
+        var edit = LoomTextEdit("abc")
+        edit.compose(1..<2)
+        let before = edit
+
+        edit.mark(with: "\r\n")
+        XCTAssertEqual(edit, before)
+
+        edit.mark(with: "")
+        XCTAssertEqual(edit.text, "ac")
+        XCTAssertNil(edit.marked)
+        XCTAssertEqual(edit.selection, 1..<1)
+        XCTAssertEqual(edit.undoDepth, 1)
+        edit.revert()
+        XCTAssertEqual(edit.text, "abc")
+    }
+
     func testUnicodeLineBreaksAreNormalizedInBothFieldModes() {
         var single = LoomTextEdit()
         single.replace(with: "a\u{85}b\u{2028}c\u{2029}d")

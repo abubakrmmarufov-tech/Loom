@@ -246,6 +246,7 @@ package enum LoomDate {
             let scale: Double = digits == 1 ? 10 : digits == 2 ? 100 : 1000
             fraction = Double(value) / scale
         }
+        guard zoneStart < bytes.count else { return .null }
         var offset = 0
         if bytes.count == zoneStart + 1 {
             guard bytes[zoneStart] == 90 else { return .null }

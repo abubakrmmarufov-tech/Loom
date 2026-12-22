@@ -521,7 +521,11 @@ public final class P3World {
 
     public func setTransform(_ body: Int32, position: V3, rotation: Quat) {
         guard isValid(body), p3Valid(position), p3Valid(rotation) else { return }
-        let q = simd_length(rotation.vector) > 1e-6 ? simd_normalize(rotation) : p3Identity
+        let requested = simd_length(rotation.vector) > 1e-6 ? simd_normalize(rotation) : p3Identity
+        let previous = sims[body].q.vector
+        let aligned = simd_dot(requested.vector, previous) < 0 ? -requested.vector : requested.vector
+        let turned = simd_length(aligned - previous) > 1e-6
+        let q = turned ? requested : Quat(vector: aligned)
         let c = position + rotate(q, sims[body].localCenter)
         let moved = sims[body].c != c || sims[body].q.vector != q.vector
         if moved { wakeDependents(of: body) }
@@ -529,6 +533,7 @@ public final class P3World {
         sims[body].q = q
         sims[body].c0 = c
         sims[body].q0 = q
+        if turned { resetHingeTurns(of: body) }
         updateBodyAABBs(body, force: true)
         if moved { wakeDependents(of: body) }
         if sims[body].type != .static { wake(body) }

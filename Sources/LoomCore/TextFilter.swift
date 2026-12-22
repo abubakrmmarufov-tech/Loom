@@ -2,7 +2,7 @@ import Foundation
 
 public enum LoomTextFilter {
     private static let lock = NSLock()
-    private static var compiled: [String: LoomRegex.Program?] = [:]
+    private static var compiled: [[UInt8]: LoomRegex.Program?] = [:]
     private static let capacity = 32
 
     public static func allows(_ pattern: String, _ replacement: String) -> Bool {
@@ -15,12 +15,14 @@ public enum LoomTextFilter {
     }
 
     private static func expression(_ pattern: String) -> LoomRegex.Program? {
+        guard pattern.utf8.count <= LoomRegex.patternLimit else { return nil }
+        let key = Array(pattern.utf8)
         lock.lock()
         defer { lock.unlock() }
-        if let cached = compiled[pattern] { return cached }
+        if let cached = compiled[key] { return cached }
         if compiled.count >= capacity { compiled.removeAll(keepingCapacity: true) }
         let program = LoomRegex.filter(pattern)
-        compiled[pattern] = program
+        compiled[key] = program
         return program
     }
 }

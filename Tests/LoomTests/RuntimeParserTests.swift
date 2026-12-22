@@ -75,6 +75,17 @@ final class RuntimeParserTests: XCTestCase {
         XCTAssertNil(LoomGIDPayload.decode("AAA=", count: Int.max))
     }
 
+    func testTextFilterKeepsDistinctUnicodePatternSpellings() {
+        for (first, second) in [("\u{00E9}", "e\u{0301}"), ("o\u{0308}", "\u{00F6}")] {
+            for _ in 0..<2 {
+                XCTAssertTrue(LoomTextFilter.allows(first, first))
+                XCTAssertTrue(LoomTextFilter.allows(second, second))
+                XCTAssertFalse(LoomTextFilter.allows(first, second))
+                XCTAssertFalse(LoomTextFilter.allows(second, first))
+            }
+        }
+    }
+
     func testTextFilterAcceptsOnlyCompleteRepeats() {
         XCTAssertTrue(LoomTextFilter.allows("ab|c", "abcab"))
         XCTAssertFalse(LoomTextFilter.allows("ab|c", "abca"))

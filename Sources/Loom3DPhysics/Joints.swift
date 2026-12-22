@@ -80,6 +80,11 @@ struct P3Joint {
     var IB = M3(0)
     var springSoft = P3Softness.rigid
     var soft = P3Softness.rigid
+
+    func allows(_ angle: Float) -> Bool {
+        let tolerance: Float = 1e-4
+        return !enableLimit || (lower - tolerance <= angle && angle <= upper + tolerance)
+    }
 }
 
 struct P3JointFrame {
@@ -218,10 +223,31 @@ extension P3World {
         return dot3(rotate(a.q, jt.localAxisA), pB - pA)
     }
 
-    @inline(__always) func twistAngle(_ jt: P3Joint, _ qA: Quat, _ qB: Quat) -> Float {
+    @inline(__always) func twist(_ jt: P3Joint, _ qA: Quat, _ qB: Quat) -> (sine: Float, cosine: Float) {
         let rel = qA.conjugate * qB * jt.refQ.conjugate
-        let s = dot3(rel.imag, jt.localAxisA)
-        return 2 * atan2(s, rel.real)
+        return (dot3(rel.imag, jt.localAxisA), rel.real)
+    }
+
+    @inline(__always) func twistAngle(_ jt: P3Joint, _ qA: Quat, _ qB: Quat) -> Float {
+        let half = twist(jt, qA, qB)
+        return 2 * atan2(half.sine, half.cosine)
+    }
+
+    func resetHingeTurns(of body: Int32) {
+        var index = sims[body].firstJoint
+        while index != -1 {
+            let joint = joints[index]
+            if joint.type == .hinge {
+                let half = twist(joint, sims[joint.bodyA].q, sims[joint.bodyB].q)
+                let isOpposite = half.cosine < 0 || (half.cosine == 0 && half.sine < 0)
+                let sign: Float = isOpposite ? -1 : 1
+                let shortAngle = 2 * atan2(sign * half.sine, sign * half.cosine)
+                let longAngle = 2 * atan2(-sign * half.sine, -sign * half.cosine)
+                let prefersLong = abs(shortAngle) > 1e-6 && !joint.allows(shortAngle) && joint.allows(longAngle)
+                if isOpposite != prefersLong { joints[index].refQ = Quat(vector: -joint.refQ.vector) }
+            }
+            index = joint.bodyA == body ? joint.nextA : joint.nextB
+        }
     }
 
     func prepareJoints(dt: Float, h: Float, soft: P3Softness) {

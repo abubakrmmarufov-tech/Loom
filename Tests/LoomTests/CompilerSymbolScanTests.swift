@@ -4,6 +4,131 @@ import LoomCore
 
 final class CompilerSymbolScanTests: XCTestCase {
 
+    func testHoverAndDefinitionFollowShadowedBindings() throws {
+        let source = """
+        state title: int = 1
+        component Badge(title: string) {
+            VStack {
+                Text(title + "/before")
+                VStack {
+                    let title =
+                        title + "/initializer"
+                    Text(title + "/inside")
+                }
+                Text(title + "/after")
+            }
+        }
+        VStack {
+            Badge(title: "parameter")
+            VStack {
+                let title = title + 1
+                Text(title)
+            }
+            Text(str(title))
+        }
+        """
+        let symbols = DocumentSymbols.scan(source)
+        XCTAssertEqual(symbols.locals.map(\.name), ["title", "title", "title"])
+        let text = source as NSString
+        let data = LoomCompletionData()
+        let identifierLength = "title".utf16.count
+        let nestedDeclaration = "title =\n"
+        for (reference, declaration, signature) in [
+            (#"title + "/before""#, "title: string", "let title: string"),
+            (#"title + "/initializer""#, "title: string", "let title: string"),
+            (#"title + "/inside""#, nestedDeclaration, "let title"),
+            (#"title + "/after""#, "title: string", "let title: string"),
+            ("title + 1", "title: int", "state title: int"),
+            ("title))", "title: int", "state title: int"),
+        ] {
+            let use = text.range(of: reference).location
+            let definition = text.range(of: declaration).location
+            let hover = try XCTUnwrap(LoomCompletion.documentation(source, at: use + 1, data: data), reference)
+            XCTAssertEqual(hover.range, NSRange(location: use, length: identifierLength), reference)
+            XCTAssertEqual(hover.doc.signature, signature, reference)
+            XCTAssertEqual(hover.doc.sourceLocation, .document(NSRange(location: definition, length: identifierLength)), reference)
+        }
+    }
+
+    func testHoverInIncompleteInitializerUsesOuterBinding() throws {
+        let source = """
+        state title: int = 1
+        VStack {
+            let title = title +
+            ¿
+        """
+        let text = source as NSString
+        let reference = text.range(of: "title +").location
+        let declaration = text.range(of: "title: int").location
+        let hover = try XCTUnwrap(LoomCompletion.documentation(source, at: reference + 1, data: LoomCompletionData()))
+        XCTAssertEqual(hover.doc.signature, "state title: int")
+        XCTAssertEqual(hover.doc.sourceLocation, .document(NSRange(location: declaration, length: "title".utf16.count)))
+    }
+
+    func testHoverIgnoresIdentifiersInComponentParameterDefaults() throws {
+        let source = """
+        state title: int = 1
+        component Badge(label: int = max(0, title), suffix) {
+            Text(str(title))
+        }
+        """
+        let symbols = DocumentSymbols.scan(source)
+        XCTAssertEqual(symbols.locals.map(\.name), ["label", "suffix"])
+        let text = source as NSString
+        let reference = text.range(of: "title))").location
+        let declaration = text.range(of: "title: int").location
+        let hover = try XCTUnwrap(LoomCompletion.documentation(source, at: reference + 1, data: LoomCompletionData()))
+        XCTAssertEqual(hover.doc.signature, "state title: int")
+        XCTAssertEqual(hover.doc.sourceLocation, .document(NSRange(location: declaration, length: "title".utf16.count)))
+    }
+
+    func testHoverInTypeAnnotationUsesTypeWithSameNamedLocal() throws {
+        let source = """
+        type Row { title: string }
+        enum Style { compact, regular }
+        state row: Row?
+        VStack {
+            let Row = 1
+            let Style = 2
+            let value: Row? = row
+            let style: Style? = nil
+            Text(str(Row))
+        }
+        """
+        let text = source as NSString
+        let data = LoomCompletionData()
+        for (name, signature) in [("Row", "type Row { title: string }"), ("Style", "enum Style { compact, regular }")] {
+            let reference = text.range(of: "\(name)? =", options: .backwards).location
+            let declaration = text.range(of: "\(name) {").location
+            let hover = try XCTUnwrap(LoomCompletion.documentation(source, at: reference + 1, data: data))
+            XCTAssertEqual(hover.doc.signature, signature)
+            XCTAssertEqual(hover.doc.sourceLocation, .document(NSRange(location: declaration, length: name.utf16.count)))
+        }
+        let valueReference = text.range(of: "Row))").location
+        let localDeclaration = text.range(of: "Row =").location
+        let valueHover = try XCTUnwrap(LoomCompletion.documentation(source, at: valueReference + 1, data: data))
+        XCTAssertEqual(valueHover.doc.signature, "let Row")
+        XCTAssertEqual(valueHover.doc.sourceLocation, .document(NSRange(location: localDeclaration, length: "Row".utf16.count)))
+    }
+
+    func testHoverFollowsActionVarAfterInitializer() throws {
+        let source = """
+        state total: int = 1
+        on increment() {
+            var total = total + 1
+            emit("changed", total)
+        }
+        """
+        let text = source as NSString
+        let data = LoomCompletionData()
+        for (reference, declaration) in [("total +", "total: int"), ("total)", "total =")] {
+            let use = text.range(of: reference).location
+            let definition = text.range(of: declaration).location
+            let hover = try XCTUnwrap(LoomCompletion.documentation(source, at: use + 1, data: data))
+            XCTAssertEqual(hover.doc.sourceLocation, .document(NSRange(location: definition, length: "total".utf16.count)))
+        }
+    }
+
     func testLocalVisibilityAcrossCompletedNestedSiblingAndOpenScopes() throws {
         let source = """
         state entries: [string] = ["A"]

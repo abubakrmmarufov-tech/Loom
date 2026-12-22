@@ -140,7 +140,7 @@ fn strip(bounds: Bounds<Pixels>, angle: f32, from: f32, to: f32) -> Option<Bound
     let (o, s) = (bounds.origin, bounds.size);
     let vertical = |a: f32, b: f32| Bounds::new(point(o.x, o.y + s.height * a), size(s.width, s.height * (b - a)));
     let across = |a: f32, b: f32| Bounds::new(point(o.x + s.width * a, o.y), size(s.width * (b - a), s.height));
-    match angle.rem_euclid(360.).round() as i32 {
+    match angle.rem_euclid(360.).round() as i32 % 360 {
         0 => Some(vertical(1. - to, 1. - from)),
         90 => Some(across(from, to)),
         180 => Some(vertical(from, to)),
@@ -453,6 +453,17 @@ mod tests {
                 let line = keep_thin(rect(0., row as f32 - 0.5, 100., 0.5), scale);
                 assert!(snapped(line.top(), scale) < snapped(next, scale), "covered at {row}, scale {scale}");
             }
+        }
+    }
+
+    #[test]
+    fn an_angle_just_below_zero_splits_colors_like_zero() {
+        let bounds = rect(10., 20., 100., 40.);
+        for (from, to) in [(0., 0.5), (0.5, 1.)] {
+            assert_eq!(
+                strip(bounds, -4.2632564e-14, from, to),
+                strip(bounds, 0., from, to)
+            );
         }
     }
 

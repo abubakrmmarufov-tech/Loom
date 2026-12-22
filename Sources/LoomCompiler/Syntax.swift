@@ -196,7 +196,7 @@ struct Lexer {
             switch chars[j] {
             case " ", "\t":
                 j += 1
-            case ")", ",", "]", "}", ";", "\n", "\r\n":
+            case ")", ",", "]", "}", ":", ";", "\n", "\r\n":
                 return true
             case "/" where j + 1 < chars.count:
                 if chars[j + 1] == "/" { return true }

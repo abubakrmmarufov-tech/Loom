@@ -327,8 +327,8 @@ private enum LoomLinkDetector {
     #if canImport(ObjectiveC)
     static let dataDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     #endif
-    static let tonRegex = try? NSRegularExpression(pattern: #"\b[a-zA-Z0-9.-]+\.ton\b"#)
-    static let tonConnectRegex = try? NSRegularExpression(pattern: #"\b(?:tg|tc)://\?[^\s]*[^\s.,;:!?)\]"'>]"#)
+    static let tonRegex = try? NSRegularExpression(pattern: #"\b[a-zA-Z0-9.-]+\.(?i:ton)\b"#)
+    static let tonConnectRegex = try? NSRegularExpression(pattern: #"\b(?i:tg|tc)://\?[^\s]*[^\s.,;:!?)\]"'>]"#)
     static let allowedSchemes: Set<String> = ["http", "https", "ftp", "tg", "mailto"]
     static let alphanumeric = CharacterSet.alphanumerics
 

@@ -159,8 +159,8 @@ public struct LoomFieldEditor: Equatable, Sendable {
 
     @discardableResult
     public mutating func setComposingText(_ raw: String, newCursorPosition: Int, session: UInt64? = nil) -> LoomFieldEditResult {
-        apply(session, commits: false) { editor in
-            editor.insert(raw, over: editor.edit.marked ?? editor.edit.selection, cursor: newCursorPosition) { edit, made, _ in
+        applyInput(raw, session: session, commits: false) { editor, insert in
+            editor.insert(insert, over: editor.edit.marked ?? editor.edit.selection, cursor: newCursorPosition) { edit, made, _ in
                 if edit.marked == nil, made.isEmpty { edit.replace(with: "") } else { edit.mark(with: made) }
             }
         }
@@ -168,8 +168,8 @@ public struct LoomFieldEditor: Equatable, Sendable {
 
     @discardableResult
     public mutating func commitText(_ raw: String, newCursorPosition: Int, session: UInt64? = nil) -> LoomFieldEditResult {
-        apply(session, commits: true) { editor in
-            editor.insert(raw, over: editor.edit.marked ?? editor.edit.selection, cursor: newCursorPosition) { edit, made, _ in edit.replace(with: made) }
+        applyInput(raw, session: session, commits: true) { editor, insert in
+            editor.insert(insert, over: editor.edit.marked ?? editor.edit.selection, cursor: newCursorPosition) { edit, made, _ in edit.replace(with: made) }
         }
     }
 
@@ -180,9 +180,9 @@ public struct LoomFieldEditor: Equatable, Sendable {
 
     @discardableResult
     public mutating func replaceText(utf16Start: Int, utf16End: Int, text raw: String, newCursorPosition: Int, session: UInt64? = nil) -> LoomFieldEditResult {
-        apply(session, commits: true) { editor in
+        applyInput(raw, session: session, commits: true) { editor, insert in
             editor.edit.unmark()
-            editor.insert(raw, over: editor.span(utf16Start, utf16End), cursor: newCursorPosition) { edit, made, range in edit.replace(range, with: made) }
+            editor.insert(insert, over: editor.span(utf16Start, utf16End), cursor: newCursorPosition) { edit, made, range in edit.replace(range, with: made) }
         }
     }
 
@@ -260,8 +260,14 @@ public struct LoomFieldEditor: Equatable, Sendable {
                                    markedChanged: edit.marked != old.marked, committed: commits && recordCommit())
     }
 
-    private mutating func insert(_ raw: String, over range: Range<Int>, cursor: Int, _ change: (inout LoomTextEdit, String, Range<Int>) -> Void) {
-        let made = edit.fitted(edit.clean(raw), range)
+    private mutating func applyInput(_ raw: String, session: UInt64?, commits: Bool, _ change: (inout Self, String) -> Void) -> LoomFieldEditResult {
+        guard accept(session) else { return LoomFieldEditResult(rejected: true) }
+        guard let insert = edit.normalizedInput(raw) else { return LoomFieldEditResult() }
+        return apply(commits: commits) { change(&$0, insert) }
+    }
+
+    private mutating func insert(_ insert: String, over range: Range<Int>, cursor: Int, _ change: (inout LoomTextEdit, String, Range<Int>) -> Void) {
+        let made = edit.fitted(insert, range)
         change(&edit, made, range)
         let start = range.lowerBound, end = start + made.utf16.count
         guard cursor != 1 else { return edit.place(end) }

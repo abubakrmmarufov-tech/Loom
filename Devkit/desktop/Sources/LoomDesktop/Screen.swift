@@ -171,6 +171,7 @@ final class Screen: LoomRuntimeDelegate {
             guard appeared || measured else { break }
             root = session.layout(in: size)
         }
+        if let e = drag, e.kind == .colorPicker, (e.parent == nil && e !== root) || e.style.disabled || isBusy(e) { drag = nil }
         if let pointer, session.rowGeneration != rowGeneration { hover(pointer) }
         if let selection = painter.selection {
             let e = selection.element
@@ -267,6 +268,7 @@ final class Screen: LoomRuntimeDelegate {
     static func interactive(_ e: Element) -> Bool {
         let s = e.style
         if Field.takes(e) { return !s.disabled }
+        if e.kind == .colorPicker { return true }
         if s.disabled && s.onTap == nil { return false }
         switch e.kind {
         case .toggle, .slider: return s.binding != nil || s.onTap != nil || s.onChange != nil
@@ -483,6 +485,11 @@ final class Screen: LoomRuntimeDelegate {
             focus(nil)
             return
         }
+        if e.kind == .colorPicker {
+            guard !e.style.disabled else { return }
+            drag = e
+            return change(e, .string(ColorPicker.of(e).press(local, in: e.frame.size)))
+        }
         painter.pressed = e
         if Field.takes(e) || [.slider, .stepSlider, .segments, .toggle].contains(e.kind) { gesture = nil }
         if Field.takes(e) {
@@ -536,6 +543,10 @@ final class Screen: LoomRuntimeDelegate {
             return child.up(child.local(p), button: button, clicks: clicks, modifiers: modifiers)
         }
         cancelLongPress()
+        if let e = drag, e.kind == .colorPicker {
+            drag = nil
+            return change(e, .string(ColorPicker.of(e).hex))
+        }
         selecting = false
         selectingText = false
         drag = nil
@@ -660,6 +671,10 @@ final class Screen: LoomRuntimeDelegate {
     private func slide(_ e: Element, _ p: CGPoint) {
         guard !e.style.disabled else { return }
         guard let local = window(e).inverse?.apply(p) else { return }
+        if e.kind == .colorPicker {
+            if let color = ColorPicker.of(e).drag(to: local, in: e.frame.size) { change(e, .string(color)) }
+            return
+        }
         let s = e.style
         let raw = s.vertical ? 1 - Double(local.y / max(1, e.frame.height)) : Double((local.x - s.padding.leading - 8) / max(1, e.frame.width - s.padding.horizontal - 16))
         let f = max(0, min(1, raw))

@@ -45,10 +45,15 @@ final class VectorTableTests: XCTestCase {
     func testScalingComesFromTheRootElement() {
         XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg width=\"4\" height=\"4\"></svg>"), .vector)
         XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg data-loom-scaling=\"raster\" width=\"4\"></svg>"), .raster)
+        XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg data-loom-scaling='raster' width=\"4\"></svg>"), .raster)
+        XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg data-loom-scaling = \"raster\" width=\"4\"></svg>"), .raster)
+        XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg width='a \" b' data-loom-scaling='raster'></svg>"), .raster)
+        XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg data-loom-scaling-extra=\"raster\"></svg>"), .vector)
         XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg data-loom-scaling=\"vector\"><g data-loom-scaling=\"raster\"/></svg>"), .vector)
         XCTAssertEqual(LoomVectorTable.scaling(ofSVG: "<svg width=\"4\"><g data-loom-scaling=\"raster\"/></svg>"), .vector)
         XCTAssertNil(LoomVectorTable.scaling(ofSVG: "<svg data-loom-scaling=\"bitmap\"></svg>"))
         XCTAssertNil(LoomVectorTable.scaling(ofSVG: "<svg data-loom-scaling=\"raster></svg>"))
+        XCTAssertNil(LoomVectorTable.scaling(ofSVG: "<svg data-loom-scaling = 'bitmap'></svg>"))
     }
 
     func testTableDecodesEachVectorOnce() throws {

@@ -133,14 +133,19 @@ def peer_preview(text):
 
 
 def closure(root, screens):
-    found, queue = {}, [root / folder / f"{name}.loom" for name, folder in screens.items()]
+    found = {}
+    queue = [(root / folder, pathlib.PurePosixPath(f"{name}.loom")) for name, folder in screens.items()]
     while queue:
-        file = queue.pop()
-        if file.name in found:
+        folder, path = queue.pop()
+        name = path.as_posix()
+        if name in found:
             continue
-        text = file.read_text(encoding="utf-8")
-        found[file.name] = text
-        queue += [file.parent / part for part in re.findall(r'^import .*?"\./([\w.-]+)"', text, re.M)]
+        text = (folder / path).read_text(encoding="utf-8")
+        found[name] = text
+        for value in re.findall(r'^import .*?"\./([\w.-]+(?:/[\w.-]+)*)"', text, re.M):
+            module = pathlib.PurePosixPath(value)
+            if module.name and ".." not in module.parts:
+                queue.append((folder, path.parent / module))
     for name, folder in screens.items():
         mock = root / folder / f"{name}.mock.json"
         if mock.exists():
@@ -250,7 +255,9 @@ def main():
     fixtures = output / "fixtures"
     fixtures.mkdir(parents=True, exist_ok=True)
     for name, text in screens.items():
-        (fixtures / name).write_text(text, encoding="utf-8")
+        target = fixtures / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
     assets = output / "assets"
     prelude = fresh(assets / "prelude")
     resources = root / RESOURCES
@@ -290,4 +297,5 @@ def main():
     print(f"{len(screens)} screen files, {len(index)} icons, {len(kept)} strings; no drawing for: {', '.join(missing) or 'none'}")
 
 
-main()
+if __name__ == "__main__":
+    main()

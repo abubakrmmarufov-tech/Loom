@@ -45,15 +45,51 @@ public final class LoomVectorTable {
     public static func scaling(ofSVG text: String) -> Scaling? {
         let bytes = Array(text.utf8)
         guard let range = rootSVGTag(in: bytes) else { return .vector }
-        let tag = String(decoding: bytes[range], as: UTF8.self)
-        guard let attribute = tag.range(of: scalingAttribute + "=\"") else { return .vector }
-        let rest = tag[attribute.upperBound...]
-        guard let end = rest.firstIndex(of: "\"") else { return nil }
-        switch rest[..<end] {
-        case "vector": return .vector
-        case "raster": return .raster
-        default: return nil
+        switch scalingAttribute(in: bytes, within: range) {
+        case .missing: return .vector
+        case .invalid: return nil
+        case let .value(scaling): return scaling
         }
+    }
+
+    private enum ScalingAttribute {
+        case missing
+        case invalid
+        case value(Scaling)
+    }
+
+    private static func scalingAttribute(in bytes: [UInt8], within range: Range<Int>) -> ScalingAttribute {
+        let wanted = Array(scalingAttribute.utf8)
+        var cursor = range.lowerBound
+        while cursor < range.upperBound {
+            while cursor < range.upperBound, xmlWhitespace(bytes[cursor]) { cursor += 1 }
+            guard cursor < range.upperBound else { break }
+            if bytes[cursor] == 47 {
+                cursor += 1
+                continue
+            }
+            let nameStart = cursor
+            while cursor < range.upperBound, !xmlWhitespace(bytes[cursor]), bytes[cursor] != 61, bytes[cursor] != 47 { cursor += 1 }
+            let nameEnd = cursor
+            while cursor < range.upperBound, xmlWhitespace(bytes[cursor]) { cursor += 1 }
+            guard cursor < range.upperBound, bytes[cursor] == 61 else { continue }
+            cursor += 1
+            while cursor < range.upperBound, xmlWhitespace(bytes[cursor]) { cursor += 1 }
+            guard cursor < range.upperBound, bytes[cursor] == 34 || bytes[cursor] == 39 else { continue }
+            let quote = bytes[cursor]
+            cursor += 1
+            let valueStart = cursor
+            while cursor < range.upperBound, bytes[cursor] != quote { cursor += 1 }
+            guard cursor < range.upperBound else { return bytes[nameStart..<nameEnd].elementsEqual(wanted) ? .invalid : .missing }
+            let valueEnd = cursor
+            cursor += 1
+            if bytes[nameStart..<nameEnd].elementsEqual(wanted) {
+                if bytes[valueStart..<valueEnd].elementsEqual(Array("vector".utf8)) { return .value(.vector) }
+                if bytes[valueStart..<valueEnd].elementsEqual(Array("raster".utf8)) { return .value(.raster) }
+                return .invalid
+            }
+        }
+        return .missing
     }
 
     private static func rootSVGTag(in bytes: [UInt8]) -> Range<Int>? {

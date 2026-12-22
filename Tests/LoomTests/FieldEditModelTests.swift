@@ -148,6 +148,42 @@ final class FieldEditModelTests: XCTestCase {
         XCTAssertEqual(multi.utf16Selection, LoomUTF16Range(start: 11, end: 11))
     }
 
+    func testFilteredIMEInputPreservesSelectionUntilExplicitDeletion() {
+        var editor = LoomFieldEditor(text: "hello world", sessionID: 1)
+        editor.setSelection(utf16Start: 11, utf16End: 6, session: 1)
+        let before = editor
+
+        XCTAssertEqual(editor.commitText("\r\n", newCursorPosition: 0, session: 1), LoomFieldEditResult())
+        XCTAssertEqual(editor.replaceText(utf16Start: 6, utf16End: 11, text: "\r\n", newCursorPosition: 0, session: 1), LoomFieldEditResult())
+        XCTAssertEqual(editor, before)
+
+        editor.replaceText(utf16Start: 6, utf16End: 11, text: "", newCursorPosition: 1, session: 1)
+        XCTAssertEqual(editor.text, "hello ")
+        XCTAssertEqual(editor.edit.caret, 6)
+        XCTAssertEqual(editor.edit.undoDepth, 1)
+        editor.revert()
+        XCTAssertEqual(editor.text, before.text)
+        XCTAssertEqual(editor.edit.anchor, 11)
+        XCTAssertEqual(editor.edit.caret, 6)
+    }
+
+    func testFilteredIMEInputKeepsPreeditUntilExplicitEmptyCommit() {
+        var editor = LoomFieldEditor(text: "abc", sessionID: 1)
+        editor.setComposingRegion(utf16Start: 1, utf16End: 2, session: 1)
+        let before = editor
+
+        XCTAssertEqual(editor.setComposingText("\r\n", newCursorPosition: 0, session: 1), LoomFieldEditResult())
+        XCTAssertEqual(editor.commitText("\r\n", newCursorPosition: 0, session: 1), LoomFieldEditResult())
+        XCTAssertEqual(editor.replaceText(utf16Start: 1, utf16End: 2, text: "\r\n", newCursorPosition: 0, session: 1), LoomFieldEditResult())
+        XCTAssertEqual(editor, before)
+
+        XCTAssertTrue(editor.commitText("", newCursorPosition: 1, session: 1).committed)
+        XCTAssertEqual(editor.text, "ac")
+        XCTAssertNil(editor.marked)
+        editor.revert()
+        XCTAssertEqual(editor.text, before.text)
+    }
+
     func testSurroundingTextQueriesDoNotSplitSurrogates() {
         var editor = LoomFieldEditor(text: "a😀b😀c", sessionID: 6)
         _ = editor.setSelection(utf16Start: 3, utf16End: 4, session: 6)

@@ -73,6 +73,14 @@ final class LinkScannerTests: XCTestCase {
         for (text, expected) in cases { XCTAssertEqual(scanned(text), expected, text) }
     }
 
+    func testMixedCaseTONLinksKeepTheirSpellingAndRanges() {
+        let links = ["MyWallet.ToN", "TG://?id=AbC", "tC://?domain=Alice"]
+        let text = "🌍 " + links.joined(separator: ", ") + "."
+        let found = detectedTextLinks(in: text).sorted { $0.range.location < $1.range.location }
+        XCTAssertEqual(found.map(\.text), links)
+        XCTAssertEqual(found.map(\.range), links.map { (text as NSString).range(of: $0) })
+    }
+
     func testMailAddressesAreLinked() {
         let cases: [(String, [String])] = [
             ("write to first.last+tag@mail.example.com.", ["first.last+tag@mail.example.com"]),

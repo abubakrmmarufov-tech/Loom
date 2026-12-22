@@ -94,6 +94,7 @@ struct DocumentSymbols {
         let range: NSRange
         let scopeStart: Int
         var scopeEnd: Int
+        var declaration: (tokenIndex: Int, isAction: Bool)? = nil
     }
 
     struct BraceFrame {
@@ -230,6 +231,7 @@ struct DocumentSymbols {
                         var k = openIdx + 1
                         while k < closeIdx {
                             if case let .ident(p) = tokens[k].kind {
+                                let pRange = tokenRange(tokens[k])
                                 var pType: String?
                                 if k + 1 < closeIdx && tokens[k + 1].kind == .symbol(":") {
                                     let (t, nextK) = readTypeString(from: k + 2)
@@ -238,7 +240,10 @@ struct DocumentSymbols {
                                 } else {
                                     k += 1
                                 }
-                                pendingParams.append((p, pType, tokenRange(tokens[min(k, closeIdx)])))
+                                if k < closeIdx && tokens[k].kind == .symbol("=") {
+                                    k = LoomTokenScan.readDefaultValue(in: tokens, from: k + 1, source: ns).nextIndex
+                                }
+                                pendingParams.append((p, pType, pRange))
                                 while k < closeIdx && tokens[k].kind != .symbol(",") { k += 1 }
                             }
                             k += 1
@@ -491,8 +496,9 @@ struct DocumentSymbols {
 
             if !atTop, (tok.kind == .ident("let") || tok.kind == .ident("var")),
                i + 1 < tokens.count, case let .ident(name) = tokens[i + 1].kind {
-                let frameStart = openFrames.last?.startOffset ?? 0
-                locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[i + 1]), scopeStart: frameStart, scopeEnd: ns.length))
+                let frame = openFrames.last
+                locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[i + 1]), scopeStart: frame?.startOffset ?? 0, scopeEnd: ns.length,
+                                        declaration: (i, frame?.scope == .action)))
                 i += 2
                 continue
             }
@@ -623,6 +629,36 @@ struct DocumentSymbols {
 
     func localsInScope(at offset: Int) -> [LocalInfo] {
         locals.filter { $0.scopeStart <= offset && offset <= $0.scopeEnd && $0.range.location <= offset }
+    }
+
+    func localForDocumentation(named name: String, at offset: Int) -> LocalInfo? {
+        var parser: Parser?
+        for local in localsInScope(at: offset).reversed() where local.name == name {
+            guard let declaration = local.declaration, offset >= NSMaxRange(local.range) else { return local }
+            var probe = parser ?? localDeclarationParser()
+            parser = probe
+            probe.p = declaration.tokenIndex
+            if declaration.isAction {
+                _ = try? probe.statement()
+            } else {
+                _ = try? probe.view()
+            }
+            if offset >= probe.loc.offset { return local }
+        }
+        return nil
+    }
+
+    private func localDeclarationParser() -> Parser {
+        var parser = Parser(tokens)
+        if let last = tokens.last, last.kind != .eof {
+            var end = last.loc
+            end.offset = last.end
+            parser.tokens.append(Token(kind: .eof, loc: end, end: end.offset))
+        }
+        parser.imports = importedLibraries
+        parser.moduleAliases = Set(moduleAliases.keys)
+        parser.enumNames = Set(enums.keys)
+        return parser
     }
 
     func hasLocalOrState(named name: String, at offset: Int) -> Bool {

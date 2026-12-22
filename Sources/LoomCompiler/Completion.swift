@@ -1167,17 +1167,18 @@ extension LoomCompletion {
         if let docFn = symbols.functions.first(where: { $0.name == word }) {
             return (wordRange, symbols.functionDoc(docFn))
         }
+        let namedType = symbols.typeDoc(word) ?? symbols.enumDoc(word)
+        if let namedType, symbols.scope(at: wordStart) == .typeAnnotation {
+            return (wordRange, namedType)
+        }
+        if let local = symbols.localForDocumentation(named: word, at: wordStart) {
+            return (wordRange, symbols.localDoc(local))
+        }
         if let docState = symbols.states.first(where: { $0.name == word }) {
             return (wordRange, symbols.stateDoc(docState))
         }
-        if let typeDoc = symbols.typeDoc(word) {
-            return (wordRange, typeDoc)
-        }
-        if let enumDoc = symbols.enumDoc(word) {
-            return (wordRange, enumDoc)
-        }
-        if let local = symbols.localsInScope(at: wordStart).first(where: { $0.name == word }) {
-            return (wordRange, symbols.localDoc(local))
+        if let namedType {
+            return (wordRange, namedType)
         }
         if let handler = symbols.handlers.first(where: { $0.name == word }) {
             return (wordRange, symbols.handlerDoc(handler))

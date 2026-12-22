@@ -706,7 +706,7 @@ final class LanguageFeaturesTests: XCTestCase {
             XCTAssertEqual(runtime.value(of: "result"), .string(String(decoding: bytes, as: UTF8.self)))
         }
         let prefix = Data(repeating: 65, count: 3072).base64EncodedString()
-        for suffix in ["A", "A===", "AA=A", "AA!A"] {
+        for suffix in ["A", "A===", "AA=A", "AA!A", "AB==", "AAB="] {
             XCTAssertTrue(runtime.handle("decode", [.string(prefix + suffix)]))
             XCTAssertEqual(runtime.value(of: "result"), .null)
         }

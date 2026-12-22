@@ -26,7 +26,7 @@ final class AssetMetadataTests: XCTestCase {
     }
 
     func testRejectsInvalidScalarAndBase64Fields() {
-        for text in ["AAA", "====", "AA=A", "AAAA====", "AA\nA", "AA_Z", "Z☃="] {
+        for text in ["AAA", "====", "AA=A", "AAAA====", "AA\nA", "AA_Z", "Z☃=", "AB==", "AAB="] {
             XCTAssertThrowsError(try LoomAssetMetadataDecoder.decode(Data.self, from: .string(text)), text)
         }
         for value: LoomAssetValue in [.int(256), .int(-1), .double(0.5), .double(.infinity), .bool(true), .string("1")] {
