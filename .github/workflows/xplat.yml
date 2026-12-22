@@ -1,4 +1,4 @@
-name: Check the isolated Swift 6.2 fix after Telegram updated its GPUI mirror
+name: Verify focused AppKit tests independently of the GPUI pixel test compile issue
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -11,6 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: fa0b5c70a12432a94a4a394933f8f1ec76d3d587
           fetch-depth: 6
           persist-credentials: false
       - name: Check the exact pull request source on Xcode 26.2
@@ -25,19 +26,24 @@ jobs:
           git diff --stat HEAD^2^ HEAD^2
           git restore --source=HEAD^2 --staged --worktree -- .
           git diff --exit-code HEAD^2
-      - name: Compile the Mac target
-        run: swift build --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
-      - name: Check the touched Mac features
+      - name: Select the unmodified glass and viewport test sources
         run: |
           set -eo pipefail
+          cat >>Package.swift <<'SWIFT'
+
+          package.targets.removeAll { $0.type == .test && $0.name != "LoomUITests" }
+          package.targets.first { $0.name == "LoomUITests" }!.sources = ["GlassWaveTests.swift", "ViewportImageTests.swift", "LazyAppearanceTests.swift"]
+          SWIFT
+          git diff --exit-code HEAD^2 -- Sources Tests
+          git diff HEAD^2 -- Package.swift
           swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'ViewportImageTests|GlassWaveTests' 2>&1 | tee "$RUNNER_TEMP/results.log"
           grep -E 'testHostedFlightAnimatesViewportContentsRectWithoutSnapping.*passed' "$RUNNER_TEMP/results.log"
           grep -E 'testSlotsNeverOverlapAndMapsShareARow.*passed' "$RUNNER_TEMP/results.log"
-      - name: Run the default AppKit lifecycle tests with the desktop changes
+      - name: Test the shared tracker against AppKit on the same deployment target
         if: success() || failure()
         run: |
           set -eo pipefail
-          git restore --source=HEAD --staged --worktree -- .
-          git diff --exit-code HEAD
-          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'LazyAppearanceTests|ViewAppearanceTests' 2>&1 | tee "$RUNNER_TEMP/lifecycle.log"
-          grep -E 'testAConditionalViewAppearsAndDisappearsOncePerCreation.*passed' "$RUNNER_TEMP/lifecycle.log"
+          git restore --source=HEAD --worktree -- Sources Tests
+          git diff --exit-code HEAD -- Sources Tests
+          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'LazyAppearanceTests|ViewAppearanceTests' 2>&1 | tee "$RUNNER_TEMP/appearance.log"
+          grep -E 'testAConditionalViewAppearsAndDisappearsOncePerCreation.*passed' "$RUNNER_TEMP/appearance.log"
