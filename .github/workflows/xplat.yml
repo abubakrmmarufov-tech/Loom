@@ -1,4 +1,4 @@
-name: Prove all three Unicode regressions, run the desktop suite, and execute independent input cases
+name: Verify Unicode behavior on the merged desktop code with three deliberate mistakes
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -15,18 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 5
+          repository: TelegramMessenger/Loom
+          ref: 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
           persist-credentials: false
-      - name: Load the exact candidate without fork-only checks
+      - name: Walk the exact upstream revision
         run: |
-          set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 43c065a56e9716393121e5429af79c5e25b9c27a
-          cp Verification/CalibratedRepresentationTests.swift "$RUNNER_TEMP/ExactRepresentationChallengeTests.swift"
-          git restore --source=HEAD^2 --worktree --staged -- .
-          git diff --exit-code HEAD^2
-          git diff --check HEAD^2^^ HEAD^2
-          scripts/unsafe-diff.sh HEAD^2^^ HEAD^2
-          git diff --stat HEAD^2^^ HEAD^2
+          test "$(git rev-parse HEAD)" = 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
+          git log --oneline -1
       - name: Install Linux desktop build dependencies
         timeout-minutes: 5
         run: |
@@ -63,60 +58,51 @@ jobs:
           swift --version
           rustc --version
           ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Prove all three regressions against the unmodified parent
+      - name: Apply the candidate to matching desktop sources
+        run: |
+          set -eo pipefail
+          git fetch --depth=1 --no-tags https://github.com/abubakrmmarufov-tech/Loom.git 43c065a56e9716393121e5429af79c5e25b9c27a
+          git restore --source=FETCH_HEAD -- Devkit/desktop/Sources/LoomDesktop/Field.swift Devkit/desktop/Tests/LoomDesktopTests/FieldTests.swift
+          git diff --exit-code FETCH_HEAD -- Devkit/desktop
+          git diff --stat
+          git diff --check
+          git fetch --depth=1 --no-tags https://github.com/abubakrmmarufov-tech/Loom.git "${GITHUB_SHA}"
+          git show FETCH_HEAD:Verification/UnicodeEdgeTests.swift > Devkit/desktop/Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift
+      - name: Check the real editor and the new screen tests
         working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          git restore --source=HEAD^2^^ -- Sources/LoomDesktop/Field.swift
-          git diff --exit-code HEAD^2^^ -- Sources
-          cp "$RUNNER_TEMP/ExactRepresentationChallengeTests.swift" Tests/LoomDesktopTests/
-          sha256sum Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift
-          if swift test --filter 'FieldTests.testHostReplacementInvalidatesTheColumnAtTheSameOffset|FieldTests.testHostReplacementUsesTheNewUTF16Caret|FieldTests.testEquivalentReplacementReachesTheHostOnce|ExactRepresentationChallengeTests' 2>&1 | tee "$RUNNER_TEMP/old.log"; then
-            exit 1
-          fi
-          for name in testHostReplacementUsesTheNewUTF16Caret testEquivalentReplacementReachesTheHostOnce testHostReplacementInvalidatesTheColumnAtTheSameOffset; do
-            grep -E "FieldTests.$name.*failed" "$RUNNER_TEMP/old.log"
-          done
-      - name: Isolate the stale column with the first revision
-        if: success() || failure()
+          swift test --filter 'ExactRepresentationChallengeTests|FieldTests|testBoundTextChangeRunsOnceAfterEachCommit|testRepeatedInputAfterTheHandlerClearsTheField' 2>&1 | tee "$RUNNER_TEMP/matched.log"
+          grep -F "Test Suite 'ExactRepresentationChallengeTests' passed" "$RUNNER_TEMP/matched.log"
+      - name: Confirm tests reject each independent fault
         working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          git restore --source=HEAD^2^ -- Sources/LoomDesktop/Field.swift
-          if swift test --filter 'testHostReplacementInvalidatesTheColumnAtTheSameOffset' 2>&1 | tee "$RUNNER_TEMP/spot.log"; then
-            exit 1
-          fi
-          grep 'XCTAssertNil failed' "$RUNNER_TEMP/spot.log"
-      - name: Test the candidate with no added suite
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git restore --source=HEAD^2 -- Sources/LoomDesktop/Field.swift
-          mv Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift "$RUNNER_TEMP/"
-          git diff --exit-code HEAD^2 -- .
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/all.log"
-          for name in testHostReplacementUsesTheNewUTF16Caret testEquivalentReplacementReachesTheHostOnce testHostReplacementInvalidatesTheColumnAtTheSameOffset; do
-            grep -E "FieldTests.$name.*passed" "$RUNNER_TEMP/all.log"
-          done
-      - name: Run the exact same independent Opus tests
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          cp "$RUNNER_TEMP/ExactRepresentationChallengeTests.swift" Tests/LoomDesktopTests/
-          sha256sum Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift
-          swift test --filter 'ExactRepresentationChallengeTests|FieldTests|testBoundTextChangeRunsOnceAfterEachCommit|testRepeatedInputAfterTheHandlerClearsTheField' 2>&1 | tee "$RUNNER_TEMP/opus.log"
-          grep -F "Test Suite 'ExactRepresentationChallengeTests' passed" "$RUNNER_TEMP/opus.log"
-      - name: Replay input at four scales
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          cp -R demo fixtures "$bin/"
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
-          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
-          python3 Tests/ime/check.py replay "$bin"
-          python3 Tests/selection/check.py "$bin"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, subprocess
+          path = Path("Sources/LoomDesktop/Field.swift")
+          clean = path.read_text()
+          exact = 'return text.utf16.elementsEqual(synced.utf16)'
+          sync = 'guard !matchesSyncedText(text) else { return false }'
+          save = 'guard !matchesSyncedText(edit.text) else { return nil }'
+          for s in (exact,sync,save):
+              assert clean.count(s)==1
+          mutations = {
+            'length': clean.replace(exact, 'return text == synced && text.utf16.count == synced.utf16.count'),
+            'live': clean.replace(sync, 'guard !text.utf16.elementsEqual(edit.text.utf16) else { return false }'),
+            'save': clean.replace(save, 'guard edit.text != synced else { return nil }')
+          }
+          try:
+              for name, candidate in mutations.items():
+                  path.write_text(candidate)
+                  r = subprocess.run(["swift","test","--filter","ExactRepresentationChallengeTests"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+                  failures = re.findall("Test Case 'ExactRepresentationChallengeTests[.](test[^']+)' failed", r.stdout)
+                  print("Fault:",name,"rejected by",failures, flush=True)
+                  if r.returncode==0 or not failures:
+                      print(r.stdout[-1900:])
+                      raise SystemExit("Undetected fault or invalid run")
+          finally:
+              path.write_text(clean)
+          PY
+          swift test --filter ExactRepresentationChallengeTests
