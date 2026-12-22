@@ -1,84 +1,101 @@
-name: Run the resampling test, revert only the fixture, and restore it in Swift 6.2
+name: Recheck the six merged changes and the eighteen Opus tests
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 jobs:
-  resample:
-    runs-on: macos-26-intel
-    timeout-minutes: 47
+  desktop:
     strategy:
       fail-fast: false
       matrix:
-        xcode: ["26.2"]
-    env:
-      XCODE: ${{ matrix.xcode }}
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e39ee73281605101be849cdf12fce4724b11d33d
-          fetch-depth: 6
+          repository: TelegramMessenger/Loom
+          ref: 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
           persist-credentials: false
-      - name: Verify the isolated test change
+      - name: Walk the exact upstream revision
         run: |
-          set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 42f6a9ae5352457fc854c39713323cf8184aa813
-          git diff --check HEAD^2^ HEAD^2
-          scripts/unsafe-diff.sh HEAD^2^ HEAD^2
-          git diff HEAD^2^ HEAD^2
-          sudo xcode-select --switch "/Applications/Xcode_${XCODE}.app"
-          xcodebuild -version
-          swift --version
-          git restore --source=HEAD^2 --staged --worktree -- .
-          git diff --exit-code HEAD^2
-      - name: Select only the existing audio target and run the actual test
+          test "$(git rev-parse HEAD)" = 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
+          git log --oneline -1
+      - name: Install Linux desktop build dependencies
+        timeout-minutes: 5
         run: |
-          set -eo pipefail
-          git diff --exit-code HEAD^2
-          if [[ "$XCODE" == "26.2" ]]; then
-            git restore --source=HEAD --staged --worktree -- Sources/LoomUI
-            git diff --stat HEAD^2
-          fi
-          git diff --exit-code HEAD^2 -- Tests
-          cat >> Package.swift <<'SWIFT'
-
-          package.targets.removeAll { $0.type == .test && $0.name != "LoomAudioTests" }
-          package.targets.first { $0.name == "LoomAudioTests" }!.sources = ["AudioMemoryTests.swift"]
-          SWIFT
-          git diff HEAD^2 -- Package.swift
-          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'AudioMemoryTests.testResampledClipStreamsAtEngineRate' 2>&1 | tee "$RUNNER_TEMP/fixture.log"
-          grep -E 'testResampledClipStreamsAtEngineRate.*passed' "$RUNNER_TEMP/fixture.log"
-      - name: Confirm the original compiler failure on the same Swift 6.2 runner
-        if: success() && matrix.xcode == '26.2'
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - uses: actions/cache/restore@v4
+        id: gpui
+        with:
+          path: Devkit/gpui/target/release/libloom_gpui.*
+          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
+      - name: Build native GPUI library
+        if: steps.gpui.outputs.cache-hit != 'true'
+        working-directory: Devkit/gpui
         run: |
-          set -eo pipefail
-          git restore --source=HEAD^2^ --staged --worktree -- Tests/LoomAudioTests/AudioMemoryTests.swift
-          if swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'AudioMemoryTests.testResampledClipStreamsAtEngineRate' >"$RUNNER_TEMP/upstream.log" 2>&1; then
-            echo "Unexpected success on original code"
-            exit 1
-          fi
-          grep -F "AudioMemoryTests.swift:124:13: error: the compiler is unable to type-check" "$RUNNER_TEMP/upstream.log"
-          git restore --source=HEAD^2 --staged --worktree -- Tests/LoomAudioTests/AudioMemoryTests.swift
-          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'AudioMemoryTests.testResampledClipStreamsAtEngineRate'
-      - name: Measure the sensitivity of the existing assertions to incorrect phase math
-        run: |
-          set -eo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("Tests/LoomAudioTests/AudioMemoryTests.swift")
-          s = p.read_text()
-          old = "Double.pi * 441 / Double(rate)"
-          assert s.count(old) == 1
-          p.write_text(s.replace(old, "Double.pi * 441 / Double(rate - 1)"))
-          PY
-          git diff HEAD^2 -- Tests/LoomAudioTests
-          if swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'AudioMemoryTests.testResampledClipStreamsAtEngineRate' >"$RUNNER_TEMP/mutation.log" 2>&1; then
-            grep -E 'testResampledClipStreamsAtEngineRate.*passed' "$RUNNER_TEMP/mutation.log"
-            echo "The original audio assertions missed the altered sample rate"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
           else
-            grep -E 'AudioMemoryTests.swift:.*XCTAssert.*failed' "$RUNNER_TEMP/mutation.log"
-            echo "The original audio assertions caught the altered sample rate"
+            link='link-arg=-Wl,-soname,libloom_gpui.so'
           fi
-          git restore --source=HEAD^2 --staged --worktree -- Tests/LoomAudioTests/AudioMemoryTests.swift
-          git diff --exit-code HEAD^2 -- Tests
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
+      - uses: actions/cache/save@v4
+        if: steps.gpui.outputs.cache-hit != 'true'
+        with:
+          path: Devkit/gpui/target/release/libloom_gpui.*
+          key: ${{ steps.gpui.outputs.cache-primary-key }}
+      - name: Verify test environment
+        working-directory: Devkit/desktop
+        run: |
+          swift --version
+          rustc --version
+          ls -lh ../gpui/target/release/libloom_gpui.*
+      - name: Check merged desktop code as shipped
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/main.log"
+      - uses: actions/checkout@v4
+        if: success() || failure()
+        with:
+          path: qa
+          ref: 0ed4555c85430ce65786c627203b7dd5f0f239ac
+          persist-credentials: false
+          sparse-checkout: Devkit/desktop/Tests/LoomDesktopTests
+      - name: Load the exact independent tests
+        if: success() || failure()
+        run: |
+          set -e
+          p=Devkit/desktop/Tests/LoomDesktopTests
+          cp qa/$p/{Independent*,LifecycleChallengeTests}.swift "$p"
+          git diff --exit-code
+      - name: Check all six fixes and the independent tests
+        if: success() || failure()
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          sha256sum Tests/LoomDesktopTests/{Independent*,LifecycleChallengeTests}.swift
+          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
+          for name in testConditionalRowsMatchPlainStack testReentrantHandlersSettleWithoutLossOrDuplicates testLostReleaseAndDrag testLostReleaseWithPendingTimer testOnlyTheChosenAlternativeAppearsOnDesktop testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw testResizingChangesTheVisibleAlternative testASecondPressStartsItsOwnDelay testNextCommitUsesTheHandlersReplacementAfterABatch testNestedBoundFieldEmitsOncePerEdit; do
+            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
+          done
+      - name: Replay input at four scales
+        if: success() || failure()
+        working-directory: Devkit/desktop
+        run: |
+          set -eo pipefail
+          bin=$(swift build --show-bin-path)
+          cp -R demo fixtures "$bin/"
+          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
+          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
+          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
+          python3 Tests/ime/check.py replay "$bin"
+          python3 Tests/selection/check.py "$bin"
