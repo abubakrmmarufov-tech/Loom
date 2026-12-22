@@ -1,124 +1,59 @@
-name: Compare the three Swift 6.2 edits over the Opus test matrix
+name: Verify each Mac type-check fix by reverting one expression at a time
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
-env:
-  BASE: 68045f8ee83c9cc9da532dd6138a1e916901a949
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  mac:
+    runs-on: macos-26-intel
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: aa64da04be988b84d0401a27c92de99a1b4fccff
-          fetch-depth: 10
+          ref: 13b1985ee2a7214b3407e9489029610c3eb0f5fd
+          fetch-depth: 6
           persist-credentials: false
-      - name: Install Linux desktop build dependencies
-        timeout-minutes: 5
-        run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
-          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.3.3'
-      - name: Compile extracted source expressions and compare unchanged and edited behavior
+      - name: Select Xcode 26.2 and apply the one-line prerequisite separately
         run: |
           set -eo pipefail
-          git rev-parse HEAD HEAD^
-          git diff --stat HEAD^ HEAD
+          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          xcodebuild -version
           swift --version
-          python3 - <<'PY'
-          from pathlib import Path
-          from subprocess import check_output
-          def source(path, revision):
-              return check_output(["git","show",revision + ":Sources/LoomUI/" + path + ".swift"], text=True)
-          def block(src, lo, hi):
-              i=src.index(lo)
-              j=src.index(hi,i)
-              return src[i:j].rstrip()
-          out=r'''import Foundation
-
-          enum LoomGlassWaveSpec {
-              static let shadowBlur = 6.0, shadowDrop = 2.0, rimWidth = 1.0
+          test "$(git rev-parse HEAD^2)" = aa64da04be988b84d0401a27c92de99a1b4fccff
+          git diff --check HEAD^2^ HEAD^2
+          scripts/unsafe-diff.sh HEAD^2^ HEAD^2
+          git diff --stat HEAD^2^ HEAD^2
+          git restore --source=HEAD^2 --staged --worktree -- .
+          git diff --exit-code HEAD^2
+          git restore --source=HEAD --staged --worktree -- Sources/LoomUI/GPUIMirror.swift
+          git diff HEAD^2
+          test "$(git diff --name-only HEAD^2)" = Sources/LoomUI/GPUIMirror.swift
+      - name: Check clean build and independently restore each original expression
+        run: |
+          set -eo pipefail
+          function buildLoomUITarget() {
+            swift build --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=500
           }
-          class Mask {}
-          final class Child: Mask {}
-          struct Layer {
-              var masksToBounds: Bool
-              var mask: Mask?
-              var isGeometryFlipped: Bool
-              var filters: [Any]?
-              var compositingFilter: Any?
-              var cornerRadius: CGFloat
-              var opacity: Float
-              var zPosition: CGFloat
-          }
-          '''
-          out+=block(source("GlassWave","HEAD"),"enum LoomGlassWaveMode","enum LoomGlassWaveDrawing")+"\n"
-          for name,rev in [("Before","HEAD^"),("After","HEAD")]:
-              wave=block(source("GlassWave",rev),"enum LoomGlassWaveDrawing","    static func encode(").replace("enum LoomGlassWaveDrawing","enum "+name)
-              capture=block(source("GPUICapture",rev), "        "+("let" if name=="Before" else "var")+" marks =", "        let animations =")
-              s=source("Renderer",rev)
-              count=block(s, "        let "+("count = max(rx?" if name=="Before" else "rowCount = max(rx?"),"        guard count >= 2 else")
-              out+=wave+"\n"+r'''
-              static func marks(_ layer: Layer) -> String {
-          '''+capture+r'''
-                  return marks
-              }
-              static func frames(_ inputs: [[Double]?]) -> Int {
-                  let rx = inputs[0], ry = inputs[1], rsx = inputs[2], rsy = inputs[3]
-                  let bx = inputs[4], by = inputs[5], bw = inputs[6], bh = inputs[7]
-          '''+count+r'''
-                  return count
-              }
-          }
-          '''
-          out+=r'''
-          var waves = 0, marks = 0, tracks = 0
-          for width: CGFloat in [0, 0.125, 1, 2.9, 101.37, 257.999, 1920.123456, 8191.99] {
-              for disc in [false,true] {
-                  for dark in [false,true] {
-                      for mode in [LoomGlassWaveMode.glass, .plain, .flat] {
-                          for crests in 0...4 {
-                              for colors: [Float] in [[], [0.5,0.2,0.91], [Float](repeating: 0.8125, count: 16)] {
-                                  let size = CGSize(width: width, height: 43.77)
-                                  let a = Before.uniforms(colors: colors, size: size, slot: .init(x: 13,y: 17,width: 18,height: 57),mode: mode,dark: dark,crests: crests,disc: disc)
-                                  let b = After.uniforms(colors: colors, size: size, slot: .init(x: 13,y: 17,width: 18,height: 57),mode: mode,dark: dark,crests: crests,disc: disc)
-                                  precondition(a.map(\.bitPattern) == b.map(\.bitPattern))
-                                  waves += 1
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-          for i in 0..<256 {
-              for filters: [Any]? in [nil, [], ["a","b"]] {
-                  let layer = Layer(masksToBounds: i&1 != 0, mask: i&2 == 0 ? nil : (i&4 != 0 ? Child() : Mask()), isGeometryFlipped: i&8 != 0, filters: filters, compositingFilter: i&16 == 0 ? nil : "blend", cornerRadius: i&32 == 0 ? -1 : 4.1, opacity: i&64 == 0 ? 1 : 0.421, zPosition: i&128 == 0 ? 0 : -2.5)
-                  precondition(Before.marks(layer) == After.marks(layer))
-                  marks += 1
-              }
-          }
-          let possibilities: [[Double]?] = [nil,[],[0],[1,2,3]]
-          for i in 0..<65536 {
-              var input = [[Double]?]()
-              for j in 0..<8 { input.append(possibilities[(i >> (2*j)) & 3]) }
-              precondition(Before.frames(input) == After.frames(input))
-              tracks += 1
-          }
-          print("EXACT", waves, "uniform arrays", marks, "diagnostic strings", tracks, "track counts")
-          '''
-          Path("Compare.swift").write_text(out)
-          PY
-          swiftc -swift-version 5 Compare.swift -o "$RUNNER_TEMP/compare"
-          "$RUNNER_TEMP/compare" | tee "$RUNNER_TEMP/comparison.log"
-          grep -F "EXACT 1440 uniform arrays 768 diagnostic strings 65536 track counts" "$RUNNER_TEMP/comparison.log"
+          buildLoomUITarget 2>&1 | tee "$RUNNER_TEMP/clean.log"
+          grep -E '(GlassWave|GPUICapture|Renderer).swift:.*warning: expression took' "$RUNNER_TEMP/clean.log" | sort -u || true
+          failed=0
+          for file in GlassWave GPUICapture Renderer; do
+            path="Sources/LoomUI/$file.swift"
+            git restore --source=HEAD^2^ --worktree -- "$path"
+            echo "Testing with just $file reverted"
+            git diff --stat
+            if buildLoomUITarget >"$RUNNER_TEMP/$file.log" 2>&1; then
+              echo "Did not reproduce for $file"
+              failed=1
+            elif grep -E "$file.swift:.*error: the compiler is unable to type-check" "$RUNNER_TEMP/$file.log" | sort -u; then
+              echo "Confirmed original failure for $file"
+            else
+              tail -35 "$RUNNER_TEMP/$file.log"
+              failed=1
+            fi
+            git restore --source=HEAD^2 --worktree -- "$path"
+          done
+          git diff --exit-code
+          buildLoomUITarget
+          exit "$failed"
