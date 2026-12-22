@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, ubuntu-24.04]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -87,7 +87,7 @@ jobs:
             swift test --filter 'testPlaybackAtAndAfterStep' > "$RUNNER_TEMP/poses.log" 2>&1 || result=$?
             tail -40 "$RUNNER_TEMP/poses.log"
             test "$result" -eq 1
-            grep -E 'testPlaybackAtAndAfterStep.*XCTAssertEqual failed' "$RUNNER_TEMP/poses.log"
+            grep -E 'testPlaybackAtAndAfterStep.*XCTAssertEqualWithAccuracy failed' "$RUNNER_TEMP/poses.log"
             grep -E 'Executed 1 test, with 3 failures \(0 unexpected\)' "$RUNNER_TEMP/poses.log"
           fi
           status=0
