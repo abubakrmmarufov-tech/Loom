@@ -1616,6 +1616,7 @@ final class ChartSkeletonLayer: CALayer {
     }
 
     func stop() {
+        lastKey = nil
         shimmer.removeAnimation(forKey: "chartShimmer")
     }
 }

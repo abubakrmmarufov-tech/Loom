@@ -411,6 +411,31 @@ final class StructuralAnimationTests: XCTestCase {
         }
     }
 
+    func testFlatRowDrawsAnOversizedCornerRadiusAsACapsule() throws {
+        let doc = try LoomCompiler.compile("""
+        ScrollView {
+            List {
+                for i in [1] key i {
+                    HStack(spacing: 0) {
+                        Rect().frame(width: 100, height: 30).fill(.red).cornerRadius(999)
+                        Rect().frame(width: 100, height: 30).border(.blue, 4).cornerRadius(999)
+                        Spacer()
+                    }.id("row")
+                }
+            }
+        }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        view.updateNow()
+        let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
+        let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(row.contents as! CGImage?))
+        func alpha(_ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
+            try XCTUnwrap(pixels.colorAt(x: Int(x * row.contentsScale), y: Int(y * row.contentsScale))).alphaComponent
+        }
+        XCTAssertEqual(try alpha(8, 4), 1, accuracy: 0.01)
+        XCTAssertEqual(try alpha(118, 2), 1, accuracy: 0.01)
+    }
+
     func testDimmedBadgeKeepsItsLocalOriginOverALiftedAvatar() throws {
         let images = FakeImageSource()
         let doc = try LoomCompiler.compile("""

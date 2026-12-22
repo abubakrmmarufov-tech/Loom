@@ -39,6 +39,10 @@ pub fn listen(window: &mut Window) {
     });
 }
 
+pub fn reset() {
+    SCALE.set(1.);
+}
+
 #[ffi_export]
 pub fn loom_host_on_pinch(change: extern "C" fn(u32, f32, f32, f32)) {
     HOOK.set(Some(change));
@@ -61,5 +65,12 @@ mod tests {
         }
         assert_eq!(magnification(-1., 1., false), (0., 1.));
         assert_eq!(magnification(f32::NAN, 2., true), (0., 2.));
+    }
+
+    #[test]
+    fn reset_clears_active_pinch_scale_on_surface_recycle() {
+        super::SCALE.set(2.5);
+        crate::desktop::surface::recycle();
+        assert_eq!(super::SCALE.get(), 1.);
     }
 }

@@ -1,12 +1,22 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
 
+final class GPUIProjection {
+    let matrix: CATransform3D
+    let base: CGAffineTransform
+
+    init(_ matrix: CATransform3D, base: CGAffineTransform) {
+        self.matrix = matrix
+        self.base = base
+    }
+}
+
 struct GPUIMirrorSpace {
     var local = CGAffineTransform.identity
     var surface = CGAffineTransform.identity
     var clip: CGRect
     var flipped = true
-    var projection: (matrix: CATransform3D, base: CGAffineTransform)?
+    var projection: GPUIProjection?
 
     var upright: CGAffineTransform {
         flipped ? local : CGAffineTransform(a: local.a, b: local.b, c: -local.c, d: -local.d, tx: local.tx, ty: local.ty)
@@ -45,29 +55,19 @@ struct GPUIMirrorSpace {
         return (transform, next)
     }
 
-    func child(_ layer: CALayer, of parent: CALayer, bounds: CGRect? = nil, anchor: CGPoint? = nil, isTransform: Bool? = nil,
-               sublayerTransform: CATransform3D? = nil, sublayerTransformIsIdentity: Bool? = nil) -> (space: GPUIMirrorSpace, facesAway: Bool) {
+    func child(_ layer: GPUILayerGeometry, of parent: GPUILayerGeometry) -> (space: GPUIMirrorSpace, facesAway: Bool) {
         var next = self
         next.projection = nil
-        let bounds = bounds ?? layer.bounds
-        let anchor = anchor ?? layer.anchorPoint
+        let bounds = layer.bounds
+        let anchor = layer.anchor
         let position = layer.position
-        let flips = layer.isGeometryFlipped
+        let flips = layer.isFlipped
         next.flipped = flipped != flips
-        let transform = layer.transform
-        let transformLayer = isTransform ?? (layer is CATransformLayer)
-        let sublayersIdentity: Bool
-        let sublayers: CATransform3D
-        if let known = sublayerTransformIsIdentity, known {
-            sublayersIdentity = true
-            sublayers = CATransform3DIdentity
-        } else {
-            sublayers = sublayerTransform ?? parent.sublayerTransform
-            sublayersIdentity = sublayerTransformIsIdentity ?? CATransform3DIsIdentity(sublayers)
-        }
+        let transformLayer = layer.isTransformLayer
+        let sublayersIdentity = parent.sublayerTransformIsIdentity
         let pivot = CGPoint(x: bounds.origin.x + anchor.x * bounds.size.width, y: bounds.origin.y + anchor.y * bounds.size.height)
         let plain = sublayersIdentity && projection == nil && !transformLayer
-        if plain, CATransform3DIsIdentity(transform) {
+        if plain, layer.transformIsIdentity {
             let dx = position.x - pivot.x, dy = position.y - pivot.y
             if flips {
                 let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * bounds.origin.y + bounds.size.height)
@@ -79,6 +79,7 @@ struct GPUIMirrorSpace {
             }
             return (next, false)
         }
+        let transform = layer.transform
         let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * bounds.origin.y + bounds.size.height)
         if plain, CATransform3DIsAffine(transform) {
             var matrix = CGAffineTransform(a: transform.m11, b: transform.m12, c: transform.m21, d: transform.m22, tx: transform.m41, ty: transform.m42)
@@ -88,19 +89,19 @@ struct GPUIMirrorSpace {
             next.local = matrix.concatenating(local)
             return (next, false)
         }
-        var full = CATransform3DConcat(CATransform3DMakeTranslation(-pivot.x, -pivot.y, -layer.anchorPointZ), transform)
+        var full = CATransform3DConcat(CATransform3DMakeTranslation(-pivot.x, -pivot.y, -layer.anchorZ), transform)
         full = CATransform3DConcat(full, CATransform3DMakeTranslation(position.x, position.y, layer.zPosition))
         if flips { full = CATransform3DConcat(CATransform3DMakeAffineTransform(flip), full) }
         if !sublayersIdentity {
             let area = parent.bounds
-            let center = CGPoint(x: area.origin.x + parent.anchorPoint.x * area.size.width, y: area.origin.y + parent.anchorPoint.y * area.size.height)
-            full = CATransform3DConcat(full, CATransform3DMakeTranslation(-center.x, -center.y, -parent.anchorPointZ))
-            full = CATransform3DConcat(full, sublayers)
-            full = CATransform3DConcat(full, CATransform3DMakeTranslation(center.x, center.y, parent.anchorPointZ))
+            let center = CGPoint(x: area.origin.x + parent.anchor.x * area.size.width, y: area.origin.y + parent.anchor.y * area.size.height)
+            full = CATransform3DConcat(full, CATransform3DMakeTranslation(-center.x, -center.y, -parent.anchorZ))
+            full = CATransform3DConcat(full, parent.sublayerTransform)
+            full = CATransform3DConcat(full, CATransform3DMakeTranslation(center.x, center.y, parent.anchorZ))
         }
         if let projection { full = CATransform3DConcat(full, projection.matrix) }
         let base = projection?.base ?? local
-        if transformLayer { next.projection = (full, base) }
+        if transformLayer { next.projection = GPUIProjection(full, base: base) }
         next.local = Self.flattened(full, around: CGPoint(x: bounds.midX, y: bounds.midY)).concatenating(base)
         let facesAway = !layer.isDoubleSided && Self.facesAway(full)
         return (next, facesAway)

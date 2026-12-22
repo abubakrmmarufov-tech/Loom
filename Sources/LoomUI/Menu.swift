@@ -592,6 +592,10 @@ public struct LoomMenuEntry {
 
     public var hasSubmenu: Bool { !submenu.isEmpty || loadSubmenu != nil }
 
+    func opensSubmenu(titled title: String, from source: AnyObject?) -> Bool {
+        hasSubmenu && self.source === source && (source != nil || self.title == title)
+    }
+
     public var searchable: String {
         String(String.UnicodeScalarView(title.lowercased().unicodeScalars.filter { !$0.properties.isEmojiPresentation })).trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -1160,7 +1164,8 @@ public final class LoomMenuPresenter {
                 dismiss(from: index)
                 return
             }
-            if index + 1 < levels.count, let row = levels[index + 1].parentRow, row >= entries.count || !entries[row].hasSubmenu {
+            if index + 1 < levels.count, let row = levels[index + 1].parentRow,
+               row >= entries.count || !entries[row].opensSubmenu(titled: level.entries[row].title, from: level.entries[row].source) {
                 dismiss(from: index + 1)
             }
             let gained = { (row: Int?) -> Int? in
@@ -1663,10 +1668,10 @@ public final class LoomMenuPresenter {
             guard let load = entry.loadSubmenu, level.loading != row else { return }
             level.loading = row
             let revision = keyboardRevision
-            load { [weak self, weak level] entries in
-                guard let self, let level, !self.isClosed, level.loading == row, self.levels.contains(where: { $0 === level }), row < level.entries.count else { return }
+            load { [weak self, weak level, title = entry.title, weak source = entry.source] entries in
+                guard let self, let level, !self.isClosed, level.loading == row, self.levels.contains(where: { $0 === level }) else { return }
                 level.loading = nil
-                guard !entries.isEmpty else { return }
+                guard !entries.isEmpty, row < level.entries.count, level.entries[row].opensSubmenu(titled: title, from: source) else { return }
                 level.entries[row].submenu = entries
                 level.entries[row].loadSubmenu = nil
                 let hovered = self.keyboardRevision == revision && self.row(in: level, at: NSEvent.mouseLocation) == row

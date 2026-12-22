@@ -12,6 +12,8 @@ pub(super) use cache::{Cache, Map};
 mod gpu;
 mod gradient;
 mod groups;
+#[cfg(test)]
+pub(super) use groups::shadow_sigma;
 
 type Rect = Bounds<Px>;
 type Radii = Corners<Px>;
@@ -185,7 +187,7 @@ impl State {
         if shape_bounds.is_empty() {
             return;
         }
-        let blur_radius = Px(blur.max(0.) * scale);
+        let blur_radius = Px(groups::shadow_sigma(blur.max(0.) * scale));
         let color = rgba(color).opacity(self.alpha).into();
         if blur_radius.0 == 0. {
             scene.insert_primitive(Quad {
@@ -279,6 +281,7 @@ impl Painter<'_, '_> {
                 }
                 21 => state.text(scene, item, &mut self.cache.retained_texts),
                 64 | 65 => self.gradient(scene, state, item)?,
+                69 => gpu::backdrop(self.renderer, scene, state, item.p)?,
                 _ => self.group(scene, state, i)?,
             }
             i = item.end + 1;

@@ -121,6 +121,7 @@ if portableOnly {
     package.products = package.products.filter { portableTargets.contains($0.name) }
     #if os(Linux)
     package.targets.first { $0.name == "LoomAssetCore" }?.dependencies.append("LoomZlib")
+    package.targets.first { $0.name == "LoomTiledImport" }?.dependencies.append("LoomZlib")
     package.targets.append(.systemLibrary(name: "LoomZlib"))
     package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire"],
                                        exclude: ["AssetPagingTests.swift", "AssetServiceTests.swift", "CMSSignerRecordTests.swift"]))

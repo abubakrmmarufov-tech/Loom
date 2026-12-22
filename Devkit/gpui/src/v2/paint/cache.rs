@@ -127,6 +127,7 @@ pub(in crate::v2) struct Cache {
     raster_budget: usize,
     /// Offscreen renders since creation, for tests.
     pub(in crate::v2) rasters: usize,
+    pub(in crate::v2) blurs: usize,
     tiles: Map<Vec<u8>, (Rc<Texture>, FrameUse)>,
     // Built paths by their commands, style, transform and clip. Entries own
     // their commands, so the address in a key cannot be reused while cached.
@@ -529,6 +530,13 @@ pub(super) fn source_key(items: &[Record], scale: f32, source: Rect) -> Vec<u8> 
     )
 }
 
+pub(super) fn shadow_key(items: &[Record], scale: f32, sigma: f32, source: Rect) -> Vec<u8> {
+    let mut key = source_key(items, scale, source);
+    key[0] = 1;
+    key.extend(sigma.to_le_bytes());
+    key
+}
+
 fn records_key(items: &[Record], parameters: &[f32], skip_outer_alpha: bool) -> Vec<u8> {
     // Group keys share the atlas map with opcodes 64 and 65.
     let mut out = vec![0];
@@ -537,7 +545,7 @@ fn records_key(items: &[Record], parameters: &[f32], skip_outer_alpha: bool) -> 
     }
     for (i, item) in items.iter().enumerate() {
         out.extend(item.op.to_le_bytes());
-        if skip_outer_alpha && i == 0 && item.op == 9 {
+        if skip_outer_alpha && i == 0 && matches!(item.op, 9 | 72) {
             continue;
         }
         out.extend((item.p.len() as u32).to_le_bytes());

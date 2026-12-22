@@ -682,9 +682,7 @@ final class Screen: LoomRuntimeDelegate {
             let index = Int((f * Double(max(0, s.stepCount - 1))).rounded())
             if Double(index) != currentValue(s).rounded(.towardZero) { change(e, .int(index)) }
         } else {
-            var value = s.minValue + f * (s.maxValue - s.minValue)
-            if let step = s.step, step > 0 { value = s.minValue + ((value - s.minValue) / step).rounded() * step }
-            if value != currentValue(s) { change(e, .double(value)) }
+            step(e, to: s.minValue + f * (s.maxValue - s.minValue))
         }
     }
 
@@ -1265,7 +1263,7 @@ final class Screen: LoomRuntimeDelegate {
 
     func accessNodes() -> [Access.Node] {
         Access(screen: self, type: type, field: painter.field, texts: painter.texts, place: { self.window($0).then(self.placement) },
-               embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }, busy: isBusy).nodes(runtime.root)
+               embedded: { $0.kind == .media ? self.nested[Painter.source($0)] : nil }).nodes(runtime.root)
     }
 
     func release(except screen: Screen) {
@@ -1278,7 +1276,10 @@ final class Screen: LoomRuntimeDelegate {
         guard e.parent != nil || e === runtime.root, !s.hidden, !isBusy(e) else { return }
         loom_host_redraw()
         if action == .reveal { return reveal(e) }
-        if let link = node.link, action == .press { return open(e, link) }
+        if let link = node.link, action == .press {
+            guard node.enabled, !s.disabled else { return }
+            return open(e, link)
+        }
         guard !s.disabled || (action == .press && s.onTap != nil) else { return }
         switch action {
         case .press:

@@ -123,6 +123,27 @@ final class CaptionGeometryTests: XCTestCase {
         }
     }
 
+    func testRightToLeftWordEndingALeftToRightLineIsCovered() throws {
+        let key = TextKey(text: "abc אבג", font: FontSpec(), lineLimit: 1, align: .start, strike: false, underline: false)
+        let box = TextSystem(theme: .light).box(for: key)
+        let line = try XCTUnwrap(box.lines.first)
+        let origin = try XCTUnwrap(box.origins.first)
+        let word = NSRange(location: 4, length: 3)
+        let left = origin.x + CTLineGetOffsetForStringIndex(line, word.location, nil)
+        let right = origin.x + CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        box.spoilers = [word]
+        box.links = [(range: word, target: "article")]
+        let spoiler = try XCTUnwrap(box.spoilerRects().first)
+        XCTAssertEqual(spoiler.minX, left, accuracy: 0.5)
+        XCTAssertEqual(spoiler.maxX, right, accuracy: 0.5)
+        XCTAssertEqual(box.linkHit(at: CGPoint(x: (left + right) / 2, y: origin.y - 2))?.target, "article")
+        for (range, start) in [(word, left), (NSRange(location: 0, length: 7), origin.x)] {
+            let selection = try XCTUnwrap(box.selectionRects(range).first).standardized
+            XCTAssertEqual(selection.minX, start, accuracy: 0.5)
+            XCTAssertEqual(selection.maxX, right, accuracy: 0.5)
+        }
+    }
+
     func testSelectionCoversTheLastLetterOfARightToLeftLine() throws {
         for value in ["שלום", "שלום\n", "سلام\n"] {
             let box = rightToLeftBox(value)

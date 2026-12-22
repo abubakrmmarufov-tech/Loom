@@ -2,6 +2,17 @@ import CLoomHost
 import Foundation
 import LoomCore
 
+struct VectorStepPoints: RandomAccessCollection {
+    let scalars: ArraySlice<Float>
+    var startIndex: Int { 0 }
+    var endIndex: Int { scalars.count / 2 }
+
+    subscript(index: Int) -> (x: Double, y: Double) {
+        let i = scalars.startIndex + index * 2
+        return (Double(scalars[i]), Double(scalars[i + 1]))
+    }
+}
+
 extension VectorContent {
     func affine(_ index: Int32) -> Affine {
         let i = Int(index) * 6
@@ -9,12 +20,14 @@ extension VectorContent {
         return Affine(a: Double(transforms[i]), b: Double(transforms[i + 1]), c: Double(transforms[i + 2]), d: Double(transforms[i + 3]), tx: Double(transforms[i + 4]), ty: Double(transforms[i + 5]))
     }
 
-    func steps(_ n: VectorNode, _ visit: (VectorVerb, [(x: Double, y: Double)]) -> Void) {
+    func steps(_ n: VectorNode, _ visit: (VectorVerb, VectorStepPoints) -> Void) {
         var p = Int(n.pointStart)
         for i in Int(n.verbStart)..<Int(n.verbStart + n.verbCount) {
-            guard verbs.indices.contains(i), let verb = VectorVerb(rawValue: verbs[i]), p + verb.pointCount * 2 <= points.count else { return }
-            visit(verb, (0..<verb.pointCount).map { (Double(points[p + $0 * 2]), Double(points[p + $0 * 2 + 1])) })
-            p += verb.pointCount * 2
+            guard verbs.indices.contains(i), let verb = VectorVerb(rawValue: verbs[i]) else { return }
+            let end = p + verb.pointCount * 2
+            guard end <= points.count else { return }
+            visit(verb, VectorStepPoints(scalars: points[p..<end]))
+            p = end
         }
     }
 

@@ -1,7 +1,10 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import QuartzCore
 
-extension LoomMotionReach {
+enum LoomMotionReach: Equatable {
+    case bounded(scale: CGFloat?, positions: CGRect?)
+    case anywhere
+
     init(_ layer: CALayer, keys: [String]) {
         var scale: CGFloat?
         var positions: CGRect?

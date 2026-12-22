@@ -80,6 +80,34 @@ final class RippleTests: XCTestCase {
         XCTAssertEqual(explicit.renderer.stateBackground(target, pressed: false, hovered: true), LoomTheme.light.colorOrNil(.token("accent")))
     }
 
+    func testRepaintingAHoveredButtonKeepsItsDefaultHighlight() throws {
+        let window = window()
+        let old = (LoomView.buttonFeedback, LoomView.buttonHoverFallback)
+        defer { (LoomView.buttonFeedback, LoomView.buttonHoverFallback) = old; window.close() }
+        LoomView.buttonFeedback = true
+        LoomView.buttonHoverFallback = true
+        let highlight = LoomTheme.rgb(0xd0d0d0)
+        var theme = LoomTheme.light
+        theme.colors["highlight"] = highlight
+        let document = try LoomCompiler.compile("""
+        state wide = false
+        on widen() { wide = true }
+        VStack(spacing: 0) {
+            HStack { Text("Copy") }.frame(width: wide ? 180 : 120, height: 40).background(.accent).accessibility("Copy", role: "button")
+                .onTap { emit("copy") }.id("row")
+        }
+        """)
+        let view = LoomView(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        window.contentView = view
+        view.updateNow()
+        let host = try XCTUnwrap(view.element(id: "row")?.renderObject as? CALayer)
+        view.mouseMoved(with: try event(.mouseMoved, in: view, at: CGPoint(x: 100, y: 20)))
+        XCTAssertEqual(host.backgroundColor, highlight)
+        XCTAssertTrue(view.handle("widen"))
+        XCTAssertEqual(host.bounds.width, 180)
+        XCTAssertEqual(host.backgroundColor, highlight)
+    }
+
     func testRadiusReachesTheFarthestCorner() {
         let bounds = CGRect(x: 0, y: 0, width: 200, height: 40)
         XCTAssertEqual(LoomRippleLayer.radius(from: CGPoint(x: 30, y: 10), in: bounds), hypot(170, 30), accuracy: 0.0001)

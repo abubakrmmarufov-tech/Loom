@@ -83,6 +83,7 @@ pub(super) fn between(
         new: new.items.len(),
         count: 0,
     };
+    let mut changed = false;
     let (mut a, mut b) = (0, 0);
     for run in runs.iter().chain([&end]) {
         if run.old < a {
@@ -96,18 +97,27 @@ pub(super) fn between(
         while i < last && j < until && same(old, last - 1, new, until - 1) {
             (last, until) = (last - 1, until - 1);
         }
+        changed |= i < last || j < until;
         old.items[i..last].iter().for_each(|item| dirty.add(item.world));
         new.items[j..until].iter().for_each(|item| dirty.add(item.world));
         for k in 0..run.count {
             let (i, j) = (run.old + k, run.new + k);
             if !stays(old, i, new, j) {
+                changed = true;
                 dirty.add(old.items[i].world);
                 dirty.add(new.items[j].world);
             }
         }
         (a, b) = (run.old + run.count, run.new + run.count);
     }
+    if changed && (spreads(old) || spreads(new)) {
+        return Damage::Full;
+    }
     dirty.damage()
+}
+
+fn spreads(list: &List) -> bool {
+    list.items.iter().any(|item| matches!(item.op, 69 | 70 | 72))
 }
 
 pub(super) fn include(damage: Damage, areas: &[Area], viewport: Size<DevicePixels>) -> Damage {
@@ -282,6 +292,33 @@ mod tests {
         assert!(rect.origin.y.0 <= 86);
         assert!(rect.size.width.0 >= 58);
         assert!(rect.size.height.0 >= 58);
+    }
+
+    #[test]
+    fn a_change_outside_the_window_still_moves_its_shadow() {
+        let group = |x: f32| {
+            concat(&[
+                enc(70, &[0, 0, 8f32.to_bits(), 0x000000ff, 0]),
+                quad(x, 20., 20., 20., 0xff0000ff),
+                enc(71, &[]),
+            ])
+        };
+        assert_eq!(diff(&group(-40.), &group(-30.), 500, 500, 1.), Damage::Full);
+        assert_eq!(diff(&group(-40.), &group(-40.), 500, 500, 1.), Damage::None);
+    }
+
+    #[test]
+    fn a_change_below_a_backdrop_redraws_what_it_blurs() {
+        let glass = enc(
+            69,
+            &[
+                0, 0, 100f32.to_bits(), 40f32.to_bits(), 0, 0, 0, 0, 20f32.to_bits(), 1f32.to_bits(), 0,
+                1f32.to_bits(), 0, 0, 0xffffffff, 0, 0,
+            ],
+        );
+        let prev = concat(&[quad(10., 50., 10., 10., 0xff0000ff), glass.clone()]);
+        let curr = concat(&[quad(12., 50., 10., 10., 0xff0000ff), glass]);
+        assert_eq!(diff(&prev, &curr, 500, 500, 1.), Damage::Full);
     }
 
     #[test]

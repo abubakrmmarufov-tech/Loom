@@ -86,6 +86,14 @@ final class SVGStyleSheetTests: XCTestCase {
         XCTAssertEqual(try fill("rect { fill: blue; fill: red }"), red)
     }
 
+    func testRepeatedInlineDeclarationsRespectPriorityThenOrder() throws {
+        XCTAssertEqual(try fill("", "style='fill: red !important; fill: blue'"), red)
+        XCTAssertEqual(try fill(".a { fill: blue !important }", "class='a' style='FILL: red ! IMPORTANT; fill: blue'"), red)
+        XCTAssertEqual(try fill("", "style='fill: red; fill: blue !important'"), blue)
+        XCTAssertEqual(try fill("", "style='fill: red !important; fill: blue !important'"), blue)
+        XCTAssertEqual(try fill("", "style='stroke: red !important; fill: red; fill: blue'"), blue)
+    }
+
     func testSelectorsReadTheDocumentBeforeAnyRuleIsApplied() throws {
         XCTAssertEqual(try fill("g { fill: blue } [fill] > rect { fill: red }", ""), blue)
     }

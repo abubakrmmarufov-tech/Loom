@@ -261,8 +261,11 @@ final class GLTFStore {
             let header = uri[uri.index(uri.startIndex, offsetBy: 5) ..< comma]
             guard header.hasSuffix(";base64") else { throw GLTFError.unsupported("data URI is not base64") }
             let body = uri[uri.index(after: comma)...]
-            guard body.utf8.count / 4 * 3 <= maxBytes else { throw GLTFError.limitExceeded("data URI is larger than \(maxBytes) bytes") }
+            let padding = body.hasSuffix("==") ? 2 : (body.hasSuffix("=") ? 1 : 0)
+            let estimated = max(0, body.utf8.count / 4 * 3 - padding)
+            guard estimated <= maxBytes else { throw GLTFError.limitExceeded("data URI is larger than \(maxBytes) bytes") }
             guard let decoded = Data(base64Encoded: String(body)) else { throw GLTFError.malformed("data URI is not valid base64") }
+            guard decoded.count <= maxBytes else { throw GLTFError.limitExceeded("data URI is larger than \(maxBytes) bytes") }
             return decoded
         }
         guard let resolve = options.resolveURI else { throw GLTFError.unsupported("external resource \(uri.prefix(64)) is not available; embed it or use .glb") }

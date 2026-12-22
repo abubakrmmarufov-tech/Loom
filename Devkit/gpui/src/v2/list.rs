@@ -123,7 +123,7 @@ fn local_area(op: u32, p: &[u8], path: Option<&Rc<[u8]>>) -> Option<Area> {
             let shadow = dilate([x + dx, y + dy, w, h], spread.max(0.) + 3. * blur.max(0.));
             union(Some(area), Some(shadow))
         }
-        4 | 64 | 65 => Some(floats::<4>(p, 0)),
+        4 | 64 | 65 | 69 => Some(floats::<4>(p, 0)),
         5 | 21 => Some(floats::<4>(p, 16)),
         6 => path_area(p, path?),
         _ => None,
@@ -131,11 +131,11 @@ fn local_area(op: u32, p: &[u8], path: Option<&Rc<[u8]>>) -> Option<Area> {
 }
 
 pub(super) fn opens(op: u32) -> bool {
-    matches!(op, 7 | 9 | 11 | 66)
+    matches!(op, 7 | 9 | 11 | 66 | 70 | 72 | 74)
 }
 
 pub(super) fn is_group(op: u32) -> bool {
-    matches!(op, 7..=12 | 66..=68)
+    matches!(op, 7..=12 | 66..=68 | 70..=75)
 }
 
 impl List {

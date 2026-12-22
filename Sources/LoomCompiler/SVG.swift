@@ -408,11 +408,13 @@ struct SVGBuilder {
     func props(_ e: XMLElement) -> [String: String] {
         guard let style = e.attrs["style"], !style.isEmpty else { return e.attrs }
         var out = e.attrs
+        var important: Set<String> = []
         for decl in style.split(separator: ";") {
             guard let colon = decl.firstIndex(of: ":") else { continue }
             let key = decl[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let value = SVGStyleSheet.stripImportant(decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)).value
             guard !key.isEmpty else { continue }
+            let (value, isImportant) = SVGStyleSheet.stripImportant(decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines))
+            if isImportant { important.insert(key) } else if important.contains(key) { continue }
             out[key] = value
         }
         return out

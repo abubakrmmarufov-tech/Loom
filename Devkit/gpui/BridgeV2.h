@@ -87,6 +87,22 @@ enum LoomShapesOpcode {
 };
 typedef LoomGradientPayload LoomRadialPayload;
 typedef LoomGradientPayload LoomSweepPayload;
+
+enum LoomEffectsOpcode {
+    LoomBackdrop = 69, LoomBeginShadow = 70, LoomEndShadow = 71,
+    LoomPushBlend = 72, LoomPopBlend = 73, LoomPushLayer = 74, LoomPopLayer = 75
+};
+typedef struct {
+    LoomRect rect;
+    LoomRadii radii;
+    float blur, saturation, level, slope, bend;
+    LoomRRGGBBAA tint, fallback;
+    uint32_t inLinearLight;
+    float rim;
+} LoomBackdropPayload;
+typedef struct { float x, y, blur; LoomRRGGBBAA color; uint32_t hidesContent; } LoomShadowPayload;
+enum LoomBlend { LoomSoftLight = 0, LoomImageSoftLight = 1 };
+typedef struct { uint32_t mode; float opacity; } LoomBlendPayload;
 #pragma pack(pop)
 
 typedef struct { uint8_t *data; size_t length; } LoomOutput;

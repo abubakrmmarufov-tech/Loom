@@ -55,5 +55,8 @@ extension Scenario {
                      stage.hover(at: CGPoint(x: 60 + 90 * sweep, y: 20 + 1320 * (frame / 80 % 2 == 0 ? sweep : 1 - sweep)))
                      if frame % 3 == 0 { stage.wheel(-30, phase: 0, at: CGPoint(x: 60, y: 500)) }
                  }),
+        Scenario("still-spinner", "Nothing moves in a full chat list but the small spinner beside the connecting title", size: list, seed: 25,
+                 state: { ["chats": .list($0.chats(3000))] },
+                 step: { _, _ in }),
     ]
 }

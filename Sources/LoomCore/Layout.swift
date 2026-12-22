@@ -432,7 +432,7 @@ public final class LayoutEngine {
         if let fw = width { w = fw.isFinite ? fw : (p.width.isFinite ? p.width : w) } else if maxWidth == .infinity, p.width.isFinite { w = max(w, p.width) }
         if let fh = height { h = fh.isFinite ? fh : (p.height.isFinite ? p.height : h) } else if maxHeight == .infinity, p.height.isFinite { h = max(h, p.height) }
         if let a = e.storedStyle.aspect, a > 0 {
-            if height == nil, width != nil || content.height == 0 { h = w / a } else if width == nil, height != nil { w = h * a }
+            if height == nil, width != nil || content.height == 0 { h = min(max(w, e.storedStyle.minWidth ?? 0), maxWidth ?? .infinity) / a } else if width == nil, height != nil { w = h * a }
         }
         if let m = e.storedStyle.minWidth { w = max(w, m) }
         if let m = maxWidth, m.isFinite { w = min(w, m) }
@@ -561,6 +561,7 @@ public final class LayoutEngine {
         let ownChanged = (e.storedDirection ^ bits) & Element.directionRTL != 0
         e.storedDirection = bits
         guard ownChanged else { return }
+        if e.storedStyle.anchor != .null { e.dirty.insert(.paint) }
         if e.kind == .hscroll, !e.storedStyle.pager {
             e.contentSize = .zero
             e.scrollOffset.x = 0
@@ -648,7 +649,8 @@ public final class LayoutEngine {
             return measurer.fieldBaseline(e, height: frameHeight).map { $0 + (margin?.top ?? 0) }
         case .vstack, .hstack, .zstack, .button, .group, .list, .hlist, .fits:
             let children = e.layoutChildren
-            guard var c = children.first else { return nil }
+            let rowBaseline = (e.kind == .hstack || e.kind == .hlist || e.kind == .button) && e.baselineAligned
+            guard var c = (rowBaseline ? children.first(where: { $0.storedStyle.alignSelfValue == nil }) : nil) ?? children.first else { return nil }
             var childSize = c.measured
             let inner = CGSize(width: max(0, size.width - (margin?.horizontal ?? 0) - e.storedStyle.padding.horizontal),
                                height: max(0, size.height - (margin?.vertical ?? 0) - e.storedStyle.padding.vertical))
@@ -669,10 +671,11 @@ public final class LayoutEngine {
                 break
             }
             guard let b = firstBaseline(c, childSize, depth: depth + 1) else { return nil }
-            if e.kind == .vstack || e.kind == .list || e.kind == .fits { return top + b }
-            if e.kind == .hstack || e.kind == .hlist || e.kind == .button, e.baselineAligned {
+            if e.kind == .vstack { return top + columnStart(e, children, inner.height) + b }
+            if e.kind == .list || e.kind == .fits { return top + b }
+            if rowBaseline {
                 var ascent = max(0, b)
-                for x in children.dropFirst() { ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height) }
+                for x in children where x !== c && x.storedStyle.alignSelfValue == nil { ascent = max(ascent, firstBaseline(x, x.measured, depth: depth + 1) ?? x.measured.height) }
                 return top + ascent
             }
             let a = e.alignment(axis: 1)
@@ -680,6 +683,29 @@ public final class LayoutEngine {
         default:
             return nil
         }
+    }
+
+    private func justifiedStart(_ e: Element, _ free: CGFloat) -> CGFloat {
+        if e.storedStyle.alignsOverflow && free < -0.5 {
+            switch e.storedStyle.justify {
+            case "start", "top", "leading", "spaceBetween": return 0
+            case "end", "bottom", "trailing": return free
+            default: return center(free)
+            }
+        }
+        guard free > 0.5 else { return 0 }
+        switch e.storedStyle.justify {
+        case "start", "top", "leading", "spaceBetween": return 0
+        case "end", "bottom", "trailing": return free
+        default: return center(free, pixel: e.storedStyle.pixelCenter, round: e.storedStyle.pixelCenter && e.storedStyle.roundCenter)
+        }
+    }
+
+    private func columnStart(_ e: Element, _ children: [Element], _ height: CGFloat) -> CGFloat {
+        guard height.isFinite, !children.contains(where: { isFlexible($0, vertical: true) }) else { return 0 }
+        var used = (e.storedStyle.spacing ?? 8) * CGFloat(children.count - 1)
+        for c in children { used += c.measured.height }
+        return justifiedStart(e, height - used)
     }
 
     private func percentMain(_ c: Element, vertical: Bool, _ mainAvail: CGFloat) -> CGFloat {
@@ -1470,7 +1496,7 @@ public final class LayoutEngine {
         if !vertical, e.baselineAligned {
             var b = [CGFloat](repeating: 0, count: children.count)
             var descent: CGFloat = 0
-            for (i, c) in children.enumerated() {
+            for (i, c) in children.enumerated() where c.storedStyle.alignSelfValue == nil {
                 b[i] = firstBaseline(c, sizes[i], depth: 0) ?? sizes[i].height
                 ascent = max(ascent, b[i])
                 descent = max(descent, sizes[i].height - b[i])
@@ -1486,19 +1512,9 @@ public final class LayoutEngine {
             var pos: CGFloat = 0
             var gap = spacing
             let overflow = e.storedStyle.alignsOverflow
-            if overflow && free < -0.5 && flexCount == 0 && band == nil {
-                switch e.storedStyle.justify {
-                case "start", "top", "leading", "spaceBetween": pos = 0
-                case "end", "bottom", "trailing": pos = free
-                default: pos = center(free)
-                }
-            } else if free > 0.5 && flexCount == 0 && band == nil {
-                switch e.storedStyle.justify {
-                case "start", "top", "leading": pos = 0
-                case "end", "bottom", "trailing": pos = free
-                case "spaceBetween": if children.count > 1 { gap += free / CGFloat(children.count - 1) } else { pos = 0 }
-                default: pos = center(free, pixel: e.storedStyle.pixelCenter, round: e.storedStyle.pixelCenter && e.storedStyle.roundCenter)
-                }
+            if flexCount == 0 && band == nil {
+                pos = justifiedStart(e, free)
+                if free > 0.5, e.storedStyle.justify == "spaceBetween", children.count > 1 { gap += free / CGFloat(children.count - 1) }
             }
             let pixel = e.storedStyle.pixelCenter
             let roundCenter = pixel && e.storedStyle.roundCenter

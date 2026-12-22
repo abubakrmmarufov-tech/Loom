@@ -95,4 +95,18 @@ final class MarkdownLabelTests: XCTestCase {
         XCTAssertEqual(parsed.links.map(\.range), [NSRange(location: 20_000, length: 40_001), NSRange(location: 60_001, length: 1)])
         XCTAssertEqual(parsed.links.map(\.target), ["one", "two"])
     }
+
+    func testEscapedLeadingBracketDoesNotStartLinkOrSwallowLaterLinks() {
+        let plain = LoomMarkdown.parse(#"\[foo](bar)"#)
+        XCTAssertEqual(plain.string, #"\[foo](bar)"#)
+        XCTAssertTrue(plain.links.isEmpty)
+
+        let even = LoomMarkdown.parse(#"\\[foo](bar)"#)
+        XCTAssertEqual(even.string, #"\\foo"#)
+        XCTAssertEqual(even.links.map(\.target), ["bar"])
+
+        let rich = LoomRichMarkdown.parse(#"\[a](x [b](c))"#)
+        XCTAssertEqual(rich.string, "[a](x b)")
+        XCTAssertEqual(rich.links.map(\.target), ["c"])
+    }
 }

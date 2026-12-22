@@ -1,7 +1,7 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
 
-private func roundedPath(_ path: CGPath) -> (CGRect, CGFloat)? {
+func gpuiRoundedPath(_ path: CGPath) -> (CGRect, CGFloat)? {
     let rect = path.boundingBoxOfPath
     guard !rect.isEmpty else { return nil }
     if path == CGPath(rect: rect, transform: nil) { return (rect, 0) }
@@ -12,7 +12,7 @@ private func roundedPath(_ path: CGPath) -> (CGRect, CGFloat)? {
     return (rect, radius)
 }
 
-private func materialColor(_ layer: CALayer) -> CGColor {
+private func material(_ layer: CALayer) -> (base: CGColor, tint: CGColor?, flat: CGColor) {
     var node = layer.superlayer
     var backdrop: CGColor?
     while let ancestor = node {
@@ -41,9 +41,48 @@ private func materialColor(_ layer: CALayer) -> CGColor {
     }
     guard let tint, tint.alpha > 0, let fg = tint.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components,
           let bg = base.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil)?.components,
-          fg.count == 4, bg.count == 4 else { return base.copy(alpha: 1) ?? base }
+          fg.count == 4, bg.count == 4 else {
+        let flat = base.copy(alpha: 1) ?? base
+        return (flat, nil, flat)
+    }
     let components = (0..<3).map { bg[$0] + (fg[$0] - bg[$0]) * fg[3] }
-    return CGColor(colorSpace: LoomRasterSpace.sRGB, components: components + [1]) ?? base
+    return (base, tint, CGColor(colorSpace: LoomRasterSpace.sRGB, components: components + [1]) ?? base)
+}
+
+private func isDark(_ appearance: NSAppearance) -> Bool {
+    guard #available(macOS 10.14, *) else { return false }
+    return appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+}
+
+private func look(_ layer: CALayer, base: CGColor) -> (GPUIGlassLook, isLinear: Bool)? {
+    if let filters = layer.backgroundFilters, !filters.isEmpty {
+        var look = GPUIGlassLook()
+        for case let filter as CIFilter in filters {
+            func value(_ key: String) -> Float { (filter.value(forKey: key) as? NSNumber)?.floatValue ?? 0 }
+            if filter.name == "CIGaussianBlur" { look.blur = value(kCIInputRadiusKey) }
+            if filter.name == "CIColorControls" {
+                look.chroma = value(kCIInputSaturationKey)
+                look.level = value(kCIInputBrightnessKey)
+            }
+        }
+        return (look, true)
+    }
+    if let visual = layer.delegate as? NSVisualEffectView {
+        return visual.blendingMode == .withinWindow ? (isDark(visual.effectiveAppearance) ? .darkVisual : .lightVisual, false) : nil
+    }
+    if #available(macOS 26.0, *), let glass = layer.delegate as? NSGlassEffectView {
+        return (isDark(glass.effectiveAppearance) ? .darkGlass : .lightGlass, false)
+    }
+    var dark = Renderer.lightness(base) < 0.5
+    let surface = (layer.superlayer as? LoomLayer)?.surface
+    if let glass = surface?.glass, glass.root === layer {
+        dark = glass.key?.dark ?? dark
+    } else if let slot = surface?.hostedGlass, slot.layer === layer, let spec = slot.spec {
+        if let appearance = spec.appearance { dark = appearance == "dark" }
+        if spec.forceBlur { return (dark ? .darkVisual : .lightVisual, false) }
+    }
+    if #available(macOS 26.0, *) { return (dark ? .darkGlass : .lightGlass, false) }
+    return (dark ? .darkVisual : .lightVisual, false)
 }
 
 private func eased(_ value: Double, by function: CAMediaTimingFunction?) -> Double {
@@ -192,15 +231,13 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
         return replicaSample(layer, time: mirror.time, delay: delay)
     }
 
-    func clip(_ mask: CALayer, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)? {
-        guard mask is CAShapeLayer, mask.mask == nil, mask.sublayers?.isEmpty ?? true,
-              let shown = mirror.displayed(mask) as? CAShapeLayer, let path = shown.path,
-              shown.contents == nil, shown.opacity == 1, shown.shadowOpacity == 0, shown.borderWidth == 0,
-              mirror.color(shown.backgroundColor) == 0, mirror.color(shown.fillColor) & 255 == 255,
+    func clip(_ mask: GPUILayerState, of owner: GPUIMirrorNode, in mirror: GPUIMirror) -> (rect: CGRect, radii: GPUIRadii)? {
+        guard mask.kind == .shape, mirror.isLeaf(mask), let shown = mask.shown as? CAShapeLayer, let path = shown.path,
+              mask.contents == nil, mask.opacity == 1, mask.shadowOpacity == 0, mask.borderWidth == 0, mask.background == 0, mirror.color(shown.fillColor) & 255 == 255,
               shown.lineWidth == 0 || mirror.color(shown.strokeColor) == 0,
-              let (rect, radius) = roundedPath(path),
-              !shown.masksToBounds || (shown.cornerRadius == 0 && shown.bounds.contains(rect)) else { return nil }
-        let space = owner.space.child(shown, of: owner.shown).space
+              let (rect, radius) = gpuiRoundedPath(path),
+              !mask.masksToBounds || (mask.cornerRadius == 0 && mask.geometry.bounds.contains(rect)) else { return nil }
+        let space = owner.space.child(mask.geometry, of: owner.state.geometry).space
         guard GPUIMirrorSpace.isAligned(space.upright), abs(space.upright.a - space.upright.d) < 1e-6 else { return nil }
         let r = Float(radius * space.scale)
         return (space.rect(rect), GPUIRadii(topLeft: r, topRight: r, bottomRight: r, bottomLeft: r))
@@ -230,16 +267,25 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
             }
             return .subtree
         case .material:
-            let fill = mirror.color(materialColor(node.layer))
-            let surface = (node.layer.superlayer as? LoomLayer)?.surface
-            let slot = surface?.hostedGlass
+            let slot = (node.layer.superlayer as? LoomLayer)?.surface?.hostedGlass
             let hosted = slot?.layer === node.layer
+            let painted: GPUIMirrorPainted = hosted || node.layer is LoomGlassLayer ? .subtree : .paint
+            guard node.rect.intersects(node.space.clip) else { return painted }
+            let (base, tint, flat) = material(node.layer)
             var radii = node.radii
             if hosted, let radius = slot?.spec?.radius {
-                radii = node.space.radii(radius, corners: node.shown.maskedCorners, size: node.bounds.size)
+                radii = node.space.radii(radius, corners: node.state.maskedCorners, size: node.bounds.size)
             }
-            mirror.emit(.quad(GPUIQuad(rect: node.rect, radii: radii, fill: fill)))
-            if hosted || node.layer is LoomGlassLayer { return .subtree }
+            if let (kept, isLinear) = look(node.layer, base: base) {
+                var look = kept
+                look.blur *= Float(node.space.scale)
+                let shade = mirror.color(tint)
+                look.lift(for: shade)
+                mirror.emit(.backdrop(GPUIBackdrop(rect: node.rect, radii: radii, look: look, tint: shade, fallback: mirror.color(flat), isLinear: isLinear)))
+            } else {
+                mirror.emit(.quad(GPUIQuad(rect: node.rect, radii: radii, fill: mirror.color(flat))))
+            }
+            return painted
         case .emitter: return .subtree
         default: return .unsupported
         }
@@ -254,6 +300,10 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
         let end = Float(max(0, min(1, layer.strokeEnd)))
         let hasStroke = stroke != 0 && layer.lineWidth > 0 && start < end
         guard fill != 0 || hasStroke else { return }
+        let reach = hasStroke ? layer.lineWidth * (layer.lineJoin == .miter ? max(1, layer.miterLimit) : 1) : 0
+        let drawn = node.space.rect(path.boundingBox.insetBy(dx: -reach, dy: -reach))
+        mirror.include(drawn)
+        guard drawn.intersects(node.space.clip) else { return }
         let key = mirror.resources.path(path)
         func emit() {
             if fill != 0 {
@@ -274,7 +324,7 @@ final class GPUIMirrorShapes: NSObject, GPUIMirrorHook {
     }
 
     private func gradient(_ layer: CAGradientLayer, node: GPUIMirrorNode, mirror: GPUIMirror) {
-        guard let colors = layer.colors as? [CGColor], (2...4096).contains(colors.count), !node.rect.isEmpty else { return }
+        guard let colors = layer.colors as? [CGColor], (2...4096).contains(colors.count), !node.rect.isEmpty, node.rect.intersects(node.space.clip) else { return }
         let locations = layer.locations ?? []
         var stops = [GPUIStop]()
         for (i, color) in colors.enumerated() {

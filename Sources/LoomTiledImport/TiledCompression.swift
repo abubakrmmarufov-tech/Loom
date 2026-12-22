@@ -2,11 +2,13 @@ import Foundation
 import LoomWireBytes
 #if canImport(zlib)
 import zlib
+#elseif canImport(LoomZlib)
+import LoomZlib
 #endif
 
 enum TiledCompression {
     static func inflate(_ input: Data, expected: Int) -> [UInt8]? {
-        #if canImport(zlib)
+        #if canImport(zlib) || canImport(LoomZlib)
         guard !input.isEmpty, expected > 0 else { return nil }
         var consumed = uLong(input.count)
         var written = uLongf(expected)
@@ -20,7 +22,7 @@ enum TiledCompression {
     }
 
     static func gunzip(_ input: Data, expected: Int) -> [UInt8]? {
-        #if canImport(zlib)
+        #if canImport(zlib) || canImport(LoomZlib)
         guard expected > 0, expected <= Int(UInt32.max), input.count >= 20, input.count <= Int(UInt32.max),
               input.prefix(3).elementsEqual([0x1f, 0x8b, 8]) else { return nil }
         let flags = input[input.startIndex + 3]

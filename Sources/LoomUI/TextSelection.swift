@@ -165,13 +165,30 @@ extension TextBox {
     }
 
     private func splitSelection(_ selection: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
+        guard let runs = mixedDirectionRuns(line) else { return [] }
+        let spans = runSpans(selection, in: line, runs: runs)
+        guard spans.count == 1 else { return spans }
+        let start = CTLineGetOffsetForStringIndex(line, selection.location, nil)
+        let end = CTLineGetOffsetForStringIndex(line, NSMaxRange(selection), nil)
+        return end != 0 && spans[0].upperBound - spans[0].lowerBound > abs(end - start) + 0.5 ? spans : []
+    }
+
+    private func mixedDirectionRuns(_ line: CTLine) -> [CTRun]? {
         let raw = CTLineGetGlyphRuns(line)
-        guard CFArrayGetCount(raw) > 1, let runs = raw as? [CTRun], let first = runs.first else { return [] }
+        guard CFArrayGetCount(raw) > 1, let runs = raw as? [CTRun], let first = runs.first else { return nil }
         let rtl: (CTRun) -> Bool = { CTRunGetStatus($0).contains(.rightToLeft) }
         let firstDirection = rtl(first)
-        guard runs.dropFirst().contains(where: { rtl($0) != firstDirection }) else { return [] }
-        let spans = runSpans(selection, in: line, runs: runs)
-        return spans.count > 1 ? spans : []
+        return runs.dropFirst().contains(where: { rtl($0) != firstDirection }) ? runs : nil
+    }
+
+    func visualSpans(_ range: NSRange, in line: CTLine) -> [ClosedRange<CGFloat>] {
+        if let runs = mixedDirectionRuns(line) {
+            let spans = runSpans(range, in: line, runs: runs)
+            if !spans.isEmpty { return spans }
+        }
+        let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
+        let end = CTLineGetOffsetForStringIndex(line, NSMaxRange(range), nil)
+        return [min(start, end)...max(start, end)]
     }
 
     func runSpans(_ selection: NSRange, in line: CTLine, runs: [CTRun]) -> [ClosedRange<CGFloat>] {

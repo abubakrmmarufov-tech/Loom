@@ -217,6 +217,21 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "row").layoutChildren.map { $0.frame.minY }.min(), 0)
     }
 
+    func testBaselineIgnoresAChildWithItsOwnAlignment() throws {
+        let root = try layout("""
+        HStack(alignment: .firstBaseline) {
+            HStack(alignment: .firstBaseline) {
+                Rect().frame(width: 40, height: 40).alignSelf(.top)
+                Text("Ann").font(size: 14).id("name")
+            }.id("row")
+            Text("12:00").font(size: 10).id("time")
+        }
+        """, CGSize(width: 320, height: 100), measurer: BaselineMeasurer())
+        XCTAssertEqual(find(root, "row").frame.minY, 0)
+        XCTAssertEqual(find(root, "name").frame.minY, 0)
+        XCTAssertEqual(find(root, "time").frame.minY, 4)
+    }
+
     func testNestedBaselineMeasuresBothLabelsEquallyOften() throws {
         for unitSize in [12, 26] {
             let measurer = BaselineMeasurer()
@@ -267,6 +282,18 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "a").frame.minY + 20, find(root, "b").frame.minY + 10)
     }
 
+    func testBaselineThroughAVStackFollowsItsJustification() throws {
+        for justify in ["center", "end", "start"] {
+            let root = try layout("""
+            HStack(spacing: 0, alignment: .firstBaseline) {
+                VStack(spacing: 0) { Text("A").font(size: 20).id("a") }.justify(.\(justify)).frame(height: 60).id("column")
+                Text("b").font(size: 10).id("b")
+            }
+            """, CGSize(width: 300, height: 100), measurer: BaselineMeasurer())
+            XCTAssertEqual(find(root, "column").frame.minY + find(root, "a").frame.minY + 20, find(root, "b").frame.minY + 10, justify)
+        }
+    }
+
     func testLineHeightInheritsLikeFont() throws {
         let rt = LoomRuntime(document: try LoomCompiler.compile("VStack { Text(\"a\").id(\"a\"); Text(\"b\").lineHeight(points: 20).id(\"b\") }.font(size: 14).lineHeight(1.3)"))
         _ = rt.flush()
@@ -277,6 +304,17 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(b?.effectiveFont.lineHeightPoints, 20)
         XCTAssertNil(b?.effectiveFont.lineHeightMultiple)
         XCTAssertEqual(MemoryLayout<FontSpec>.size, 53)
+    }
+
+    func testAspectHeightFollowsTheLimitedWidth() throws {
+        let root = try layout("""
+        VStack(spacing: 0) {
+            Rect().frame(width: "100%", maxWidth: 200).aspect(2).id("capped")
+            Rect().frame(width: 40, minWidth: 100).aspect(2).id("raised")
+        }
+        """, CGSize(width: 400, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "capped").frame.size, CGSize(width: 200, height: 100))
+        XCTAssertEqual(find(root, "raised").frame.size, CGSize(width: 100, height: 50))
     }
 
     func testBoxPropertiesCompile() throws {

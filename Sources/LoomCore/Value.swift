@@ -51,7 +51,9 @@ public enum Value: Hashable {
 
     @inlinable
     public var asFiniteFloat: Float? {
-        asFiniteDouble.map(Float.init)
+        guard let value = asFiniteDouble else { return nil }
+        let narrowed = Float(value)
+        return narrowed.isFinite ? narrowed : nil
     }
 
     @inlinable

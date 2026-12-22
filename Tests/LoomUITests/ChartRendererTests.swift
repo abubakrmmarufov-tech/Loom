@@ -700,6 +700,26 @@ final class ChartRendererTests: XCTestCase {
         }
     }
 
+    func testSkeletonShimmersAgainWhenAChartReloads() throws {
+        try XCTSkipIf(ChartLayer.reduceMotion(), "Reduce Motion turns the shimmer off")
+        let view = try mount("""
+        state loading = true
+        state x = []
+        state series = []
+        Chart(type: .line, series: series, x: x, loading: loading, animated: true).id("chart")
+        """, state: [:])
+        let layer = try XCTUnwrap(view.element(id: "chart")?.renderObject as? ChartLayer)
+        let skeleton = try XCTUnwrap(layer.sublayers?.compactMap { $0 as? ChartSkeletonLayer }.first)
+        let shimmer = try XCTUnwrap(skeleton.sublayers?.first)
+        XCTAssertNotNil(shimmer.animation(forKey: "chartShimmer"))
+        view.runtime.set("loading", .bool(false))
+        view.updateNow()
+        XCTAssertNil(shimmer.animation(forKey: "chartShimmer"))
+        view.runtime.set("loading", .bool(true))
+        view.updateNow()
+        XCTAssertNotNil(shimmer.animation(forKey: "chartShimmer"))
+    }
+
     func testAnimationSettlesAndStopsFrameClock() throws {
         let sample = sampleData()
         let source = """

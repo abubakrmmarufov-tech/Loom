@@ -359,6 +359,20 @@ pub(super) struct Record<'a> {
     pub text: Option<&'a Rc<[Glyph]>>,
 }
 
+impl<'a> Record<'a> {
+    pub fn leaf(op: u32, p: &'a [u8]) -> Self {
+        Self {
+            op,
+            p,
+            end: 0,
+            split: 0,
+            image: None,
+            path: None,
+            text: None,
+        }
+    }
+}
+
 pub(super) fn body(frame: &[u8]) -> Result<&[u8]> {
     ensure!(
         (40..=268435456).contains(&frame.len()) && word(frame, 0) == 1 && word(frame, 4) == 32,
@@ -429,8 +443,20 @@ pub(super) fn read(
                 check_floats(&p[16..])?;
                 text = Some(changes.texts.lookup(&resources.texts, p)?);
             }
+            (69, 68) => {
+                check_floats(&p[..52])?;
+                check_floats(&p[64..])?;
+            }
+            (70, 20) => {
+                check_floats(&p[..12])?;
+                ensure!((0. ..=512.).contains(&scalar(p, 8)), "invalid shadow");
+            }
+            (72, 8) => {
+                ensure!(word(p, 0) <= 1, "invalid blend mode");
+                check_floats(&p[4..])?;
+            }
             (7, 32) | (9, 4) | (11, 24) => check_floats(p)?,
-            (8 | 10 | 12 | 66..=68, 0) => {}
+            (8 | 10 | 12 | 66..=68 | 71 | 73..=75, 0) => {}
             (13, 28..) => {
                 changes.uploads += 1;
                 changes.uploaded_bytes += p.len() - 28;

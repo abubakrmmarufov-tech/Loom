@@ -1,4 +1,4 @@
-name: Verify each Mac type-check fix by reverting one expression at a time
+name: Check the isolated Swift 6.2 fix after Telegram updated its GPUI mirror
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -11,49 +11,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 13b1985ee2a7214b3407e9489029610c3eb0f5fd
           fetch-depth: 6
           persist-credentials: false
-      - name: Select Xcode 26.2 and apply the one-line prerequisite separately
+      - name: Check the exact pull request source on Xcode 26.2
         run: |
           set -eo pipefail
           sudo xcode-select --switch /Applications/Xcode_26.2.app
           xcodebuild -version
           swift --version
-          test "$(git rev-parse HEAD^2)" = aa64da04be988b84d0401a27c92de99a1b4fccff
+          test "$(git rev-parse HEAD^2)" = 2c0895f284ebfd80626c192e3c08e01dc9b55e74
           git diff --check HEAD^2^ HEAD^2
           scripts/unsafe-diff.sh HEAD^2^ HEAD^2
           git diff --stat HEAD^2^ HEAD^2
           git restore --source=HEAD^2 --staged --worktree -- .
           git diff --exit-code HEAD^2
-          git restore --source=HEAD --staged --worktree -- Sources/LoomUI/GPUIMirror.swift
-          git diff HEAD^2
-          test "$(git diff --name-only HEAD^2)" = Sources/LoomUI/GPUIMirror.swift
-      - name: Check clean build and independently restore each original expression
+      - name: Compile the Mac target
+        run: swift build --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types
+      - name: Check the touched Mac features
         run: |
           set -eo pipefail
-          function buildLoomUITarget() {
-            swift build --target LoomUI -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=500
-          }
-          buildLoomUITarget 2>&1 | tee "$RUNNER_TEMP/clean.log"
-          grep -E '(GlassWave|GPUICapture|Renderer).swift:.*warning: expression took' "$RUNNER_TEMP/clean.log" | sort -u || true
-          failed=0
-          for file in GlassWave GPUICapture Renderer; do
-            path="Sources/LoomUI/$file.swift"
-            git restore --source=HEAD^2^ --worktree -- "$path"
-            echo "Testing with just $file reverted"
-            git diff --stat
-            if buildLoomUITarget >"$RUNNER_TEMP/$file.log" 2>&1; then
-              echo "Did not reproduce for $file"
-              failed=1
-            elif grep -E "$file.swift:.*error: the compiler is unable to type-check" "$RUNNER_TEMP/$file.log" | sort -u; then
-              echo "Confirmed original failure for $file"
-            else
-              tail -35 "$RUNNER_TEMP/$file.log"
-              failed=1
-            fi
-            git restore --source=HEAD^2 --worktree -- "$path"
-          done
-          git diff --exit-code
-          buildLoomUITarget
-          exit "$failed"
+          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'ViewportImageTests|GlassWaveTests' 2>&1 | tee "$RUNNER_TEMP/results.log"
+          grep -E 'testHostedFlightAnimatesViewportContentsRectWithoutSnapping.*passed' "$RUNNER_TEMP/results.log"
+          grep -E 'testSlotsNeverOverlapAndMapsShareARow.*passed' "$RUNNER_TEMP/results.log"
+      - name: Run the default AppKit lifecycle tests with the desktop changes
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD --staged --worktree -- .
+          git diff --exit-code HEAD
+          swift test -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types --filter 'LazyAppearanceTests|ViewAppearanceTests' 2>&1 | tee "$RUNNER_TEMP/lifecycle.log"
+          grep -E 'testAConditionalViewAppearsAndDisappearsOncePerCreation.*passed' "$RUNNER_TEMP/lifecycle.log"

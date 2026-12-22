@@ -257,8 +257,12 @@ extension LoomView {
     private func beginReorder(_ r: LoomReorder) -> Bool {
         guard let fe = r.forEach, let group = r.group, let container = r.container, let rect = slotRect(group) else { return false }
         if !r.lazy {
-            r.slots = fe.children.compactMap { localSlot($0, in: container) }
-            guard r.slots.count == fe.children.count else { return false }
+            var end: CGFloat = 0
+            r.slots = fe.children.map { row in
+                let slot = localSlot(row, in: container) ?? CGRect(x: r.horizontal ? end : 0, y: r.horizontal ? 0 : end, width: 0, height: 0)
+                end = r.main(slot).1
+                return slot
+            }
         }
         let lift = LoomLift(host: raisedLayerHost(forLift: true))
         lift.plateFrame = rect

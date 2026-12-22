@@ -104,6 +104,48 @@ struct GPUIPath: Equatable {
     var dashes: [Float] = []
 }
 
+struct GPUIGlassLook: Equatable {
+    var blur: Float = 0
+    var chroma: Float = 1
+    var level: Float = 0
+    var slope: Float = 1
+    var bend: Float = 0
+    var rim: Float = 0
+    var tintLift: Float = 0
+
+    static let lightGlass = GPUIGlassLook(blur: 5.5, chroma: 1.19, level: 0.4, slope: 0.635, bend: -0.043, rim: 0.3, tintLift: 0.08)
+    static let darkGlass = GPUIGlassLook(blur: 5.5, chroma: 1.12, level: 0.1255, slope: 1, bend: -0.4, rim: 0.21)
+    static let lightVisual = GPUIGlassLook(blur: 30, chroma: 0.19, level: 0.78, slope: 0.205, bend: -0.012)
+    static let darkVisual = GPUIGlassLook(blur: 30, chroma: 0.87, level: 0.106, slope: 0.54, bend: 0.014)
+
+    mutating func lift(for tint: UInt32) {
+        let alpha = Float(tint & 0xFF) / 255
+        guard tintLift > 0, alpha > 0, alpha < 0.9 else { return }
+        let light = Float(tint >> 24) * 0.2126 + Float(tint >> 16 & 0xFF) * 0.7152 + Float(tint >> 8 & 0xFF) * 0.0722
+        level += tintLift * light / 255 * alpha / (1 - alpha)
+        tintLift = 0
+    }
+}
+
+struct GPUIBackdrop: Equatable {
+    var rect: CGRect
+    var radii = GPUIRadii.zero
+    var look = GPUIGlassLook()
+    var tint: UInt32 = 0
+    var fallback: UInt32
+    var isLinear = false
+}
+
+struct GPUICastShadow: Equatable {
+    var x: Float
+    var y: Float
+    var blur: Float
+    var color: UInt32
+    var hidesContent = false
+}
+
+enum GPUIBlend: UInt32 { case softLight, imageSoftLight }
+
 enum GPUIItem: Equatable {
     case quad(GPUIQuad)
     case gradient(GPUIGradient)
@@ -119,6 +161,13 @@ enum GPUIItem: Equatable {
     case beginMask
     case maskContent
     case endMask
+    case backdrop(GPUIBackdrop)
+    case beginShadow(GPUICastShadow)
+    case endShadow
+    case pushBlend(GPUIBlend, Float)
+    case popBlend
+    case pushLayer
+    case popLayer
 }
 
 struct GPUIImageUpload {
@@ -287,6 +336,7 @@ private struct GPUIDisplayListWriter {
         case registerGlyph, releaseGlyph, registerText, releaseText, text, registerColorGlyph
         case keep = 32
         case radialGradient = 64, sweepGradient, beginMask, maskContent, endMask
+        case backdrop, beginShadow, endShadow, pushBlend, popBlend, pushLayer, popLayer
     }
 
     private var words = ContiguousArray<UInt32>()
@@ -484,6 +534,34 @@ private struct GPUIDisplayListWriter {
         case .beginMask: record(.beginMask)
         case .maskContent: record(.maskContent)
         case .endMask: record(.endMask)
+        case let .backdrop(backdrop):
+            record(.backdrop, 68)
+            rect(backdrop.rect)
+            radii(backdrop.radii)
+            scalar(backdrop.look.blur)
+            scalar(backdrop.look.chroma)
+            scalar(backdrop.look.level)
+            scalar(backdrop.look.slope)
+            scalar(backdrop.look.bend)
+            word(backdrop.tint)
+            word(backdrop.fallback)
+            word(backdrop.isLinear ? 1 : 0)
+            scalar(backdrop.look.rim)
+        case let .beginShadow(shadow):
+            record(.beginShadow, 20)
+            scalar(shadow.x)
+            scalar(shadow.y)
+            scalar(shadow.blur)
+            word(shadow.color)
+            word(shadow.hidesContent ? 1 : 0)
+        case .endShadow: record(.endShadow)
+        case let .pushBlend(blend, opacity):
+            record(.pushBlend, 8)
+            word(blend.rawValue)
+            scalar(opacity)
+        case .popBlend: record(.popBlend)
+        case .pushLayer: record(.pushLayer)
+        case .popLayer: record(.popLayer)
         }
     }
 

@@ -1785,3 +1785,293 @@ fn the_damage_overlay_shows_what_a_frame_redraws() {
     check(&marked, 64, 7, 7, [0, 200, 83, 255]);
     check(&marked, 64, 40, 40, [255; 4]);
 }
+
+fn at(pixels: &[u8], width: usize, x: usize, y: usize) -> [u8; 3] {
+    let i = (y * width + x) * 4;
+    [pixels[i + 2], pixels[i + 1], pixels[i]]
+}
+
+fn begin_shadow(list: &mut List, x: f32, y: f32, blur: f32, color: u32) {
+    list.push(70, &[F(x), F(y), F(blur), color, 0]);
+}
+
+fn moved(list: &mut List, x: f32, y: f32) {
+    list.push(11, &[F(1.), 0, 0, F(1.), F(x), F(y)]);
+}
+
+fn below(distance: f32, sigma: f32) -> f32 {
+    let steps = 4000;
+    let low = -5. * sigma;
+    let step = (distance - low) / steps as f32;
+    let density = |x: f32| (-0.5 * (x / sigma).powi(2)).exp() / (sigma * std::f32::consts::TAU.sqrt());
+    (0..steps).map(|i| density(low + (i as f32 + 0.5) * step) * step).sum()
+}
+
+#[test]
+fn group_shadow_follows_the_gaussian_and_every_child() {
+    let mut list = List::new();
+    list.quad([0., 0., 400., 200.], WHITE);
+    begin_shadow(&mut list, 0., 0., 10., 0x000000ff);
+    list.quad([200., -200., 100., 600.], RED);
+    list.quad([290., -200., 400., 600.], GREEN);
+    list.push(71, &[]);
+    let pixels = surface(400, 200).read(&list.finish()).unwrap();
+    for x in (150..200).step_by(5) {
+        let expected = 255. * (1. - below(x as f32 + 0.5 - 200., paint::shadow_sigma(10.)));
+        let [red, green, blue] = at(&pixels, 400, x, 100);
+        assert_eq!(red, blue);
+        assert!((green as f32 - expected).abs() < 2.5, "at {x}: {green}, not {expected}");
+    }
+    check(&pixels, 400, 250, 100, [255, 0, 0, 255]);
+    check(&pixels, 400, 350, 100, [0, 255, 0, 255]);
+}
+
+#[test]
+fn a_moving_shadow_is_blurred_once() {
+    let frame = |x: f32, y: f32, color: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 300., 300.], WHITE);
+        moved(&mut list, x, y);
+        begin_shadow(&mut list, 0., 6., 12., 0x00000080);
+        list.quad([0., 0., 60., 40.], color);
+        list.quad([40., 20., 60., 60.], color);
+        list.push(71, &[]);
+        list.push(12, &[]);
+        list.finish()
+    };
+    let mut moving = surface(300, 300);
+    for step in 0..20 {
+        let list = frame(30.25 + step as f32 * 3.5, 40. + step as f32 * 7., RED);
+        let pixels = moving.read(&list).unwrap();
+        let fresh = surface(300, 300).read(&list).unwrap();
+        assert!(close(&pixels, &fresh, 1), "step {step}");
+    }
+    assert_eq!(moving.cache.blurs, 1);
+    moving.read(&frame(30.25, 40., BLUE)).unwrap();
+    assert_eq!(moving.cache.blurs, 2);
+}
+
+#[test]
+fn a_panel_keeps_its_shadow_while_its_content_changes() {
+    let frame = |inner: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 300., 300.], WHITE);
+        begin_shadow(&mut list, 0., 8., 14., 0x00000099);
+        list.push(7, &[F(80.), F(80.), F(120.), F(100.), F(16.), F(16.), F(16.), F(16.)]);
+        list.quad([80., 80., 120., 100.], GREEN);
+        list.quad([90. + inner, 90., 20., 20.], RED);
+        list.push(8, &[]);
+        list.push(71, &[]);
+        list.finish()
+    };
+    let mut panel = surface(300, 300);
+    for step in 0..10 {
+        panel.read(&frame(step as f32 * 4.)).unwrap();
+    }
+    assert_eq!(panel.cache.blurs, 1);
+    let pixels = panel.read(&frame(0.)).unwrap();
+    check(&pixels, 300, 95, 95, [255, 0, 0, 255]);
+    check(&pixels, 300, 140, 160, [0, 255, 0, 255]);
+    let [below, _, _] = at(&pixels, 300, 140, 185);
+    assert!((110..=190).contains(&below), "{below}");
+    check(&pixels, 300, 140, 10, [255, 255, 255, 255]);
+}
+
+#[test]
+fn a_shadow_from_outside_the_window_reaches_into_it() {
+    let mut list = List::new();
+    list.quad([0., 0., 200., 200.], WHITE);
+    begin_shadow(&mut list, 0., 0., 20., 0x000000ff);
+    list.quad([-100., 0., 90., 200.], RED);
+    list.push(71, &[]);
+    let pixels = surface(200, 200).read(&list.finish()).unwrap();
+    assert!(at(&pixels, 200, 1, 100)[0] < 200);
+    assert_eq!(at(&pixels, 200, 150, 100), [255, 255, 255]);
+}
+
+fn backdrop(list: &mut List, rect: [f32; 4], values: [f32; 3], tint: u32, flat: u32, linear: u32) {
+    let mut payload = rect.map(F).to_vec();
+    payload.extend([0; 4]);
+    payload.extend(values.map(F));
+    payload.extend([F(1.), 0]);
+    payload.extend([tint, flat, linear]);
+    payload.push(F(0.));
+    list.push(69, &payload);
+}
+
+#[test]
+fn backdrop_blurs_saturates_and_tints_what_is_below() {
+    let frame = |linear: u32, tint: u32| {
+        let mut list = List::new();
+        list.quad([0., 0., 200., 200.], WHITE);
+        list.quad([200., 0., 200., 200.], 0x000000ff);
+        backdrop(&mut list, [0., 50., 400., 100.], [10., 1., 0.], tint, RED, linear);
+        list.finish()
+    };
+    let pixels = surface(400, 200).read(&frame(0, 0)).unwrap();
+    let encode = |v: f32| if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 };
+    let light = surface(400, 200).read(&frame(1, 0)).unwrap();
+    for x in (170..230).step_by(4) {
+        let share = 1. - below(x as f32 + 0.5 - 200., 10.);
+        let gamma = at(&pixels, 400, x, 100)[0] as f32;
+        assert!((gamma - 255. * share).abs() < 3., "at {x}: {gamma}");
+        let linear = at(&light, 400, x, 100)[0] as f32;
+        assert!((linear - 255. * encode(share)).abs() < 5., "at {x}: {linear}");
+    }
+    assert_eq!(at(&pixels, 400, 199, 20), [255, 255, 255]);
+    let tinted = surface(400, 200).read(&frame(0, 0x0000ff80)).unwrap();
+    check(&tinted, 400, 20, 100, [127, 127, 255, 255]);
+
+    let mut list = List::new();
+    list.quad([0., 0., 100., 100.], 0xcc6633ff);
+    backdrop(&mut list, [20., 20., 60., 60.], [0., 1.8, 0.], 0, RED, 1);
+    let pixels = surface(100, 100).read(&list.finish()).unwrap();
+    check(&pixels, 100, 50, 50, [244, 68, 0, 255]);
+}
+
+#[test]
+fn partial_frame_matches_full_redraw_below_backdrops_shadows_and_blends() {
+    let frame = |x: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 128., 128.], WHITE);
+        list.quad([x, 50., 20., 20.], BLUE);
+        backdrop(&mut list, [0., 0., 128., 40.], [12., 1., 0.], 0xffffff40, 0xffffffff, 0);
+        begin_shadow(&mut list, 0., 4., 8., 0x00000080);
+        list.quad([x, 80., 12., 12.], RED);
+        list.push(71, &[]);
+        list.push(72, &[0, F(0.5)]);
+        list.quad([90., 60., 30., 30.], GREEN);
+        list.push(73, &[]);
+        list.finish()
+    };
+    assert_partial_matches_full(&frame(20.), &frame(23.), 128, 128);
+    assert_partial_matches_full(&frame(23.), &frame(80.), 128, 128);
+}
+
+#[test]
+fn backdrop_with_nothing_below_is_flat() {
+    let mut list = List::new();
+    list.push(9, &[F(0.5)]);
+    backdrop(&mut list, [0., 0., 100., 100.], [10., 1., 0.], 0, 0x336699ff, 0);
+    list.quad([0., 0., 10., 10.], RED);
+    list.push(10, &[]);
+    let pixels = surface(100, 100).read(&list.finish()).unwrap();
+    assert_eq!(pixels[(50 * 100 + 50) * 4 + 3], 128);
+}
+
+fn blended(base: u32, top: u32, mode: u32, opacity: f32) -> [u8; 3] {
+    let mut list = List::new();
+    list.quad([0., 0., 64., 64.], base);
+    list.push(72, &[mode, F(opacity)]);
+    list.quad([16., 16., 32., 32.], top);
+    list.push(73, &[]);
+    let pixels = surface(64, 64).read(&list.finish()).unwrap();
+    let edge = at(&pixels, 64, 4, 4);
+    let [red, green, blue, _] = base.to_be_bytes();
+    assert_eq!(edge, [red, green, blue]);
+    at(&pixels, 64, 32, 32)
+}
+
+#[test]
+fn soft_light_matches_core_animation_and_core_image() {
+    let gray = |v: u32| v << 24 | v << 16 | v << 8 | 255;
+    for (base, top, opacity, animation, image) in [
+        (26, 0, 1., 3, 0),
+        (26, 191, 1., 37, 27),
+        (26, 255, 1., 48, 55),
+        (77, 64, 1., 50, 29),
+        (77, 255, 0.5, 103, 110),
+        (153, 0, 1., 92, 90),
+        (153, 191, 1., 184, 155),
+        (153, 255, 1., 214, 198),
+        (153, 0, 0.5, 122, 126),
+        (230, 64, 1., 218, 208),
+        (230, 255, 0.5, 241, 235),
+    ] {
+        for (mode, expected) in [(0, animation), (1, image)] {
+            let actual = blended(gray(base), gray(top), mode, opacity);
+            assert!(
+                actual.iter().all(|v| v.abs_diff(expected) <= 1 + mode as u8),
+                "{base} under {top} at {opacity} in mode {mode}: {actual:?}, not {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_still_blended_wallpaper_is_kept_while_content_moves_over_it() {
+    let frame = |y: f32, tone: u32| {
+        let mut list = List::new();
+        list.push(74, &[]);
+        list.quad([0., 0., 200., 200.], 0x999999ff);
+        list.push(72, &[0, F(0.5)]);
+        list.quad([20., 20., 100., 100.], tone);
+        list.push(73, &[]);
+        list.push(75, &[]);
+        list.quad([50., y, 40., 20.], RED);
+        list.finish()
+    };
+    let mut scrolling = surface(200, 200);
+    for step in 0..3 {
+        scrolling.read(&frame(step as f32, 0xffffffff)).unwrap();
+    }
+    let settled = scrolling.cache.rasters;
+    for step in 3..30 {
+        let list = frame(step as f32 * 4., 0xffffffff);
+        let pixels = scrolling.read(&list).unwrap();
+        assert!(close(&pixels, &surface(200, 200).read(&list).unwrap(), 1));
+    }
+    assert_eq!(scrolling.cache.rasters, settled);
+    let pixels = scrolling.read(&frame(150., 0xffffffff)).unwrap();
+    check(&pixels, 200, 40, 40, [184, 184, 184, 255]);
+    check(&pixels, 200, 180, 180, [153, 153, 153, 255]);
+    check(&pixels, 200, 60, 160, [255, 0, 0, 255]);
+}
+
+#[test]
+#[ignore]
+fn glass_bars_gpu_time() {
+    use objc2_metal::MTLCommandBuffer;
+    let frame = |step: u32, blur: f32, bars: bool| {
+        let mut list = List::new();
+        list.quad([0., 0., 2160., 1600.], 0x6ba587ff);
+        for row in 0..60 {
+            let y = row as f32 * 90. - (step % 90) as f32;
+            list.quad([60. + (row % 3) as f32 * 300., y, 900., 72.], 0xffffffff);
+            for word in 0..12 {
+                list.quad([90. + word as f32 * 70., y + 20., 54., 24.], 0x222222ff);
+            }
+        }
+        for rect in [[24., 20., 2112., 112.], [24., 1464., 2112., 112.], [24., 1330., 900., 100.]] {
+            if bars {
+                backdrop(&mut list, rect, [blur, 1.8, 0.], 0xffffff73, WHITE, 0);
+            } else {
+                list.quad(rect, 0xffffffff);
+            }
+        }
+        list.finish()
+    };
+    for blur in [11., 60.] {
+        let mut p95 = [0.; 2];
+        for (index, bars) in [false, true].into_iter().enumerate() {
+            let mut s = surface(2160, 1600);
+            let mut times = Vec::new();
+            for step in 0..330 {
+                s.prepare(&frame(step * 7, blur, bars)).unwrap();
+                let command = s.renderer.render_scene(&s.scene, s.viewport).unwrap();
+                command.waitUntilCompleted();
+                assert!(command.error().is_none());
+                if step >= 30 {
+                    times.push((command.GPUEndTime() - command.GPUStartTime()) * 1000.);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            p95[index] = times[284];
+            println!(
+                "MEASURE glass bars blur={blur} bars={bars} gpu ms p50={:.3} p95={:.3} p99={:.3}",
+                times[149], times[284], times[296]
+            );
+        }
+        println!("MEASURE glass bars blur={blur} adds {:.3} ms at p95", p95[1] - p95[0]);
+    }
+}

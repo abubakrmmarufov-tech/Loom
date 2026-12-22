@@ -1,6 +1,6 @@
 # Loom layout bench
 
-34 dense messenger screens, each driven by a script for 240 frames at 120 Hz. Data is seeded and input is replayed, so two runs do the same work to within a few percent. The windows are as tall as a 5K display allows (1,360 points), the lists as long as a heavy account's, and the flings as hard as a trackpad gives.
+35 dense messenger screens, each driven by a script for 240 frames at 120 Hz. Data is seeded and input is replayed, so two runs do the same work to within a few percent. The windows are as tall as a 5K display allows (1,360 points), the lists as long as a heavy account's, and the flings as hard as a trackpad gives.
 
 ```sh
 swift run LoomLayoutBench                                              # all scenarios, Core Animation

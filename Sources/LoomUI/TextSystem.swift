@@ -809,9 +809,9 @@ final class TextBox {
             for sourceRange in ranges {
                 let range = NSIntersectionRange(sourceRange, lineRange)
                 guard range.length > 0 else { continue }
-                let start = CTLineGetOffsetForStringIndex(line, range.location, nil)
-                let end = CTLineGetOffsetForStringIndex(line, NSMaxRange(range), nil)
-                out.append(CGRect(x: min(start, end) + origins[i].x, y: y, width: abs(end - start), height: h))
+                for span in visualSpans(range, in: line) {
+                    out.append(CGRect(x: span.lowerBound + origins[i].x, y: y, width: span.upperBound - span.lowerBound, height: h))
+                }
             }
         }
         return out
@@ -982,16 +982,18 @@ final class TextBox {
                 if bg.badge {
                     var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
                     CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-                    let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-                    let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil) + (hi == NSMaxRange(bg.range) ? TextBox.badgeTrail : 0)
+                    let spans = visualSpans(NSRange(location: lo, length: hi - lo), in: line)
+                    let x0 = o.x + spans[0].lowerBound
+                    let x1 = o.x + spans[spans.count - 1].upperBound + (hi == NSMaxRange(bg.range) ? TextBox.badgeTrail : 0)
                     let lineHeight = ascent + descent + leading + TextBox.badgeGrow
                     let glyphCenter = o.y - (bg.ascent - bg.descent) / 2
                     let rect = CGRect(x: x0, y: glyphCenter - lineHeight / 2, width: x1 - x0, height: lineHeight)
                     figures.append((.rounded(rect, radius: rect.height / 2), bg.color))
                     continue
                 }
-                let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil) - (lo == bg.range.location ? bg.pad : 0)
-                let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil)
+                let spans = visualSpans(NSRange(location: lo, length: hi - lo), in: line)
+                let x0 = o.x + spans[0].lowerBound - (lo == bg.range.location ? bg.pad : 0)
+                let x1 = o.x + spans[spans.count - 1].upperBound
                 let rect = CGRect(x: max(0, x0), y: o.y - bg.ascent - 1, width: x1 - max(0, x0), height: bg.ascent + bg.descent + 2)
                 figures.append((.rounded(rect, radius: min(4, rect.height / 2)), bg.color))
             }
@@ -1025,8 +1027,8 @@ final class TextBox {
     }
 
     private func horizontalSpan(of line: CTLine, at origin: CGPoint, from lo: Int, to hi: Int) -> (CGFloat, CGFloat) {
-        let start = CTLineGetOffsetForStringIndex(line, lo, nil), end = CTLineGetOffsetForStringIndex(line, hi, nil)
-        return (origin.x + max(0, min(start, end)), origin.x + min(LoomTypesetter.lineWidth(line), max(start, end)))
+        let spans = visualSpans(NSRange(location: lo, length: hi - lo), in: line)
+        return (origin.x + max(0, spans[0].lowerBound), origin.x + min(LoomTypesetter.lineWidth(line), spans[spans.count - 1].upperBound))
     }
 
     private func blockRects(_ range: NSRange, ascent: CGFloat, descent: CGFloat, ends: [Int]?) -> [CGRect] {
@@ -1084,10 +1086,10 @@ final class TextBox {
             for link in links where link.range.location >= 0 && link.range.length > 0 && link.range.length <= string.length - link.range.location {
                 let lo = max(link.range.location, r.location), hi = min(link.range.location + link.range.length, r.location + r.length)
                 guard lo < hi else { continue }
-                let x0 = o.x + CTLineGetOffsetForStringIndex(line, lo, nil)
-                let x1 = o.x + CTLineGetOffsetForStringIndex(line, hi, nil)
-                let frame = CGRect(x: min(x0, x1), y: o.y - ascent, width: abs(x1 - x0), height: ascent + descent)
-                if frame.contains(p) { return (link.target, frame, link.range, nil) }
+                for span in visualSpans(NSRange(location: lo, length: hi - lo), in: line) {
+                    let frame = CGRect(x: o.x + span.lowerBound, y: o.y - ascent, width: span.upperBound - span.lowerBound, height: ascent + descent)
+                    if frame.contains(p) { return (link.target, frame, link.range, nil) }
+                }
             }
         }
         return nil

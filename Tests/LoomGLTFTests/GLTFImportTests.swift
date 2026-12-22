@@ -519,4 +519,12 @@ final class GLTFImportTests: XCTestCase {
         }
         XCTAssertGreaterThan(accepted, 0)
     }
+
+    func testDataURIBase64PaddingRespectsExactByteLimit() throws {
+        let one = try GLTFStore.load(uri: "data:application/octet-stream;base64,QQ==", maxBytes: 1, options: .plugin)
+        XCTAssertEqual(one, Data([0x41]))
+        let two = try GLTFStore.load(uri: "data:application/octet-stream;base64,QUI=", maxBytes: 2, options: .plugin)
+        XCTAssertEqual(two, Data([0x41, 0x42]))
+        XCTAssertThrowsError(try GLTFStore.load(uri: "data:application/octet-stream;base64,QUI=", maxBytes: 1, options: .plugin))
+    }
 }

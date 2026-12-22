@@ -12,8 +12,12 @@ case "$(uname -s)" in
     *) name=loom_gpui.dll; link=(); swift=() ;;
 esac
 
-(cd ../gpui && cargo rustc --release --locked --lib --crate-type cdylib --features "$features" ${link[@]+"${link[@]}"})
-library=$(cd ../gpui && CDPATH='' cd -- "${CARGO_TARGET_DIR:-target}/release" && pwd -P)
+library=$(
+    cd ../gpui
+    cargo rustc --release --locked --lib --crate-type cdylib --features "$features" \
+        --message-format=json-render-diagnostics ${link[@]+"${link[@]}"} |
+        python3 ../desktop/package-library.py "$name"
+)
 if [[ "$name" == *.dll ]]; then
     library=$(cygpath -m "$library")
     cp "$library/loom_gpui.dll.lib" "$library/loom_gpui.lib"

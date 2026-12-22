@@ -205,7 +205,11 @@ extension Renderer {
     var limits: LoomLimits { LoomLimits.of(trust) }
 
     static func anchorPoint(_ e: Element) -> CGPoint {
-        e.style.anchor == .null || e.kind.isScroll ? CGPoint(x: 0.5, y: 0.5) : LoomSurfaceValues.anchor(e.style.anchor)
+        let value = e.style.anchor
+        guard value != .null, !e.kind.isScroll else { return CGPoint(x: 0.5, y: 0.5) }
+        var point = LoomSurfaceValues.anchor(value)
+        if e.rightToLeft, case .string = value { point.x = 1 - point.x }
+        return point
     }
 
     func applySurface(_ l: LoomLayer, _ e: Element) {

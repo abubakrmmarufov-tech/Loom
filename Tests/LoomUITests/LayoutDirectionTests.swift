@@ -127,6 +127,27 @@ final class LayoutDirectionTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(rtl.element(id: "f")?.renderObject as? CALayer).transform.m11, -1)
     }
 
+    func testNamedAnchorsMirrorInRightToLeft() throws {
+        let source = """
+        state kept = false
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().fill("red").frame(width: 40, height: 10).anchor(.leading).scale(x: 0.5).id("leading")
+            Rect().fill("blue").frame(width: 40, height: 10).anchor(.topTrailing).scale(x: 0.5).id("trailing")
+            Rect().fill("green").frame(width: 40, height: 10).anchor(x: 0, y: 0.5).id("point")
+        }.frame(width: 100).layoutDirection(kept ? .leftToRight : .rightToLeft)
+        """
+        let live = try view(source, rtl: true)
+        for kept in [false, true, false] {
+            live.runtime.set("kept", .bool(kept))
+            live.updateNow()
+            for (id, expected) in [("leading", CGFloat(kept ? 0 : 1)), ("trailing", kept ? 1 : 0), ("point", 0)] {
+                let layer = try XCTUnwrap(live.element(id: id)?.renderObject as? CALayer)
+                XCTAssertEqual(layer.anchorPoint.x, expected, "\(id), kept \(kept)")
+                XCTAssertEqual(layer.position.x - layer.anchorPoint.x * layer.bounds.width, kept ? 0 : 60, "\(id), kept \(kept)")
+            }
+        }
+    }
+
     func testPaddedLeafContentKeepsItsInsetOnTheLeadingSide() throws {
         let source = """
         VStack(alignment: .leading, spacing: 0) {

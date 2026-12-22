@@ -1,0 +1,10 @@
+import "./kit.loom"
+state chats = []
+VStack(spacing: 0) {
+    HStack { Text("Edit").color(.accent); Spacer(); HStack(spacing: 6) { Spinner().frame(width: 14, height: 14); Text("Connecting to proxy…").font(size: 16, weight: "semibold") }; Spacer(); Image("square.and.pencil").color(.accent).frame(width: 18, height: 18) }.padding(h: 14).frame(height: 48).fillWidth()
+    ScrollView {
+        List(spacing: 0) {
+            for c in chats key c.id { ChatRow(c: c).border(.separator, bottom: 1).transition("grow@0.9|shrink@0.9") }
+        }
+    }.grow().id("chats")
+}.background(.background)

@@ -217,6 +217,26 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(edits, [["1", "1"], ["3", "3"], ["0", "0"]])
     }
 
+    func testSliderDragStopsAtTheMaximumBetweenSteps() throws {
+        let screen = try open("""
+        state volume = 0
+        Slider(value: $volume, min: 0, max: 10, step: 6).frame(width: 200, height: 100)
+            .onChange { emit("changed", volume, newValue) }
+        """)
+        var edits: [[String]] = []
+        screen.emitted = { _, args in
+            edits.append(args.map(\.text))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        let middle = CGPoint(x: 100, y: 50), end = CGPoint(x: 192, y: 50)
+        screen.down(middle, button: 0, clicks: 1, modifiers: 0)
+        screen.move(end, held: true)
+        screen.move(end, held: true)
+        screen.up(end, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(edits, [["6", "6"], ["10", "10"]])
+    }
+
     func testBoundSegmentChangeRunsOnceBeforeTap() throws {
         let screen = try open("""
         state tab = 1

@@ -84,7 +84,7 @@ final class FlatLayer: LoomLayer {
     }
 
     #if (DEBUG || LOOM_BENCH) && os(macOS)
-    private var scene: GPUIFlatScene?
+    private var scene: GPUIFlatScene? { didSet { if scene !== oldValue { GPUIMirrorChanges.shared.touch(self, .contents) } } }
     override var gpuiDrawing: GPUIDrawing? { scene }
     override var shownContents: AnyObject? { contents as AnyObject? ?? scene }
     var isPainted: Bool { scene != nil || paintedContents != nil }
@@ -362,7 +362,8 @@ enum Flattener {
             case let .fill(r, c, radius, ellipse):
                 ctx.setFillColor(c)
                 if ellipse { ctx.fillEllipse(in: r) } else if radius > 0 {
-                    ctx.addPath(CGPath(roundedRect: r, cornerWidth: min(radius, r.width / 2), cornerHeight: min(radius, r.height / 2), transform: nil))
+                    let corner = min(radius, min(r.width, r.height) / 2)
+                    ctx.addPath(CGPath(roundedRect: r, cornerWidth: corner, cornerHeight: corner, transform: nil))
                     ctx.fillPath()
                 } else { ctx.fill(r) }
             case let .drawnFill(r, c, radii):
@@ -376,7 +377,8 @@ enum Flattener {
                 ctx.setStrokeColor(c)
                 ctx.setLineWidth(w)
                 let rr = r.insetBy(dx: w / 2, dy: w / 2)
-                ctx.addPath(CGPath(roundedRect: rr, cornerWidth: min(radius, rr.width / 2), cornerHeight: min(radius, rr.height / 2), transform: nil))
+                let corner = min(radius, min(rr.width, rr.height) / 2)
+                ctx.addPath(CGPath(roundedRect: rr, cornerWidth: corner, cornerHeight: corner, transform: nil))
                 ctx.strokePath()
             case let .text(r, box, c, inset, align):
                 ctx.saveGState()

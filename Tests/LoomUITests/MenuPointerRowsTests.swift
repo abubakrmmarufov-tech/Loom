@@ -69,6 +69,51 @@ final class MenuPointerRowsTests: XCTestCase {
         XCTAssertEqual(menu.levels.first?.selected, 1)
     }
 
+    func testRefreshingMenuRowsDoesNotHandASubmenuToAnotherRow() throws {
+        let doc = try LoomCompiler.compile("""
+        state items = []
+        state selected = -1
+        VStack(spacing: 0) {
+            Text("First").frame(width: 120, height: 30).id("menu.0")
+            Text("Second").frame(width: 120, height: 30).id("menu.1")
+        }
+        """)
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let source = NSObject()
+        var finish: (([LoomMenuEntry]) -> Void)?
+        let move = LoomMenuEntry(title: "Move", submenu: [LoomMenuEntry(title: "Work")])
+        let mute = LoomMenuEntry(title: "Mute", submenu: [LoomMenuEntry(title: "1 hour")])
+        let folders = LoomMenuEntry(title: "Folders", loadSubmenu: { finish = $0 })
+        let menu = LoomMenuPresenter(entries: [move, mute], style: .init(backdrop: .veil, dark: false, fill: CGColor(gray: 1, alpha: 1))) { items in
+            LoomView(document: doc, initialState: ["items": items], frame: NSRect(x: 0, y: 0, width: 180, height: 60))
+        }
+        menu.rootSource = source
+        menu.onLevel = { [weak menu] _, _ in
+            menu?.windows.first?.alphaValue = 0
+            menu?.windows.first?.ignoresMouseEvents = true
+        }
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        menu.show(event: click, from: try XCTUnwrap(window.contentView))
+        defer { menu.close() }
+        let level = try XCTUnwrap(menu.levels.first)
+        menu.presentSubmenu(from: level, row: 0)
+        XCTAssertEqual(menu.levels.count, 2)
+        menu.update(source: source, entries: [move, mute])
+        XCTAssertEqual(menu.levels.count, 2)
+        menu.update(source: source, entries: [mute, move])
+        XCTAssertEqual(menu.levels.count, 1)
+
+        menu.update(source: source, entries: [folders, mute])
+        menu.presentSubmenu(from: level, row: 0)
+        menu.update(source: source, entries: [LoomMenuEntry(title: "Copy"), folders])
+        try XCTUnwrap(finish)([LoomMenuEntry(title: "Archive")])
+        XCTAssertTrue(level.entries[0].submenu.isEmpty)
+        XCTAssertEqual(menu.levels.count, 1)
+    }
+
     func testPointerRowsKeepEntryOrderAndFirstDuplicate() throws {
         let document = try LoomCompiler.compile("""
         ZStack(alignment: .topLeading) {

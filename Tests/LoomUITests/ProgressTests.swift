@@ -210,6 +210,25 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(replayed.model.ring.alpha, 1)
     }
 
+    func testRadialProgressKeepsTurningAfterItsViewRejoinsTheWindow() throws {
+        let v = try view("""
+        ZStack { RadialProgress("fetching", progress: 0.3).frame(width: 40, height: 40).id("r") }
+        """)
+        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = v
+        v.updateNow()
+        let l = try XCTUnwrap(v.element(id: "r")?.renderObject as? RadialProgressLayer)
+        let applied = try XCTUnwrap(l.arc.animation(forKey: "rotation") as? CABasicAnimation)
+        window.contentView = nil
+        l.arc.removeAnimation(forKey: "rotation")
+        window.contentView = v
+        let revived = try XCTUnwrap(l.arc.animation(forKey: "rotation") as? CABasicAnimation)
+        XCTAssertEqual(revived.beginTime, applied.beginTime)
+        window.contentView = nil
+        window.close()
+    }
+
     func testRadialProgressCutoutMasksTheDisc() throws {
         let v = try view("""
         state s = "fetching"

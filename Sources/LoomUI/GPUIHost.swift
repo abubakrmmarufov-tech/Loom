@@ -81,6 +81,7 @@ final class LoomGPUIWindowSurface {
     private var failed = false
     private var log = GPUIFrameLog()
     private(set) var submissions = 0
+    var keepsClock: Bool { stopClock != nil }
     var showsFrames: Bool { handle != nil && !failed }
 
     init(window: NSWindow) {

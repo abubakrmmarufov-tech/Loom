@@ -97,6 +97,27 @@ final class ReorderActivityTests: XCTestCase {
         XCTAssertEqual(events, [])
     }
 
+    func testARowThatShowsNothingDoesNotStopADrag() throws {
+        let source = """
+        state rows = ["a", "x", "b", "c"]
+        VStack(spacing: 0) {
+            for row in rows key row {
+                if row != "x" { Rect().frame(height: 40).fillWidth().background(.accent).id(row) }
+            }.onMove { emit("move", from, to) }
+        }
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
+        view.updateNow()
+        var events: [String] = []
+        view.onEmit = { name, args in events.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
+        view.reorderMouseDown(CGPoint(x: 20, y: 20))
+        XCTAssertTrue(view.reorderMouseDragged(CGPoint(x: 20, y: 70)))
+        XCTAssertTrue(view.reorderMouseDragged(CGPoint(x: 20, y: 100)))
+        XCTAssertTrue(view.reorderMouseUp())
+        view.update(context: LoomUIContext(theme: .dark, localize: { $0 }))
+        XCTAssertEqual(events, ["move:0,3"])
+    }
+
     func testRemovingActiveRowClearsActivity() throws {
         let view = try view()
         view.reorderMouseDown(CGPoint(x: 20, y: 20))

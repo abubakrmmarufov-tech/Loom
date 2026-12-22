@@ -4,127 +4,7 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomUI
 
-final class GPUIMirrorPixelTests: XCTestCase {
-    private static let bridge: ValueTransformer? = {
-        guard let path = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"],
-              let type = Bundle(path: path)?.principalClass as? ValueTransformer.Type else { return nil }
-        return type.init()
-    }()
-
-    private let size = CGSize(width: 160, height: 120)
-    private let scale: CGFloat = 2
-    private var width: Int { Int(size.width * scale) }
-    private var height: Int { Int(size.height * scale) }
-
-    private func color(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> CGColor {
-        CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
-    }
-
-    private func makeRoot() -> CALayer {
-        let root = CALayer()
-        root.isGeometryFlipped = true
-        root.frame = CGRect(origin: .zero, size: size)
-        root.backgroundColor = color(1, 1, 1)
-        return root
-    }
-
-    @discardableResult
-    private func box(_ frame: CGRect, _ fill: CGColor?, in parent: CALayer) -> CALayer {
-        let layer = CALayer()
-        layer.delegate = LoomActionlessDelegate.shared
-        layer.contentsScale = scale
-        layer.frame = frame
-        layer.backgroundColor = fill
-        parent.addSublayer(layer)
-        return layer
-    }
-
-    private func picture(_ width: Int, _ height: Int) throws -> CGImage {
-        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        for (index, tint) in [color(1, 0, 0), color(0, 1, 0), color(0, 0, 1), color(1, 1, 0, 0.5)].enumerated() {
-            context.setFillColor(tint)
-            context.fill(CGRect(x: index % 2 * width / 2, y: index / 2 * height / 2, width: width / 2, height: height / 2))
-        }
-        return try XCTUnwrap(context.makeImage())
-    }
-
-    private func reference(_ root: CALayer) throws -> [UInt8] {
-        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
-        let queue = try XCTUnwrap(device.makeCommandQueue())
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        descriptor.usage = [.renderTarget, .shaderRead]
-        descriptor.storageMode = .shared
-        let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
-        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let renderer = CARenderer(mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue, kCARendererColorSpace: space])
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let canvas = CALayer()
-        canvas.frame = CGRect(x: 0, y: 0, width: width, height: height)
-        root.transform = CATransform3DMakeScale(scale, scale, 1)
-        root.position = CGPoint(x: width / 2, y: height / 2)
-        canvas.addSublayer(root)
-        renderer.layer = canvas
-        renderer.bounds = canvas.bounds
-        CATransaction.commit()
-        CATransaction.flush()
-        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
-        renderer.addUpdate(renderer.bounds)
-        renderer.render()
-        renderer.endFrame()
-        let buffer = try XCTUnwrap(queue.makeCommandBuffer())
-        buffer.commit()
-        buffer.waitUntilCompleted()
-        renderer.layer = nil
-        root.removeFromSuperlayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        root.transform = CATransform3DIdentity
-        root.position = CGPoint(x: size.width / 2, y: size.height / 2)
-        CATransaction.commit()
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        texture.getBytes(&pixels, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        return (0 ..< height).reversed().flatMap { pixels[($0 * width * 4) ..< (($0 + 1) * width * 4)] }
-    }
-
-    private func mirrored(_ root: CALayer) throws -> [UInt8] {
-        guard let bridge = Self.bridge else { throw XCTSkip("set LOOM_GPUI_BUNDLE to the bundle built by Devkit/gpui/build.sh") }
-        let mirror = GPUIMirror()
-        let frame = mirror.frame(root: root, size: size, scale: scale, time: 1)
-        let request: [Any] = ["render", width, height, Double(scale), frame.data]
-        return [UInt8](try XCTUnwrap(bridge.transformedValue(request) as? Data))
-    }
-
-    private func save(_ pixels: [UInt8], _ name: String) {
-        guard let folder = ProcessInfo.processInfo.environment["LOOM_GPUI_SHOTS"], let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
-        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
-            .write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
-    }
-
-    private func compare(_ root: CALayer, _ name: String, tolerance: Int = 24, allowed: Double = 0.01, line: UInt = #line) throws {
-        let mirrored = try mirrored(root)
-        let reference = try reference(root)
-        save(mirrored, name + "-gpui")
-        save(reference, name + "-ca")
-        var different = 0
-        for pixel in 0 ..< width * height {
-            let worst = (0 ..< 4).map { (channel: Int) -> Int in
-                let index: Int = pixel * 4 + channel
-                return abs(Int(mirrored[index]) - Int(reference[index]))
-            }.max() ?? 0
-            if worst > tolerance { different += 1 }
-        }
-        let share = Double(different) / Double(width * height)
-        print("MEASURE pixels \(name): \(String(format: "%.3f", share * 100))% differ")
-        XCTAssertLessThanOrEqual(share, allowed, name, line: line)
-    }
-
+final class GPUIMirrorPixelTests: GPUIPixelTestCase {
     func testQuadsClipsAndOrder() throws {
         let root = makeRoot()
         let clip = box(CGRect(x: 10, y: 10, width: 80, height: 60), color(0.8, 0.9, 1), in: root)
@@ -190,12 +70,39 @@ final class GPUIMirrorPixelTests: XCTestCase {
     }
 
     func testSoftLightPattern() throws {
-        let root = makeRoot()
-        let wallpaper = box(CGRect(x: 0, y: 0, width: 160, height: 120), color(0.55, 0.72, 0.52), in: root)
-        let pattern = box(CGRect(x: 20, y: 20, width: 80, height: 60), color(0, 0, 0), in: wallpaper)
-        pattern.opacity = 0.5
-        pattern.compositingFilter = "softLightBlendMode"
-        try compare(root, "soft-light", tolerance: 12, allowed: 0.01)
+        for (name, filter) in [("animation", "softLightBlendMode" as Any), ("image", CIFilter(name: "CISoftLightBlendMode") as Any)] {
+            for (theme, colors) in [("light", [color(0.86, 0.87, 0.73), color(0.42, 0.65, 0.53), color(0.84, 0.85, 0.55)]),
+                                    ("dark", [color(0.05, 0.09, 0.14), color(0.16, 0.11, 0.24), color(0.02, 0.03, 0.05)])] {
+                let root = makeRoot()
+                let wallpaper = box(CGRect(origin: .zero, size: size), nil, in: root)
+                let gradient = CAGradientLayer()
+                gradient.delegate = LoomActionlessDelegate.shared
+                gradient.frame = wallpaper.bounds
+                gradient.colors = colors
+                gradient.endPoint = CGPoint(x: 1, y: 1)
+                wallpaper.addSublayer(gradient)
+                let pattern = box(CGRect(x: 10, y: 10, width: 140, height: 100), nil, in: wallpaper)
+                pattern.contents = try picture(280, 200)
+                pattern.opacity = 0.5
+                pattern.compositingFilter = filter
+                box(CGRect(x: 40, y: 40, width: 30, height: 30), color(1, 1, 1), in: root)
+                try compare(root, "soft-light-\(name)-\(theme)", tolerance: 2, allowed: 0.01)
+            }
+        }
+    }
+
+    func testBackdropBlur() throws {
+        for (name, tint) in [("light", color(1, 1, 1, 0.45)), ("dark", color(0.1, 0.13, 0.17, 0.6))] {
+            let root = makeRoot()
+            for column in 0 ..< 8 { box(CGRect(x: column * 20, y: 0, width: 12, height: 120), color(CGFloat(column) / 8, 0.4, 0.8), in: root) }
+            let bar = box(CGRect(x: 10, y: 40, width: 140, height: 40), tint, in: root)
+            bar.cornerRadius = 20
+            bar.masksToBounds = true
+            bar.backgroundFilters = [try XCTUnwrap(CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 5])),
+                                     try XCTUnwrap(CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: 1.6]))]
+            box(CGRect(x: 60, y: 10, width: 30, height: 30), color(0, 0, 0), in: bar)
+            try compare(root, "backdrop-\(name)", tolerance: 12, allowed: 0.02)
+        }
     }
 
     func testVariableBlurDrawsNothing() throws {
@@ -223,7 +130,104 @@ final class GPUIMirrorPixelTests: XCTestCase {
         layer.shadowRadius = 3
         layer.shadowOffset = CGSize(width: 2, height: 5)
         layer.shadowColor = color(0, 0, 0.4)
-        try compare(root, "content-shadow", allowed: 0.02)
+        try compare(root, "content-shadow", tolerance: 4, allowed: 0.01)
+    }
+
+    private func shade(_ layer: CALayer, radius: CGFloat = 5) {
+        layer.shadowOpacity = 0.6
+        layer.shadowRadius = radius
+        layer.shadowOffset = CGSize(width: 2, height: 5)
+        layer.shadowColor = color(0, 0, 0.4)
+    }
+
+    func testShadowCastByText() throws {
+        for theme in [LoomTheme.light, .dark] {
+            let view = LoomView(document: try LoomCompiler.compile("""
+            VStack(spacing: 8, alignment: .leading) {
+                Text("Shadow").font(size: 34, weight: "bold")
+                Text("cast by text").font(size: 18)
+            }.padding(12)
+            """), theme: theme, frame: CGRect(origin: .zero, size: size), trust: .app)
+            view.updateNow()
+            CATransaction.flush()
+            let layer = try XCTUnwrap(view.layer)
+            let root = makeRoot()
+            root.backgroundColor = theme.isDark ? color(0.4, 0.4, 0.4) : color(1, 1, 1)
+            layer.isGeometryFlipped = false
+            layer.frame = root.bounds
+            layer.backgroundColor = nil
+            shade(layer, radius: 3)
+            root.addSublayer(layer)
+            try compare(root, theme.isDark ? "shadow-text-dark" : "shadow-text-light", tolerance: 8, allowed: 0.005)
+            withExtendedLifetime(view) {}
+        }
+    }
+
+    func testShadowCastBySublayers() throws {
+        let root = makeRoot()
+        let group = box(CGRect(x: 30, y: 20, width: 60, height: 50), nil, in: root)
+        shade(group)
+        box(CGRect(x: 0, y: 0, width: 40, height: 30), color(1, 0.4, 0.2), in: group).cornerRadius = 10
+        let inner = box(CGRect(x: 30, y: 20, width: 20, height: 20), nil, in: group)
+        box(CGRect(x: 10, y: 10, width: 50, height: 30), color(0.2, 0.7, 0.4), in: inner).cornerRadius = 15
+        box(CGRect(x: 5, y: 40, width: 20, height: 20), color(0.2, 0.3, 0.9, 0.5), in: group)
+        try compare(root, "shadow-sublayers", tolerance: 4, allowed: 0.005)
+    }
+
+    func testShadowCastByAMaskedLayer() throws {
+        func star(_ rect: CGRect) -> CAShapeLayer {
+            let mask = CAShapeLayer()
+            mask.delegate = LoomActionlessDelegate.shared
+            mask.frame = rect
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: rect.width / 2, y: 0))
+            path.addLine(to: CGPoint(x: rect.width, y: rect.height))
+            path.addLine(to: CGPoint(x: 0, y: rect.height * 0.4))
+            path.closeSubpath()
+            mask.path = path
+            return mask
+        }
+        let root = makeRoot()
+        let caster = box(CGRect(x: 10, y: 20, width: 60, height: 60), nil, in: root)
+        shade(caster)
+        let masked = box(CGRect(x: 0, y: 0, width: 60, height: 60), color(1, 0.4, 0.2), in: caster)
+        masked.mask = star(masked.bounds)
+        let own = box(CGRect(x: 90, y: 20, width: 60, height: 60), color(0.2, 0.7, 0.4), in: root)
+        shade(own)
+        own.mask = star(CGRect(x: 0, y: 0, width: 70, height: 75))
+        try compare(root, "shadow-masked", tolerance: 8, allowed: 0.005)
+    }
+
+    func testShadowPathAndOverflow() throws {
+        let root = makeRoot()
+        let shaped = box(CGRect(x: 20, y: 20, width: 40, height: 40), color(0.9, 0.9, 0.2), in: root)
+        shade(shaped)
+        shaped.shadowPath = CGPath(ellipseIn: CGRect(x: -5, y: -5, width: 50, height: 50), transform: nil)
+        let card = box(CGRect(x: 90, y: 30, width: 40, height: 40), color(1, 1, 1), in: root)
+        shade(card)
+        box(CGRect(x: 30, y: 30, width: 30, height: 30), color(0.8, 0.2, 0.6), in: card)
+        try compare(root, "shadow-path", tolerance: 8, allowed: 0.005)
+    }
+
+    func testAStillShadowIsNotBuiltAgainWhenItMoves() throws {
+        let root = makeRoot()
+        let group = box(CGRect(x: 30, y: 20, width: 60, height: 50), nil, in: root)
+        shade(group)
+        let child = box(CGRect(x: 0, y: 0, width: 40, height: 30), color(1, 0.4, 0.2), in: group)
+        let mirror = GPUIMirror()
+        func shadowed() throws -> [GPUIItem] {
+            _ = mirror.frame(root: root, size: size, scale: scale, time: 1)
+            let first = try XCTUnwrap(mirror.items.firstIndex { if case .beginShadow = $0 { return true } else { return false } })
+            return Array(mirror.items[first ... (try XCTUnwrap(mirror.items.lastIndex(of: .endShadow)))])
+        }
+        let before = try shadowed()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        group.position.x += 13.5
+        CATransaction.commit()
+        XCTAssertEqual(try shadowed(), before)
+        child.backgroundColor = color(0, 0, 1)
+        XCTAssertNotEqual(try shadowed(), before)
     }
 
     private struct Seeded: RandomNumberGenerator {

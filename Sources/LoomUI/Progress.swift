@@ -548,7 +548,7 @@ enum RadialRaster {
     }
 }
 
-final class RadialPartLayer: LoomMotionLayer {
+final class RadialPartLayer: CALayer {
     weak var owner: RadialProgressLayer?
     var part: RadialRaster.Part?
     var drawn = false

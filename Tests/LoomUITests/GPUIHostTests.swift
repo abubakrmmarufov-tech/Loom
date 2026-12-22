@@ -162,6 +162,47 @@ final class GPUIHostTests: XCTestCase {
         XCTAssertNil(content.layer?.mask)
     }
 
+    func testAStillWindowSubmitsNothingAndStopsItsClock() throws {
+        let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)
+        LoomGPUIRenderer.shared = RecordingRenderer()
+        LoomGPUIHost.enabled = true
+        LoomFrameClock.assumeVisible = true
+        defer { (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible) = before }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        content.wantsLayer = true
+        let box = CALayer()
+        box.delegate = LoomActionlessDelegate.shared
+        box.frame = CGRect(x: 20, y: 10, width: 60, height: 40)
+        box.backgroundColor = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+        content.layer?.addSublayer(box)
+        window.orderFrontRegardless()
+        LoomGPUIHost.attach(window)
+        let surface = try XCTUnwrap(LoomGPUIHost.surface(for: window))
+        func settle() {
+            let deadline = Date().addingTimeInterval(5)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } while surface.keepsClock && Date() < deadline
+        }
+        settle()
+        XCTAssertFalse(surface.keepsClock)
+        let still = surface.submissions
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(surface.submissions, still)
+        XCTAssertFalse(surface.keepsClock)
+        let slide = CABasicAnimation(keyPath: "position.x")
+        slide.fromValue = 90
+        slide.duration = 0.3
+        box.add(slide, forKey: "slide")
+        CATransaction.flush()
+        surface.pass()
+        XCTAssertTrue(surface.keepsClock)
+        settle()
+        XCTAssertFalse(surface.keepsClock)
+        XCTAssertGreaterThan(surface.submissions, still + 2)
+    }
+
     func testAFrameWithPixelsIsReleasedOnceItIsSubmitted() throws {
         let renderer = FrameWatcher()
         let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)

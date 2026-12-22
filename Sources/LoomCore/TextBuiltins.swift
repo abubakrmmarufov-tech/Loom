@@ -14,8 +14,55 @@ public enum LoomText {
         guard case let .string(text) = value else { return VM.string(value.text.lowercased()) }
         if keeps(text, from: 65) { return same(value, text) }
         guard !isASCII(text) else { return VM.string(text.lowercased()) }
+        if #available(macOS 26, *), keepsLowerScripts(text) { return same(value, text) }
         guard let lowered = lowerScripts(text) else { return VM.string(text.lowercased()) }
         return identical(lowered, text) ? same(value, text) : VM.string(lowered)
+    }
+
+    @available(macOS 26, *)
+    static func keepsLowerScripts(_ text: String) -> Bool {
+        let utf8 = text.utf8
+        let bytes = utf8.span
+        var i = 0
+        while i < bytes.count {
+            let lead = bytes[i]
+            if lead < 0x80 {
+                if lead &- 65 < 26 { return false }
+                i += 1
+                continue
+            }
+            let width = unchangedWidth(lead, bytes[i + 1])
+            guard width > 0 else { return false }
+            i += width
+        }
+        return true
+    }
+
+    private static func latinCapital(_ next: UInt8) -> Bool {
+        (0x80 ... 0x96).contains(next) || (0x98 ... 0x9E).contains(next)
+    }
+
+    private static func unchangedWidth(_ lead: UInt8, _ next: UInt8) -> Int {
+        switch lead {
+        case 0xC2:
+            return 2
+        case 0xC3:
+            return latinCapital(next) ? 0 : 2
+        case 0xD0 where next >= 0xB0:
+            return 2
+        case 0xD1 where next < 0xA0, 0xD8 ... 0xDB:
+            return 2
+        case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next):
+            return 3
+        case 0xE3 ... 0xE9:
+            return 3
+        case 0xEF where next == 0xB8:
+            return 3
+        case 0xF0 where next == 0x9F:
+            return 4
+        default:
+            return 0
+        }
     }
 
     static func lowerScripts(_ text: String) -> String? {
@@ -46,21 +93,12 @@ public enum LoomText {
                 i += 2
             case 0xC3:
                 guard next >= 0x80, next < 0xC0 else { return nil }
-                if next >= 0x80, next <= 0x96 { bytes[i + 1] = next + 0x20 }
-                else if next >= 0x98, next <= 0x9E { bytes[i + 1] = next + 0x20 }
+                if latinCapital(next) { bytes[i + 1] = next + 0x20 }
                 i += 2
-            case 0xD1 where next < 0xA0, 0xD8 ... 0xDB:
-                i += 2
-            case 0xE2 where next < 0x84 || (0x98 ... 0x9F).contains(next):
-                i += 3
-            case 0xE3 ... 0xE9:
-                i += 3
-            case 0xEF where next == 0xB8:
-                i += 3
-            case 0xF0 where next == 0x9F:
-                i += 4
             default:
-                return nil
+                let width = unchangedWidth(lead, next)
+                guard width > 0 else { return nil }
+                i += width
             }
         }
         return String(decoding: bytes, as: UTF8.self)

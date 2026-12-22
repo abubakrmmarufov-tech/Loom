@@ -16,13 +16,6 @@ func loomFloorPixels(_ value: CGFloat, scale: CGFloat) -> CGFloat {
     return (value * s).rounded(.down) / s
 }
 
-enum LoomMotionReach: Equatable {
-    case unknown
-    case still
-    case bounded(scale: CGFloat?, positions: CGRect?)
-    case anywhere
-}
-
 enum LoomGravity: UInt8 {
     case resize, aspect, fill, center, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
 
@@ -49,8 +42,6 @@ extension CALayer {
 }
 
 class LoomMotionLayer: CALayer {
-    final var motionReach = LoomMotionReach.unknown
-    final var motionKey = ""
     final private(set) var appliedGravity: CALayerContentsGravity?
     private var knownGravity: LoomGravity?
     final private(set) var modelHasBackgroundFilters = false
@@ -62,8 +53,6 @@ class LoomMotionLayer: CALayer {
 
     override func add(_ anim: CAAnimation, forKey key: String?) {
         super.add(anim, forKey: key)
-        motionReach = .unknown
-        placeChanged()
         added(anim, forKey: key)
     }
 
@@ -83,7 +72,6 @@ class LoomMotionLayer: CALayer {
         set {
             super.anchorPoint = newValue
             modelAnchorPoint = newValue
-            placeChanged()
         }
     }
 
@@ -100,7 +88,6 @@ class LoomMotionLayer: CALayer {
         set {
             super.masksToBounds = newValue
             modelMasksToBounds = newValue
-            placeChanged()
         }
     }
 
@@ -109,7 +96,6 @@ class LoomMotionLayer: CALayer {
         set {
             super.backgroundFilters = newValue
             modelHasBackgroundFilters = newValue?.isEmpty == false
-            placeChanged()
         }
     }
 
@@ -126,13 +112,8 @@ class LoomMotionLayer: CALayer {
         set {
             super.sublayerTransform = newValue
             modelHasSublayerTransform = !CATransform3DIsIdentity(newValue)
-            placeChanged()
         }
     }
-
-    #if (DEBUG || LOOM_BENCH) && os(macOS)
-    final var groupReach: LoomGroupReach?
-    final var isWatched = false
 
     final var gravity: LoomGravity {
         if let known = knownGravity { return known }
@@ -140,50 +121,6 @@ class LoomMotionLayer: CALayer {
         knownGravity = gravity
         return gravity
     }
-
-    final var contentsMaySpill: Bool { gravity != .resize && gravity != .aspect }
-
-    final func placeChanged() {
-        guard isWatched else { return }
-        var parent = superlayer as? LoomMotionLayer
-        while let group = parent {
-            group.groupReach = nil
-            parent = group.isWatched ? group.superlayer as? LoomMotionLayer : nil
-        }
-    }
-
-    final func groupChanged() {
-        groupReach = nil
-        placeChanged()
-    }
-
-    override func addSublayer(_ layer: CALayer) {
-        super.addSublayer(layer)
-        groupChanged()
-    }
-
-    override func insertSublayer(_ layer: CALayer, at index: UInt32) {
-        super.insertSublayer(layer, at: index)
-        groupChanged()
-    }
-
-    override func insertSublayer(_ layer: CALayer, below sibling: CALayer?) {
-        super.insertSublayer(layer, below: sibling)
-        groupChanged()
-    }
-
-    override func insertSublayer(_ layer: CALayer, above sibling: CALayer?) {
-        super.insertSublayer(layer, above: sibling)
-        groupChanged()
-    }
-
-    override func replaceSublayer(_ old: CALayer, with new: CALayer) {
-        super.replaceSublayer(old, with: new)
-        groupChanged()
-    }
-    #else
-    final func placeChanged() {}
-    #endif
 }
 
 class LoomLayer: LoomMotionLayer {
@@ -1202,7 +1139,7 @@ final class TextLayer: LoomLayer {
     }
 
     #if (DEBUG || LOOM_BENCH) && os(macOS)
-    private(set) var gpuiText: GPUIText?
+    private(set) var gpuiText: GPUIText? { didSet { if gpuiText !== oldValue { GPUIMirrorChanges.shared.touch(self, .contents) } } }
 
     override var gpuiDrawing: GPUIDrawing? { gpuiText }
 

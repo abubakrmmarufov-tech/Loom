@@ -2797,6 +2797,110 @@
         "p99" : 2.024
       }
     },
+    "still-spinner" : {
+      "commitMs" : {
+        "max" : 0,
+        "p50" : 0,
+        "p95" : 0,
+        "p99" : 0
+      },
+      "commitsPerFrame" : 0,
+      "cpuMs" : {
+        "max" : 0.136,
+        "p50" : 0.068,
+        "p95" : 0.076,
+        "p99" : 0.089
+      },
+      "createdLayers" : 0,
+      "droppedFrames" : 0,
+      "effectLayers" : 0,
+      "evaluations" : 0,
+      "frameMs" : {
+        "max" : 0.113,
+        "p50" : 0.06,
+        "p95" : 0.075,
+        "p99" : 0.098
+      },
+      "framesOverBudget" : 0,
+      "gpuMsPerFrame" : 0,
+      "grownMegabytes" : 0.141,
+      "heapBlocksPerFrame" : {
+        "max" : 0,
+        "p50" : 0,
+        "p95" : 0,
+        "p99" : 0
+      },
+      "heapKilobytesPerFrame" : {
+        "max" : 0,
+        "p50" : 0,
+        "p95" : 0,
+        "p99" : 0
+      },
+      "layers" : 344,
+      "layoutMs" : {
+        "max" : 0.002,
+        "p50" : 0,
+        "p95" : 0,
+        "p99" : 0.001
+      },
+      "maxCommitsInFrame" : 0,
+      "maxSubmissionsInFrame" : 0,
+      "measures" : 0,
+      "megaInstructions" : {
+        "max" : 0.977,
+        "p50" : 0.924,
+        "p95" : 0.94,
+        "p99" : 0.97
+      },
+      "mirrorMs" : {
+        "max" : 0,
+        "p50" : 0,
+        "p95" : 0,
+        "p99" : 0
+      },
+      "paintedLayers" : 0,
+      "peakMegabytes" : 47.314,
+      "perRun" : [
+        {
+          "frameMs" : 0.061,
+          "frameP95Ms" : 0.075,
+          "gpuMs" : 0,
+          "megaCycles" : 0.436,
+          "megaInstructions" : 1.258,
+          "millijoules" : 0.511,
+          "peakMegabytes" : 47.314,
+          "steadyMegabytes" : 47.298
+        }
+      ],
+      "prepareMs" : {
+        "max" : 0.004,
+        "p50" : 0,
+        "p95" : 0,
+        "p99" : 0.001
+      },
+      "rasterizedTexts" : 0,
+      "runLoopMs" : {
+        "max" : 0.112,
+        "p50" : 0.059,
+        "p95" : 0.073,
+        "p99" : 0.096
+      },
+      "submissions" : 0,
+      "submissionsPerFrame" : 0,
+      "submitMs" : {
+        "max" : 0,
+        "p50" : 0,
+        "p95" : 0,
+        "p99" : 0
+      },
+      "textLayouts" : 0,
+      "updateMs" : {
+        "max" : 0.006,
+        "p50" : 0.001,
+        "p95" : 0.001,
+        "p99" : 0.002
+      }
+    },
     "stories-collapse" : {
       "commitMs" : {
         "max" : 0.494,

@@ -301,6 +301,23 @@ final class StringBuiltinTests: XCTestCase {
         XCTAssertEqual(kernel.deopts, 0)
     }
 
+    func testLowercaseScanContinuesPastUnchangedScripts() {
+        guard #available(macOS 26, *) else { return }
+        let prefix = "meeting привет عندما 日本語 テスト 👍🏽"
+        XCTAssertTrue(LoomText.keepsLowerScripts(prefix))
+        for code in 0x80...0xFF {
+            let text = prefix + String(Unicode.Scalar(UInt8(code)))
+            let lowered = text.lowercased()
+            XCTAssertEqual(LoomText.keepsLowerScripts(text), text.utf8.elementsEqual(lowered.utf8), text)
+            assertSame(call(.lower, .string(text)), VM.string(lowered), text)
+        }
+        for suffix in ["A", "Я", "Ё", "İ", "Σ", "É", "ẞ"] {
+            let text = prefix + suffix
+            XCTAssertFalse(LoomText.keepsLowerScripts(text))
+            assertSame(call(.lower, .string(text)), VM.string(text.lowercased()), text)
+        }
+    }
+
     func testScriptLoweringMatchesTheStandardLibraryForEveryScalar() {
         for value in 0 ... 0x10FFFF {
             guard let scalar = Unicode.Scalar(value) else { continue }

@@ -123,7 +123,7 @@ public enum LoomHeadless {
         let animations = layer.animationKeys().map { " anim=\($0.joined(separator: ","))" } ?? ""
         let fill = layer.backgroundColor.map { " bg=\(String(kinds.color($0), radix: 16))" } ?? ""
         let frame = layer.frame
-        lines.append(String(repeating: " ", count: depth) + "\(type(of: layer))\(owner) [\(frame.minX),\(frame.minY) \(frame.width)x\(frame.height)] \(kinds.kind(of: layer))\(fill)\(contents)\(marks)\(animations)")
+        lines.append(String(repeating: " ", count: depth) + "\(type(of: layer))\(owner) [\(frame.minX),\(frame.minY) \(frame.width)x\(frame.height)] \(kinds.classify(layer).kind)\(fill)\(contents)\(marks)\(animations)")
         for child in layer.sublayers ?? [] { describe(child, depth: depth + 1, kinds: kinds, into: &lines) }
     }
 }

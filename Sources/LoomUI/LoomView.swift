@@ -2624,7 +2624,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 created = false
             } else {
                 guard previous != nil || trust == .app || fields.count < LoomRuntimeLimits.nativeViews else { continue }
-                field = e.style.secure ? NSSecureTextField() : NSTextField()
+                field = e.style.secure ? LoomSecureTextInputField() : LoomTextInputField()
                 if let previous {
                     field.stringValue = previous.stringValue
                     selection = previous.currentEditor()?.selectedRange
@@ -2675,6 +2675,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     field.isEnabled = enabled
                 }
                 field.identifier = NSUserInterfaceItemIdentifier(String(UInt(bitPattern: id.hashValue)))
+                ((field as? LoomTextInputField)?.filter ?? (field as? LoomSecureTextInputField)?.filter)?.pattern = e.style.allow
                 let font = appliedTheme.font(e.effectiveFont)
                 LoomCoreTextBackend.Label(e.style.placeholder, font: font, color: appliedTheme.color(nil, default: "secondary")).applyPlaceholder(to: field)
                 field.font = font

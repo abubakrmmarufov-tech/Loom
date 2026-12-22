@@ -242,6 +242,18 @@ def fresh(folder):
     return folder
 
 
+def localized_lines(lines, text):
+    words = set(re.findall(r"[\w.]+", text))
+    kept = []
+    for line in lines:
+        match = re.match(r'\s*"([^"]+)"\s*=\s*"', line)
+        if match:
+            key = match[1]
+            if key in words or re.sub(r"_(countable|zero|one|two|few|many|other|\d)$", "", key) in words:
+                kept.append(line.strip())
+    return [re.sub(r'"\s*=\s*"', '" = "', line, count=1) for line in kept if line.endswith(";")]
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit("usage: sync-fixtures.py <telegram repository> [output folder [screen=folder ...]]")
@@ -282,9 +294,7 @@ def main():
 
     raw = (root / STRINGS).read_bytes()
     lines = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8").splitlines()
-    words = set(re.findall(r"[\w.]+", text))
-    kept = [line.strip() for line in lines if (m := re.match(r'\s*"([^"]+)"\s*=\s*"', line)) and re.sub(r"_(countable|zero|one|two|few|many|other|\d)$", "", m[1]) in words]
-    kept = [re.sub(r'"\s*=\s*"', '" = "', line, count=1) for line in kept if line.endswith(";")]
+    kept = localized_lines(lines, text)
     (assets / "Localizable.strings").write_text("\n".join(kept) + "\n", encoding="utf-8")
 
     media = fresh(assets / "media")

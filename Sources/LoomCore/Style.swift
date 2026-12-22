@@ -107,10 +107,12 @@ public enum ColorRef: Hashable {
     }
 
     var isMix: Bool {
-        if case .mix = self { return true }
-        if case .mixColors = self { return true }
-        if case .mixHSB = self { return true }
-        return false
+        switch self {
+        case .mix, .mixColors, .mixHSB: return true
+        case let .alpha(base, _), let .fixed(base, _), let .shade(base, _): return base.isMix
+        case let .themed(l, d): return l.isMix || d.isMix
+        case .rgba, .token: return false
+        }
     }
 
     public static func operand(_ v: Value) -> ColorRef? {

@@ -8,13 +8,9 @@ from pathlib import Path
 LIBRARY = "libloom_gpui.dylib" if sys.platform == "darwin" else "libloom_gpui.so"
 
 
-def check(root: Path, env: dict[str, str], target: str | None) -> None:
+def check(root: Path, env: dict[str, str], release: Path) -> None:
     desktop = root / "desktop"
-    gpui = root / "gpui"
-    release = (gpui / (target or "target") / "release").resolve()
     env = env.copy()
-    if target is not None:
-        env["CARGO_TARGET_DIR"] = target
     env["PATH"] = f"{root}{os.pathsep}{env['PATH']}"
     env["EXPECTED_LIBRARY"] = str(release)
     subprocess.run(["bash", desktop / "package.sh"], env=env, check=True)
@@ -41,9 +37,8 @@ def main() -> None:
         env["CDPATH"] = "."
         for folder in ("desktop/demo", "desktop/fixtures", "gpui/src", "gpui/fonts"):
             (root / folder).mkdir(parents=True)
-        shutil.copy(
-            Path(__file__).resolve().parents[2] / "package.sh", root / "desktop"
-        )
+        for name in ("package.sh", "package-library.py"):
+            shutil.copy(Path(__file__).resolve().parents[2] / name, root / "desktop")
         (root / "desktop/README.md").touch()
         (root / "gpui/fonts/license.txt").touch()
         (root / "gpui/src/lib.rs").touch()
@@ -64,10 +59,24 @@ def main() -> None:
             "touch LoomDesktop\npwd\n"
         )
         swift.chmod(0o755)
-        check(root, env, None)
-        (root / "gpui/target/release" / LIBRARY).write_bytes(b"stale")
-        check(root, env, str(root / "external target"))
-        check(root, env, "relative target")
+        gpui = root / "gpui"
+        default = gpui / "target/release"
+        check(root, env, default)
+        (default / LIBRARY).write_bytes(b"stale")
+        for target in (str(root / "external target"), "relative target"):
+            check(root, env | {"CARGO_TARGET_DIR": target}, gpui / target / "release")
+
+        config = gpui / ".cargo/config.toml"
+        config.parent.mkdir()
+        config.write_text('[build]\ntarget-dir = "configured target"\n')
+        output = gpui / "configured target"
+        check(root, env, output / "release")
+        (output / "release" / LIBRARY).write_bytes(b"stale")
+        version = subprocess.check_output(["rustc", "-vV"], env=env, text=True)
+        host = next(line.split()[1] for line in version.splitlines() if line.startswith("host: "))
+        target_env = env | {"CARGO_BUILD_TARGET": host}
+        check(root, target_env, output / host / "release")
+        check(root, target_env, output / host / "release")
 
 
 if __name__ == "__main__":
