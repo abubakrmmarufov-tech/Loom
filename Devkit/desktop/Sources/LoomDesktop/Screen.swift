@@ -17,7 +17,6 @@ final class Screen: LoomRuntimeDelegate {
     private let painter: Painter
     private var background: Ink
     private var updates: [String: Value]
-    private var known: [ObjectIdentifier: Element] = [:]
     private var size: CGSize
     private var pointer: CGPoint?
     private var hoverTarget: Element?
@@ -165,7 +164,7 @@ final class Screen: LoomRuntimeDelegate {
         session.keptElements = [painter.field?.element, painter.selection?.element, painter.pressed, drag, hoverTarget].compactMap { $0 } + dropTargets
         var root = session.layout(in: size)
         for _ in 0..<4 {
-            let appeared = appear(root), measured = measure()
+            let appeared = session.runAppearanceHandlers(), measured = measure()
             guard appeared || measured else { break }
             root = session.layout(in: size)
         }
@@ -189,19 +188,6 @@ final class Screen: LoomRuntimeDelegate {
         if parent == nil { describe() }
         let due = clock.next.map { max(0, $0 - time) }
         if let next = [wake, due].compactMap({ $0 }).min() { loom_host_wake(next) }
-    }
-
-    private func appear(_ root: Element) -> Bool {
-        var found: [(Element, Int32)] = []
-        var present: [ObjectIdentifier: Element] = [:]
-        root.forEachDescendant { e in
-            guard let action = e.style.onAppear else { return }
-            present[ObjectIdentifier(e)] = e
-            if self.known[ObjectIdentifier(e)] == nil { found.append((e, action)) }
-        }
-        known = present
-        for (e, action) in found { runtime.perform(action: action, on: e) }
-        return !found.isEmpty
     }
 
     private func measure() -> Bool {

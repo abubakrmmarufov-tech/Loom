@@ -1,4 +1,4 @@
-name: Verify focus in single-field screens
+name: Verify desktop and AppKit appearance callbacks
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   BASE: a938272f5c6c479d124161352bab07faf88d9acf
-  CANDIDATE: 47b4798f3f29d77d50bc2ce50169f1cf591918e4
+  CANDIDATE: c4c12ef68f09f8de7618fe29c39737b9d7cd1944
 jobs:
   portable:
     name: Full Linux Swift tests
@@ -22,6 +22,20 @@ jobs:
         with:
           swift-version: '6.2.3'
       - run: swift test
+  appkit:
+    name: AppKit appearance tests
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - run: |
+          set -eo pipefail
+          xcodebuild -version
+          swift test --filter 'LazyAppearanceTests|ViewAppearanceTests' 2>&1 | tee "$RUNNER_TEMP/appearance.log"
+          grep -E 'testAConditionalViewAppearsAndDisappearsOncePerCreation.*passed' "$RUNNER_TEMP/appearance.log"
   desktop:
     strategy:
       fail-fast: false
@@ -86,23 +100,23 @@ jobs:
         working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          git restore --source="$BASE" -- Sources/LoomDesktop/Screen.swift
-          trap 'git restore --source=HEAD -- Sources/LoomDesktop/Screen.swift' EXIT
-          if swift test --filter 'HostTests.testRootField' 2>&1 | tee "$RUNNER_TEMP/before.log"; then
+          git restore --source="$BASE" -- Sources/LoomDesktop/Screen.swift ../../Sources/LoomCore/AppearanceTracker.swift ../../Sources/LoomCore/LayoutSession.swift ../../Sources/LoomUI/LazyAppearance.swift
+          trap 'git restore --source=HEAD -- Sources/LoomDesktop/Screen.swift ../../Sources/LoomCore/AppearanceTracker.swift ../../Sources/LoomCore/LayoutSession.swift ../../Sources/LoomUI/LazyAppearance.swift' EXIT
+          if swift test --filter 'AppearanceTests' 2>&1 | tee "$RUNNER_TEMP/before.log"; then
             echo "Expected the original implementation to fail"
             exit 1
           fi
-          for test in KeepsClickFocusAcrossFrames AcceptsTabAndNamedFocusUntilDisabled; do
-            grep -E "testRootField${test}.*XCTAssert(Equal|True) failed" "$RUNNER_TEMP/before.log"
+          for test in RootAppearsOnceAndCanCreateAnotherView RemovalRunsBeforeTheReplacementAppears LazyRowsReportOnlyRemovedAndAddedKeys; do
+            grep -E "test${test}.*XCTAssert(Equal|True) failed" "$RUNNER_TEMP/before.log"
           done
       - name: Test the exact candidate
         if: success() || failure()
         working-directory: Devkit/desktop
         run: |
           set -eo pipefail
-          git diff --exit-code -- Sources/LoomDesktop/Screen.swift
+          git diff --exit-code -- Sources/LoomDesktop/Screen.swift ../../Sources/LoomCore/AppearanceTracker.swift ../../Sources/LoomCore/LayoutSession.swift ../../Sources/LoomUI/LazyAppearance.swift
           swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/after.log"
-          grep -E 'testRootFieldKeepsClickFocusAcrossFrames.*passed' "$RUNNER_TEMP/after.log"
+          grep -E 'testLazyRowsReportOnlyRemovedAndAddedKeys.*passed' "$RUNNER_TEMP/after.log"
       - name: Replay input at four scales
         if: success() || failure()
         working-directory: Devkit/desktop
