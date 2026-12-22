@@ -1,112 +1,106 @@
-name: Prove both Unicode regressions, run the desktop suite, and execute independent input cases
+name: Run independent preedit vectors through the Android input module
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 4
           persist-credentials: false
-      - name: Load the exact candidate without fork-only checks
+      - name: Apply the proposed change and choose Android NDK
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 11059d4297aec8f4a6df7b74ea31460d6749513c
-          cp Verification/ExactRepresentationChallengeTests.swift "$RUNNER_TEMP/"
-          git restore --source=HEAD^2 --worktree --staged -- .
-          git diff --exit-code HEAD^2
-          git diff --check HEAD^2^ HEAD^2
-          scripts/unsafe-diff.sh HEAD^2^ HEAD^2
-          git diff --stat HEAD^2^ HEAD^2
-      - name: Install Linux desktop build dependencies
-        timeout-minutes: 5
-        run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
-          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
-        with:
-          swift-version: '6.2.3'
-      - uses: actions/cache/restore@v4
-        id: gpui
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
-      - name: Build native GPUI library
-        if: steps.gpui.outputs.cache-hit != 'true'
-        working-directory: Devkit/gpui
-        run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
-          else
-            link='link-arg=-Wl,-soname,libloom_gpui.so'
-          fi
-          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
-      - uses: actions/cache/save@v4
-        if: steps.gpui.outputs.cache-hit != 'true'
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: ${{ steps.gpui.outputs.cache-primary-key }}
-      - name: Verify test environment
-        working-directory: Devkit/desktop
-        run: |
-          swift --version
+          git apply Verification/Android.patch
+          git diff --check
           rustc --version
-          ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Prove both new regressions against the unmodified parent
-        working-directory: Devkit/desktop
+          rustup target add x86_64-linux-android
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          if [[ ! -d "$ndk" ]]; then ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1); fi
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$bin/x86_64-linux-android28-clang"
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$bin/x86_64-linux-android28-clang" >> "$GITHUB_ENV"
+          echo "CC_x86_64_linux_android=$bin/x86_64-linux-android28-clang" >> "$GITHUB_ENV"
+          echo "AR_x86_64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
+          ls -l /dev/kvm || true
+      - name: Build the actual JNI module as a standalone Android test target
+        working-directory: Devkit/android
         run: |
           set -eo pipefail
-          git restore --source=HEAD^2^ -- Sources/LoomDesktop/Field.swift
-          git diff --exit-code HEAD^2^ -- Sources
-          cp "$RUNNER_TEMP/ExactRepresentationChallengeTests.swift" Tests/LoomDesktopTests/
-          sha256sum Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift
-          if swift test --filter 'FieldTests.testHostReplacementUsesTheNewUTF16Caret|FieldTests.testEquivalentReplacementReachesTheHostOnce|ExactRepresentationChallengeTests' 2>&1 | tee "$RUNNER_TEMP/old.log"; then
-            exit 1
+          mkdir -p "$RUNNER_TEMP/shadow/src"
+          cp src/ime.rs "$RUNNER_TEMP/shadow/src/lib.rs"
+          cp Cargo.lock "$RUNNER_TEMP/shadow/"
+          sed -E '/^crate-type/d; /^\[dependencies\]/,$ { /^\[dependencies\]/b; /^(android-activity|jni|safer-ffi|log|unicode-segmentation) = /!d; }' Cargo.toml > "$RUNNER_TEMP/shadow/Cargo.toml"
+          cat "$RUNNER_TEMP/shadow/Cargo.toml"
+          cd "$RUNNER_TEMP/shadow"
+          cargo test --lib --target x86_64-linux-android --no-run --message-format=json > "$RUNNER_TEMP/report.json" || { jq -r 'select(.reason=="compiler-message")|.message.rendered' "$RUNNER_TEMP/report.json" | tail -90; exit 1; }
+          exe=$(jq -r 'select(.profile.test == true and .executable!=null) | .executable' "$RUNNER_TEMP/report.json" | tail -1)
+          file "$exe"
+          cp "$exe" "$RUNNER_TEMP/shadow-tests"
+      - name: Run the same Rust input logic and vectors on Linux
+        run: |
+          set -eo pipefail
+          mkdir -p "$RUNNER_TEMP/logic/src"
+          cd "$RUNNER_TEMP/logic"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          source = (Path(os.environ["GITHUB_WORKSPACE"])/"Devkit/android/src/ime.rs").read_text()
+          section = source[source.index("fn utf16_len("):source.index("fn adjust_composing_for_delete(")]
+          tests = source[source.index("#[cfg(test)]\nmod preedit_tests"):]
+          fields = source[source.index("    flags: u32,\n    limit: usize,"):source.index("    batch_depth: u32,")]
+          reduced = "use unicode_segmentation::UnicodeSegmentation;\n#[derive(Default)]\nstruct ImeShared {\n"+fields+"}\n"+section+tests
+          Path("src/lib.rs").write_text(reduced)
+          Path("Cargo.toml").write_text('[package]\nname="ime-checks"\nversion="0.0.1"\nedition="2024"\n[dependencies]\nunicode-segmentation="=1.14.0"\n')
+          PY
+          cargo test --offline --lib
+      - name: Run the JNI module tests on an Android API 35 emulator
+        timeout-minutes: 8
+        run: |
+          set -eo pipefail
+          test -e /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then sudo chown "$(id -u)" /dev/kvm; fi
+          api="system-images;android-35;google_apis;x86_64"
+          sdk=$(find -L "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)
+          test -x "$sdk"
+          export PATH="$(dirname "$sdk"):$PATH"
+          echo "$sdk"
+          sdkmanager --install "platform-tools" "emulator" "$api" > "$RUNNER_TEMP/sdk.log" || { tail -c 1150 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          export ANDROID_USER_HOME="$RUNNER_TEMP/emulator-home"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name loom_ime --device pixel_6 --package "$api" --path "$ANDROID_AVD_HOME/loom_ime.avd" --force < /dev/null
+          if [[ ! -f "$ANDROID_AVD_HOME/loom_ime.ini" && -f "$ANDROID_AVD_HOME/loom_ime.avd/config.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/loom_ime.avd" > "$ANDROID_AVD_HOME/loom_ime.ini"
           fi
-          for name in testHostReplacementUsesTheNewUTF16Caret testEquivalentReplacementReachesTheHostOnce; do
-            grep -E "FieldTests.$name.*failed" "$RUNNER_TEMP/old.log"
+          ls -la "$ANDROID_AVD_HOME"
+          emulator -list-avds | grep -F loom_ime
+          adb start-server
+          emulator -avd loom_ime -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'tail -30 "$RUNNER_TEMP/emulator.log"; adb emu kill || true' EXIT
+          pid=$!
+          sleep 5
+          kill -0 "$pid"
+          timeout 160 adb wait-for-device
+          for i in $(seq 1 90); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
           done
-      - name: Test the candidate with no added suite
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abi
+          adb push "$RUNNER_TEMP/shadow-tests" /data/local/tmp/shadow-tests
+          adb shell chmod 755 /data/local/tmp/shadow-tests
+          adb shell /data/local/tmp/shadow-tests --nocapture | tee "$RUNNER_TEMP/shadow.log"
+          grep -E 'test result: ok. [1-9][0-9]* passed' "$RUNNER_TEMP/shadow.log"
+      - name: Check the complete Rust Android crate with the locked graph
         if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git restore --source=HEAD^2 -- Sources/LoomDesktop/Field.swift
-          mv Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift "$RUNNER_TEMP/"
-          git diff --exit-code HEAD^2 -- .
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/all.log"
-          for name in testHostReplacementUsesTheNewUTF16Caret testEquivalentReplacementReachesTheHostOnce; do
-            grep -E "FieldTests.$name.*passed" "$RUNNER_TEMP/all.log"
-          done
-      - name: Run the exact same independent Opus tests
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          cp "$RUNNER_TEMP/ExactRepresentationChallengeTests.swift" Tests/LoomDesktopTests/
-          sha256sum Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift
-          swift test --filter 'ExactRepresentationChallengeTests|FieldTests|testBoundTextChangeRunsOnceAfterEachCommit|testRepeatedInputAfterTheHandlerClearsTheField' 2>&1 | tee "$RUNNER_TEMP/opus.log"
-          grep -F "Test Suite 'ExactRepresentationChallengeTests' passed" "$RUNNER_TEMP/opus.log"
-      - name: Replay input at four scales
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          cp -R demo fixtures "$bin/"
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
-          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
-          python3 Tests/ime/check.py replay "$bin"
-          python3 Tests/selection/check.py "$bin"
+        working-directory: Devkit/android
+        run: cargo check --locked --lib --tests --target x86_64-linux-android
