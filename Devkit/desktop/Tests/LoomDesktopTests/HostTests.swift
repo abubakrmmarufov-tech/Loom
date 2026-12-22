@@ -18,8 +18,8 @@ final class HostTests: XCTestCase {
     func testOnlyTheChosenAlternativeAppearsOnDesktop() throws {
         let screen = try open("""
         ViewThatFits {
-            HStack { Text("wide").onAppear { emit("wide") } }.frame(minWidth: 500)
-            Text("narrow").onAppear { emit("narrow") }
+            HStack { Text("wide").onAppear { emit("wide") }.onDisappear { emit("hideWide") } }.frame(minWidth: 500)
+            Text("narrow").onAppear { emit("narrow") }.onDisappear { emit("hideNarrow") }
         }
         """)
         var events: [String] = []
@@ -32,9 +32,9 @@ final class HostTests: XCTestCase {
         let wide = CGSize(width: 600, height: 100)
         screen.frame(wide, scale: 1, time: 1)
         screen.frame(wide, scale: 1, time: 2)
-        XCTAssertEqual(events, ["narrow", "wide"])
+        XCTAssertEqual(events, ["narrow", "hideNarrow", "wide"])
         screen.frame(size, scale: 1, time: 3)
-        XCTAssertEqual(events, ["narrow", "wide", "narrow"])
+        XCTAssertEqual(events, ["narrow", "hideNarrow", "wide", "hideWide", "narrow"])
     }
 
     func testControlClickUsesThePlatformContextMenuGesture() throws {

@@ -42,21 +42,6 @@ final class AppearanceTests: XCTestCase {
         XCTAssertEqual(events, ["out", "in"])
     }
 
-    func testResizingChangesTheVisibleAlternative() throws {
-        let screen = try open("""
-        ViewThatFits {
-            HStack { Text("Large").onAppear { emit("large") } }.frame(minWidth: 400)
-            Text("Small").onAppear { emit("small") }.onDisappear { emit("out") }
-        }
-        """)
-        var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
-        screen.frame(size, scale: 1, time: 0)
-        XCTAssertEqual(events, ["small"])
-        screen.frame(CGSize(width: 600, height: 200), scale: 1, time: 1)
-        XCTAssertEqual(events, ["small", "out", "large"])
-    }
-
     func testLazyRowsReportOnlyRemovedAndAddedKeys() throws {
         let screen = try open("""
         state items = [1, 2]
