@@ -698,7 +698,7 @@ final class GPUIMirror {
     }
 
     static func overflow(of layer: CALayer, shown: CALayer, bounds: CGRect) -> CGRect? {
-        guard let contents = layer.contents else { return drawing(of: layer).map { placed($0.natural(shown), gravity(of: layer, shown: shown), in: bounds) } }
+        guard let contents = layer.contents else { return drawing(of: layer).map { placed($0.natural(shown), Self.gravity(of: layer, shown: shown), in: bounds) } }
         let gravity = gravity(of: layer, shown: shown)
         guard gravity != .resize, CFGetTypeID(contents as AnyObject) == CGImage.typeID else { return nil }
         let image = contents as! CGImage
