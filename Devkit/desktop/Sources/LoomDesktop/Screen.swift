@@ -1359,8 +1359,8 @@ final class Screen: LoomRuntimeDelegate {
         }
         let edit = field.edit, selection = edit.selection
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
-        func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? edit.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
-        func right() -> Int { far ? layout.edge(edit.caret, end: true).offset : word ? edit.word(from: edit.caret, forward: true) : edit.after(edit.caret) }
+        func backward() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? edit.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
+        func forward() -> Int { far ? layout.edge(edit.caret, end: true).offset : word ? edit.word(from: edit.caret, forward: true) : edit.after(edit.caret) }
         func move(_ offset: Int) { edited(field) { $0.place(offset, extending: extending) } }
         func move(to spot: FieldSpot) {
             field.place(spot, extending: extending)
@@ -1370,7 +1370,6 @@ final class Screen: LoomRuntimeDelegate {
         func step(_ lines: Int) {
             move(to: layout.step(extending ? edit.caret : lines < 0 ? selection.lowerBound : selection.upperBound, lines: lines))
         }
-        let steps = selection.isEmpty || extending || word || far
         switch name {
         case "enter":
             if e.kind == .codeField || !e.style.secretField.isEmpty { return submit(e, edit.text) }
@@ -1379,10 +1378,12 @@ final class Screen: LoomRuntimeDelegate {
                 return
             }
             if e.style.lineLimit > 1 { edited(field) { $0.replace(with: "\n") } }
-        case "backspace": edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "") }
-        case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<right() : selection, with: "") }
-        case "left": move(steps ? left() : selection.lowerBound)
-        case "right": move(steps ? right() : selection.upperBound)
+        case "backspace": edited(field) { $0.replace(selection.isEmpty ? backward()..<edit.caret : selection, with: "") }
+        case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<forward() : selection, with: "") }
+        case "left", "right":
+            let right = name == "right"
+            if word || far { return move(right ? forward() : backward()) }
+            move(to: selection.isEmpty || extending ? layout.step(edit.caret, right: right) : layout.collapse(selection, right: right))
         case "home", "up", "end", "down":
             let back = name == "home" || name == "up"
             #if os(Windows)

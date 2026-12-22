@@ -97,6 +97,7 @@ struct FieldSpot {
     var offset: Int
     var line: Int
     var column: Double?
+    var side = CaretSide.previous
 }
 
 struct FieldLayout {
@@ -136,15 +137,19 @@ struct FieldLayout {
 
     private func line(_ offset: Int, _ byte: Int) -> Int {
         if let spot, spot.offset == offset, spot.line < block.lines, block.start(spot.line) <= byte, byte <= block.end(spot.line) { return spot.line }
-        return (0..<block.lines).last { block.start($0) <= byte } ?? 0
+        return line(at: byte)
     }
+
+    private func line(at byte: Int) -> Int { (0..<block.lines).last { block.start($0) <= byte } ?? 0 }
+
+    private func side(_ offset: Int, _ line: Int) -> CaretSide { spot.flatMap { $0.offset == offset && $0.line == line ? $0.side : nil } ?? .previous }
 
     func caret(_ offset: Int) -> CGRect {
         if !cells.isEmpty { return cells[max(0, min(cells.count - 1, offset))] }
         let byte = edit.text.isEmpty ? 0 : byte(offset)
         let line = line(offset, byte)
         let baseline = block.baselines.indices.contains(line) ? block.baselines[line] : 0
-        let x = lead(line) + block.x(line, byte)
+        let x = lead(line) + (edit.text.isEmpty ? 0 : block.x(line, byte, side(offset, line)))
         return CGRect(x: !wraps ? x : min(x, max(left, Double(area.maxX) - 1)), y: top + baseline - block.ascent, width: 1, height: block.ascent + block.descent)
     }
 
@@ -160,8 +165,9 @@ struct FieldLayout {
 
     private func spot(_ line: Int, x: Double) -> FieldSpot {
         guard !edit.text.isEmpty else { return FieldSpot(offset: 0, line: 0) }
-        let byte = block.byte(line, x - lead(line))
-        return FieldSpot(offset: secure ? edit.offset(character: byte / 3) : edit.character(at: edit.offset(byte: byte)), line: line)
+        let x = x - lead(line), byte = block.byte(line, x)
+        let offset = secure ? edit.offset(character: byte / 3) : edit.character(at: edit.offset(byte: byte))
+        return FieldSpot(offset: offset, line: line, side: block.side(line, self.byte(offset), near: x))
     }
 
     func character(under p: CGPoint) -> Int {
@@ -170,8 +176,7 @@ struct FieldLayout {
         let before = edit.before(offset), start = byte(before), end = byte(offset)
         guard start >= block.start(line) else { return offset }
         if line + 1 < block.lines, end >= block.start(line + 1) { return before }
-        let from = block.x(line, start), to = block.x(line, end), x = Double(p.x) - lead(line)
-        return x >= min(from, to) && x < max(from, to) ? before : offset
+        return block.precedes(line, end, Double(p.x) - lead(line)) ? before : offset
     }
 
     func edge(_ offset: Int, end: Bool) -> FieldSpot {
@@ -188,6 +193,40 @@ struct FieldLayout {
         var found = spot(target, x: column)
         found.column = column
         return found
+    }
+
+    func step(_ offset: Int, right: Bool) -> FieldSpot {
+        let filled = cells.isEmpty && !edit.text.isEmpty
+        let byte = filled ? byte(offset) : 0, line = line(offset, byte)
+        let runs = filled ? block.runs(line) : []
+        guard runs.count > 1, let at = runs.index(at: byte, side(offset, line)) else {
+            return step(offset, forward: right != runs.readsRightToLeft(from: 0), line: nil)
+        }
+        let forward = right != runs[at].rightToLeft
+        if byte != (forward ? runs[at].bytes.upperBound : runs[at].bytes.lowerBound) { return step(offset, forward: forward, line: line) }
+        let beside = at + (right ? 1 : -1)
+        guard runs.indices.contains(beside) else { return cross(offset, from: line, forward: right != block.readsRightToLeft(line)) }
+        let onward = right != runs[beside].rightToLeft
+        let near = onward ? runs[beside].bytes.lowerBound : runs[beside].bytes.upperBound
+        return step(edit.offset(byte: near), forward: onward, line: line)
+    }
+
+    private func step(_ offset: Int, forward: Bool, line: Int?) -> FieldSpot {
+        let next = forward ? edit.after(offset) : edit.before(offset)
+        return FieldSpot(offset: next, line: line ?? self.line(at: byte(next)), side: forward ? .previous : .next)
+    }
+
+    private func cross(_ offset: Int, from line: Int, forward: Bool) -> FieldSpot {
+        let target = line + (forward ? 1 : -1)
+        guard (0..<block.lines).contains(target) else { return FieldSpot(offset: offset, line: line, side: side(offset, line)) }
+        let near = edit.offset(byte: forward ? block.start(target) : block.end(target))
+        return near == offset ? step(offset, forward: forward, line: target) : FieldSpot(offset: near, line: target, side: forward ? .next : .previous)
+    }
+
+    func collapse(_ range: Range<Int>, right: Bool) -> FieldSpot {
+        let from = byte(range.lowerBound), to = byte(range.upperBound), first = line(at: from), last = line(at: to)
+        let reversed = first == last ? block.x(first, from, .next) > block.x(last, to, .previous) : block.readsRightToLeft(first)
+        return right != reversed ? FieldSpot(offset: range.upperBound, line: last) : FieldSpot(offset: range.lowerBound, line: first, side: .next)
     }
 
     var page: Int { max(1, Int((Double(area.height) - Field.margin * 2) / max(1, block.height)) - 1) }
