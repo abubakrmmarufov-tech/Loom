@@ -51,10 +51,14 @@ jobs:
           test -e /dev/kvm
           if [[ ! -w /dev/kvm ]]; then sudo chown "$(id -u)" /dev/kvm; fi
           api="system-images;android-35;google_apis;x86_64"
-          sdkmanager --install "$api" > "$RUNNER_TEMP/sdk.log"
+          sdk=$(find -L "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)
+          test -x "$sdk"
+          export PATH="$(dirname "$sdk"):$PATH"
+          echo "$sdk"
+          sdkmanager --install "platform-tools" "emulator" "$api" > "$RUNNER_TEMP/sdk.log" || { tail -c 1150 "$RUNNER_TEMP/sdk.log"; exit 1; }
           echo no | avdmanager create avd --name loom_ime --package "$api" --force
           adb start-server
-          emulator -avd loom_ime -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator -avd loom_ime -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'tail -30 "$RUNNER_TEMP/emulator.log"; adb emu kill || true' EXIT
           timeout 160 adb wait-for-device
           for i in $(seq 1 90); do
