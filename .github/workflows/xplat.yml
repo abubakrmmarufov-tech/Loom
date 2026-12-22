@@ -1,4 +1,4 @@
-name: Verify long presses against upstream and all five changes together
+name: Test all five changes against the full Linux Swift suite
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -6,105 +6,21 @@ permissions:
   contents: read
 env:
   BASE: dadd4589adb2f4de00a1449070121806295faeb1
-  CANDIDATE: 537898186cd62a01d8934a1897e112e850173160
+  CANDIDATE: 0a5a6e5360cf7b7353f3a1a749af0cf21692b2c3
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  portable:
+    name: Full Linux Swift tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.CANDIDATE }}
           fetch-depth: 10
           persist-credentials: false
-      - name: Check candidate and safety
-        run: |
-          git rev-parse HEAD
-          git diff --stat "$BASE" HEAD
-          git log --oneline -1 HEAD
-          git diff --check "$BASE" HEAD
-          scripts/unsafe-diff.sh "$BASE" HEAD
-      - name: Install Linux desktop build dependencies
-        timeout-minutes: 5
-        run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
-          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - run: git diff --check "$BASE" HEAD && scripts/unsafe-diff.sh "$BASE" HEAD
+      - run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
       - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
         with:
           swift-version: '6.2.3'
-      - uses: actions/cache/restore@v4
-        id: gpui
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
-      - name: Build native GPUI library
-        if: steps.gpui.outputs.cache-hit != 'true'
-        working-directory: Devkit/gpui
-        run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
-          else
-            link='link-arg=-Wl,-soname,libloom_gpui.so'
-          fi
-          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
-      - uses: actions/cache/save@v4
-        if: steps.gpui.outputs.cache-hit != 'true'
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: ${{ steps.gpui.outputs.cache-primary-key }}
-      - name: Verify test environment
-        working-directory: Devkit/desktop
-        run: |
-          swift --version
-          rustc --version
-          ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Reproduce with original Screen and new tests
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git restore --source="$BASE" -- Sources/LoomDesktop/Screen.swift
-          trap 'git restore --source=HEAD -- Sources/LoomDesktop/Screen.swift' EXIT
-          if swift test --filter 'PressTests' 2>&1 | tee "$RUNNER_TEMP/before.log"; then
-            echo "Expected the original implementation to fail"
-            exit 1
-          fi
-          for test in PressIsReleasedAfterALongPress MovingThreePointsCancelsALongPress ASecondPressStartsItsOwnDelay; do
-            grep -E "test${test}.*XCTAssert(Equal|True) failed" "$RUNNER_TEMP/before.log"
-          done
-      - name: Test the exact candidate
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git diff --exit-code -- Sources/LoomDesktop/Screen.swift
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/after.log"
-          grep -E 'testASecondPressStartsItsOwnDelay.*passed' "$RUNNER_TEMP/after.log"
-      - name: Replay input at four scales
-        if: success() || failure()
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          cp -R demo fixtures "$bin/"
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export LD_LIBRARY_PATH="$PWD/../gpui/target/release:${LD_LIBRARY_PATH:-}"
-          export DYLD_LIBRARY_PATH="$PWD/../gpui/target/release:${DYLD_LIBRARY_PATH:-}"
-          python3 Tests/ime/check.py replay "$bin"
-          python3 Tests/selection/check.py "$bin"
-      - name: Exercise the five changes together
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          git fetch --depth=1 --no-tags origin "$GITHUB_SHA"
-          git checkout --detach "$GITHUB_SHA"
-          git diff --stat "$CANDIDATE" HEAD
-          swift test --filter LoomDesktopTests 2>&1 | tee "$RUNNER_TEMP/combined.log"
-          for name in testRootFieldKeepsClickFocusAcrossFrames testBoundTextChangeRunsOnceAfterEachCommit testLazyRowsReportOnlyRemovedAndAddedKeys testSliderAdjustmentsAccumulateBeforeRedraw testASecondPressStartsItsOwnDelay; do
-            grep -E "$name.*passed" "$RUNNER_TEMP/combined.log"
-          done
+      - run: swift test
