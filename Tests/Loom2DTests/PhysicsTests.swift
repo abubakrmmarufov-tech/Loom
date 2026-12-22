@@ -211,6 +211,36 @@ final class PhysicsTests: XCTestCase {
         }
     }
 
+    func testStaticSensorMovedOverASleepingBodyReportsItEnteringAndLeaving() {
+        let w = P2World()
+        _ = ground(w)
+        let balls = [0, 5].map { x in
+            let body = w.createBody(P2BodyDef(type: .dynamic, position: V2(Float(x), 0.5)))
+            w.addShape(body, .circle(0.5))
+            return body
+        }
+        let zone = w.createBody(P2BodyDef(type: .static, position: V2(10, 0.5)))
+        var shape = P2ShapeDef()
+        shape.sensor = true
+        w.addShape(zone, .box(0.25, 0.25), shape)
+        for _ in 0..<240 { w.step(1 / 60.0) }
+        XCTAssertFalse(w.isAwake(balls[0]))
+        XCTAssertFalse(w.isAwake(balls[1]))
+
+        w.setTransform(zone, position: V2(0, 0.5), angle: 0)
+        w.step(1 / 60.0)
+        XCTAssertEqual(w.sensorBeginEventsList.map { Set([$0.bodyA, $0.bodyB]) }, [Set([zone, balls[0]])])
+        XCTAssertFalse(w.isAwake(balls[1]))
+
+        for _ in 0..<240 { w.step(1 / 60.0) }
+        XCTAssertFalse(w.isAwake(balls[0]))
+        w.setTransform(zone, position: V2(10, 0.5), angle: 0)
+        w.step(1 / 60.0)
+        XCTAssertEqual(w.sensorEndEventsList.map { Set([$0.bodyA, $0.bodyB]) }, [Set([zone, balls[0]])])
+        XCTAssertFalse(w.isAwake(balls[1]))
+        XCTAssertEqual(w.position(balls[0]).y, 0.5, accuracy: 0.03)
+    }
+
     func testSensorEvents() {
         let w = P2World()
         let s = w.createBody(P2BodyDef(type: .static, position: V2(0, 1)))

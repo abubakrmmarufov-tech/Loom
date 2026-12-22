@@ -896,6 +896,34 @@ final class Loom3DPhysicsTests: XCTestCase {
         }
     }
 
+    func testStaticSensorMovedOverASleepingBodyReportsItEnteringAndLeaving() {
+        let w = world()
+        P3Scenes.ground(w)
+        let balls = [0, 5].map { x in
+            let body = w.createBody(P3BodyDef(type: .dynamic, position: V3(Float(x), 0.5, 0)))
+            w.addShape(body, .sphere(radius: 0.5))
+            return body
+        }
+        let zone = w.createBody(P3BodyDef(type: .static, position: V3(10, 0.5, 0)))
+        w.addShape(zone, .box(halfExtents: V3(0.25, 0.25, 0.25)), P3ShapeDef(isSensor: true))
+        run(w, 240)
+        XCTAssertFalse(w.isAwake(balls[0]))
+        XCTAssertFalse(w.isAwake(balls[1]))
+
+        w.setTransform(zone, position: V3(0, 0.5, 0), rotation: p3Identity)
+        w.step(1 / 60.0)
+        XCTAssertEqual(w.sensorBeginEventsList.map { Set([$0.bodyA, $0.bodyB]) }, [Set([zone, balls[0]])])
+        XCTAssertFalse(w.isAwake(balls[1]))
+
+        run(w, 240)
+        XCTAssertFalse(w.isAwake(balls[0]))
+        w.setTransform(zone, position: V3(10, 0.5, 0), rotation: p3Identity)
+        w.step(1 / 60.0)
+        XCTAssertEqual(w.sensorEndEventsList.map { Set([$0.bodyA, $0.bodyB]) }, [Set([zone, balls[0]])])
+        XCTAssertFalse(w.isAwake(balls[1]))
+        XCTAssertEqual(w.position(balls[0]).y, 0.5, accuracy: 0.03)
+    }
+
     func testContactAndSensorEndEventsRespectThePerStepLimit() {
         let w = world()
         w.def.gravity = .zero

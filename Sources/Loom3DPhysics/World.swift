@@ -562,6 +562,8 @@ public final class P3World {
                     guard other.flags & P3ShapeFlags.sensor == 0, box.overlaps(other.tight), shouldCollide(shape, id) else { return }
                     wake(other.body)
                 }
+            } else if sims[body].type == .static {
+                wakeOverlaps(of: shape, in: support.tight)
             }
             shape = support.next
         }
