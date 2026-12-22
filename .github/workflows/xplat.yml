@@ -1,108 +1,76 @@
-name: Verify Unicode behavior on the merged desktop code with three deliberate mistakes
+name: Check native caret positions against the pinned GPUI shaper
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: 5
     steps:
       - uses: actions/checkout@v4
         with:
           repository: TelegramMessenger/Loom
-          ref: 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
+          ref: 606158d5870c7dac0894561d721a7d0d8c684993
           persist-credentials: false
-      - name: Walk the exact upstream revision
-        run: |
-          test "$(git rev-parse HEAD)" = 12cfe3d06d26e2b1891f6d69732b45c0b36d37b4
-          git log --oneline -1
-      - name: Install Linux desktop build dependencies
-        timeout-minutes: 5
-        run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
-          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
-      - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
+      - uses: actions/checkout@v4
         with:
-          swift-version: '6.2.3'
-      - uses: actions/cache/restore@v4
-        id: gpui
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: loom-capture-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Devkit/gpui/**','Devkit/media/**') }}
-      - name: Build native GPUI library
-        if: steps.gpui.outputs.cache-hit != 'true'
-        working-directory: Devkit/gpui
+          path: qa
+          sparse-checkout: Verification
+          persist-credentials: false
+      - name: Install Linux desktop libraries and fonts
         run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            link='link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
-          else
-            link='link-arg=-Wl,-soname,libloom_gpui.so'
-          fi
-          cargo rustc --release --locked --lib --crate-type cdylib --features capture -- -C "$link"
-      - uses: actions/cache/save@v4
-        if: steps.gpui.outputs.cache-hit != 'true'
-        with:
-          path: Devkit/gpui/target/release/libloom_gpui.*
-          key: ${{ steps.gpui.outputs.cache-primary-key }}
-      - name: Verify test environment
-        working-directory: Devkit/desktop
-        run: |
-          swift --version
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb xauth fonts-noto-core
+          fc-match :lang=he
+          fc-match :lang=ar
           rustc --version
-          ls -lh ../gpui/target/release/libloom_gpui.*
-      - name: Apply the candidate to matching desktop sources
+          cargo --version
+          echo "toolchain=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        id: rust
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target/debug
+          key: bidi-test-v2-${{ runner.os }}-${{ env.toolchain }}-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+      - name: Compile the native desktop tests without changes
+        working-directory: Devkit/gpui
+        run: cargo test -q --locked --features capture --lib --no-run
+      - uses: actions/cache/save@v4
+        if: steps.rust.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target/debug
+          key: ${{ steps.rust.outputs.cache-primary-key }}
+      - name: Measure glyphs and require a real baseline regression with correct shaping
         run: |
-          set -eo pipefail
-          git fetch --depth=1 --no-tags https://github.com/abubakrmmarufov-tech/Loom.git 43c065a56e9716393121e5429af79c5e25b9c27a
-          git restore --source=FETCH_HEAD -- Devkit/desktop/Sources/LoomDesktop/Field.swift Devkit/desktop/Tests/LoomDesktopTests/FieldTests.swift
-          git diff --exit-code FETCH_HEAD -- Devkit/desktop
-          git diff --stat
-          git diff --check
-          git fetch --depth=1 --no-tags https://github.com/abubakrmmarufov-tech/Loom.git "${GITHUB_SHA}"
-          git show FETCH_HEAD:Verification/UnicodeEdgeTests.swift > Devkit/desktop/Tests/LoomDesktopTests/ExactRepresentationChallengeTests.swift
-      - name: Check the real editor and the new screen tests
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          swift test --filter 'ExactRepresentationChallengeTests|FieldTests|testBoundTextChangeRunsOnceAfterEachCommit|testRepeatedInputAfterTheHandlerClearsTheField' 2>&1 | tee "$RUNNER_TEMP/matched.log"
-          grep -F "Test Suite 'ExactRepresentationChallengeTests' passed" "$RUNNER_TEMP/matched.log"
-      - name: Confirm tests reject each independent fault
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
+          set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import re, subprocess
-          path = Path("Sources/LoomDesktop/Field.swift")
-          clean = path.read_text()
-          exact = 'return text.utf16.elementsEqual(synced.utf16)'
-          sync = 'guard !matchesSyncedText(text) else { return false }'
-          save = 'guard !matchesSyncedText(edit.text) else { return nil }'
-          for s in (exact,sync,save):
-              assert clean.count(s)==1
-          mutations = {
-            'length': clean.replace(exact, 'return text == synced && text.utf16.count == synced.utf16.count'),
-            'live': clean.replace(sync, 'guard !text.utf16.elementsEqual(edit.text.utf16) else { return false }'),
-            'save': clean.replace(save, 'guard edit.text != synced else { return nil }')
-          }
-          try:
-              for name, candidate in mutations.items():
-                  path.write_text(candidate)
-                  r = subprocess.run(["swift","test","--filter","ExactRepresentationChallengeTests"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
-                  failures = re.findall("Test Case 'ExactRepresentationChallengeTests[.](test[^']+)' failed", r.stdout)
-                  print("Fault:",name,"rejected by",failures, flush=True)
-                  if r.returncode==0 or not failures:
-                      print(r.stdout[-1900:])
-                      raise SystemExit("Undetected fault or invalid run")
-          finally:
-              path.write_text(clean)
+          t = Path("Devkit/gpui/src/desktop/text.rs")
+          before = t.read_text()
+          assert before.count("    fn shown(") == 1
+          t.write_text(before.replace("    fn shown(", Path("qa/Verification/DirectionProbe.rs").read_text()+"\n    fn shown("))
           PY
-          swift test --filter ExactRepresentationChallengeTests
+          git diff --check
+          cd Devkit/gpui
+          xvfb-run -a cargo test --locked -q --features capture --lib -- shaping_controls_keep_latin_order_and_reverse_hebrew --nocapture --test-threads=1 | tee /tmp/controls
+          grep -F '1 passed; 0 failed' /tmp/controls
+          result=0
+          xvfb-run -a cargo test --locked -q --features capture --lib -- hebrew_hit_uses_caret_edges hebrew_caret_moves_left mixed_line_caret_follows --nocapture --test-threads=1 2>&1 | tee /tmp/measure || result=$?
+          test "$result" = 101
+          grep -F "hebrew byte 0:" /tmp/measure
+          grep -F 'mixed: width' /tmp/measure
+          grep -E 'test result: FAILED\. [01] passed; [23] failed;' /tmp/measure
+          grep -F 'desktop::text::tests::hebrew_caret_moves_left_as_the_offset_grows' /tmp/measure
+          grep -F 'desktop::text::tests::mixed_line_caret_follows_each_direction' /tmp/measure
