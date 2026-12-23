@@ -25,18 +25,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 5
+          fetch-depth: 6
           persist-credentials: false
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 9d56653919a302e85874027780bc19f955f36373
+          test "$(git rev-parse HEAD^2)" = 9257faced7400c3d65dc36d686760017d5c7ff29
           cp Verification/Bidi*.py "$RUNNER_TEMP/"
           git restore --source=HEAD^2 --worktree --staged -- .
           git diff --exit-code HEAD^2
-          git diff --check HEAD^2^ HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2^ HEAD^2; fi
-          git diff --stat HEAD^2^ HEAD^2
+          git diff --check HEAD^2^^ HEAD^2
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2^^ HEAD^2; fi
+          git diff --stat HEAD^2^^ HEAD^2
       - name: Install Linux desktop libraries and fonts
         if: runner.os == 'Linux'
         run: |
@@ -173,7 +173,7 @@ jobs:
       - name: Check the shared Android backend against the same commit
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 9d56653919a302e85874027780bc19f955f36373
+          test "$(git rev-parse HEAD^2)" = 9257faced7400c3d65dc36d686760017d5c7ff29
           git restore --source=HEAD^2 --worktree --staged -- .
           git diff --exit-code HEAD^2
           rustup target add x86_64-linux-android
@@ -200,19 +200,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 5
+          fetch-depth: 6
           persist-credentials: false
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 9d56653919a302e85874027780bc19f955f36373
+          test "$(git rev-parse HEAD^2)" = 9257faced7400c3d65dc36d686760017d5c7ff29
           cp Verification/Bidi*.py "$RUNNER_TEMP/"
-          test "$(git rev-parse HEAD^2^)" = 52f1a85c4199f37a7952f6405858ed9b689f19da
-          git restore --source=HEAD^2^ --worktree --staged -- .
-          git diff --exit-code HEAD^2^
-          git diff --check HEAD^2^ HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2^ HEAD^2; fi
-          git diff --stat HEAD^2^ HEAD^2
+          test "$(git rev-parse HEAD^2^^)" = 25ecdfd6e1e9d25e315ff46fc464edc8cc91c5b6
+          git restore --source=HEAD^2^^ --worktree --staged -- .
+          git diff --exit-code HEAD^2^^
+          git diff --check HEAD^2^^ HEAD^2
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2^^ HEAD^2; fi
+          git diff --stat HEAD^2^^ HEAD^2
       - name: Install Linux desktop libraries and fonts
         if: runner.os == 'Linux'
         run: |
@@ -291,3 +291,68 @@ jobs:
           grep -F 'PASS latin 1x: caret of composed text at every offset' "$RUNNER_TEMP/BidiReplay.log"
           grep -F 'FAIL hebrew 1x: caret of composed text at every offset' "$RUNNER_TEMP/BidiReplay.log"
           grep -F 'FAIL hebrew 1x: right arrow across the line' "$RUNNER_TEMP/BidiReplay.log"
+
+  portable:
+    name: Swift 6.2 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 57
+    strategy:
+      fail-fast: false
+      matrix:
+        # Swiftly 1.1.0 does not recognize Ubuntu 26.04.
+        os: [macos-26-intel, ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - name: Verify source and removal of the native import
+        shell: bash
+        run: |
+          set -eo pipefail
+          test "$(git rev-parse HEAD^2)" = 9257faced7400c3d65dc36d686760017d5c7ff29
+          test "$(git rev-parse HEAD^2^^)" = 25ecdfd6e1e9d25e315ff46fc464edc8cc91c5b6
+          git restore --source=HEAD^2 --worktree --staged -- .
+          git diff --exit-code HEAD^2
+          git diff HEAD^2^^ HEAD^2 -- Sources/ | grep -E '^[-+]import '
+          test "$(git diff HEAD^2^^ HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 1
+          if git diff HEAD^2^^ HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
+      - name: Select Xcode 26.2 for the matching SDK and XCTest
+        if: runner.os == 'macOS'
+        run: sudo xcode-select --switch /Applications/Xcode_26.2.app
+      - name: Import Swift signing keys for Swiftly
+        if: runner.os == 'Linux'
+        shell: bash
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.2.3'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - run: swift --version
+      - name: Build portable modules and run LoomTests
+        shell: bash
+        run: |
+          set -eo pipefail
+          flags=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          fi
+          for target in LoomGeometry LoomCore LoomCompiler LoomCoreAnimation; do
+            swift build --target "$target" "${flags[@]}"
+          done
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # The portable package only has LoomTests. Expanding the filter exceeds the Windows command line limit.
+            # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
+            MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            swift test --filter 'LoomTests|Loom3DPhysicsTests|LoomUIPortableTests'
+          else
+            swift test --filter 'KeyRoutingTests|DocumentEventDispatchTests' "${flags[@]}"
+          fi 2>&1 | tee "$RUNNER_TEMP/routing.log"
+          grep -F 'DocumentKeyRoutingTests' "$RUNNER_TEMP/routing.log"
+          if [[ "$RUNNER_OS" == macOS ]]; then grep -F 'KeyRoutingTests.testKeysReachTheDocument' "$RUNNER_TEMP/routing.log"; fi

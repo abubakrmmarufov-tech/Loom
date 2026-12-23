@@ -14,16 +14,17 @@ sys.dont_write_bytecode = True
 from BidiReplay import (
     ALL, BACKWARD, BEARING, COARSE, EDGE, FINE, HEBREW, HEBREW_POINTS, HEBREW_WORDS, LTR, NEAR, NOTE, RTL, SEARCH, UNDO, WORD, WORKERS,
     Case, Check, Fault, Host, Layout, Place, Row, Run,
-    boundaries, click, clusters, commit, compose, composed_selection, cut, guarded, joined, journey, key, masked_shape,
+    boundaries, click, clusters, commit, compose, composed_selection, cut, furniture, guarded, joined, journey, key, masked_shape,
     painted_caret, put, report, sections, seen, still, units,
 )
 
 JOINER = "\u200d"
 OPPOSITE = {"left": "right", "right": "left"}
-MIDDLE_GAP, LISTED = 0.75, 6
+MIDDLE_GAP, LISTED, SPARE_PRESSES = 0.75, 6, 2
 LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 POINTED_ENDS = "ל\u05b0ך\u05b8"
+POINTED_BETWEEN = "ש\u05b6\u05c1" + POINTED_ENDS
 POINTED_WORDS = "ש\u05b8\u05c1לו\u05b9ם עו\u05b9ל\u05b8ם"
 VOWELLED = "ك\u064eت\u064eب\u064e"
 DOUBLED = "م\u064fح\u064eم\u0651\u064eد"
@@ -162,8 +163,11 @@ def sweeping(host, layout):
         wanted = edges.get(control.caret)
         if state.text != text or not state.anchor == state.caret == wanted or abs(state.x - control.x) > NEAR:
             wrong.append(f"click {x} gives {seen(state, mine[0], text)} not {wanted} @{control.x - other[0].x:.1f}")
-    row = Row(f"{len(xs)} clicks", not wrong, "the letter edges of the same word without marks", listed(wrong, "the same edges"))
-    return (Check(f"{layout.case.name}: clicks ignore marks", (row,)),)
+    reached = sorted({control.caret for control in other[2:]})
+    return (Check(f"{layout.case.name}: clicks ignore marks", (
+        Row(f"{len(xs)} clicks", not wrong, "the letter edges of the same word without marks", listed(wrong, "the same edges")),
+        Row("clicks without marks", tuple(reached) == boundaries(twin), f"reach {' '.join(map(str, boundaries(twin)))}", f"reach {' '.join(map(str, reached))}"),
+    )),)
 
 
 def onward(layout):
@@ -276,7 +280,7 @@ PROBES = (
     Probe("joined arabic", (("مرحبا", RTL),), RTL, (walking,), ((1, 4),)),
     Probe("latin uncomposed accents", ((ACCENTED, LTR),), LTR, (walking, sweeping), ((1, 3),)),
     Probe("hebrew in brackets", (("שלום (עולם)", RTL),), RTL, (walking,)),
-    Probe("pointed hebrew in latin", (("ab", LTR), (POINTED_ENDS, RTL), ("cd", LTR)), LTR, (walking, beside), ((1, 4),)),
+    Probe("pointed hebrew in latin", (("abc", LTR), (POINTED_BETWEEN, RTL), ("def", LTR)), LTR, (walking, beside), ((1, 6),)),
     Probe("vowelled arabic in latin", (("ab ", LTR), (VOWELLED, RTL), (" cd", LTR)), LTR, (walking, beside), ((1, 5),)),
     Probe("joined arabic in latin", (("abc", LTR), ("مرحبا", RTL), ("def", LTR)), LTR, (crossing, beside), ((1, 6),), (), ((3, 8), (1, 6), (5, 9))),
     Probe("mixed run seams", (("abc", LTR), (HEBREW, RTL), ("def", LTR)), LTR, (crossing, beside), (), (),
@@ -374,12 +378,14 @@ def travelled(host, text, erase):
     twin, edges, go = latin(text), boundaries(text), heading(host, text)
     controls = [put(twin, offset) + key(erase) for offset in range(len(twin) + 1)]
     table = [part[-1] for part in sections(host.replay(steps(controls)).states[1:], map(len, controls))]
-    parts, rows = [put(text, 0) + key(go, count) + key(erase) for count in range(len(edges) + 1)], []
-    for count, part in enumerate(sections(host.replay(steps(parts)).states[1:], map(len, parts))):
-        before, after = part[-2:]
+    parts, rows = [put(text, 0) + key(go, count) + key(erase) for count in range(len(edges) + SPARE_PRESSES)], []
+    ends = [part[-2:] for part in sections(host.replay(steps(parts)).states[1:], map(len, parts))]
+    for count, (before, after) in enumerate(ends):
         found = after.text, after.anchor, after.caret
         wanted = mapped(text, twin, table[edges.index(before.caret)]) if before.caret in edges else None
         rows.append(Row(f"{count} times {go} to {before.caret}", found == wanted, str(wanted), str(found)))
+    last = ends[-1][0].caret
+    rows.append(Row(f"{go} arrow", last == edges[-1], f"arrives at {edges[-1]}", f"arrives at {last}"))
     return (Check(f"{erase} after plain arrows in {text}: removes what precedes the offset", tuple(rows)),)
 
 
@@ -490,6 +496,7 @@ def threading(host, name, words):
 
 
 def jobs(host):
+    yield "fixture", partial(furniture, host)
     for probe in PROBES:
         yield f"{probe.name}: letters measured without marks, without which its other checks are skipped", partial(explore, host, probe)
     for name, text in (("hebrew marks", POINTED_ENDS), ("arabic marks", VOWELLED)):

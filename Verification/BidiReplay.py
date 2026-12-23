@@ -16,6 +16,8 @@ from typing import NamedTuple
 
 WIDTH, HEIGHT = 420, 560
 SEARCH, NOTE, BLANK = ("--click", "200,133"), ("--click", "200,175"), ("--click", "350,500")
+FIELD_MARGIN, BUTTON_ROOM, CONTROL = 24, 30, "a"
+BUTTON = WIDTH - FIELD_MARGIN - BUTTON_ROOM
 COARSE, FINE = 1, 2
 WORKERS, TIMEOUT, BLINK_RETRIES = 4, 180, 3
 NEAR, EDGE, BACKWARD, BEARING = 1.0, 1.5, 0.5, 3.5
@@ -177,8 +179,17 @@ class Strip(NamedTuple):
     origin: float
     columns: tuple
 
+    @property
+    def shape(self):
+        return self.first, self.scale, self.origin, len(self.columns), len(self.columns[0])
+
     def at(self, index):
         return (self.first + index) / self.scale - self.origin
+
+
+class Control(NamedTuple):
+    strip: Strip
+    width: float
 
 
 class Ink(NamedTuple):
@@ -325,6 +336,11 @@ class Host:
             raise Fault(f"no empty field after the first click: {log}")
         self.origin = states[0]
         self.marks = any(map(MARK.search, log))
+        self.controls = {view: self.control(*view) for view in ((COARSE, True), (COARSE, False), (FINE, False))}
+
+    def control(self, scale, focused):
+        replay = self.replay(commit(CONTROL) + (() if focused else (BLANK,)), scale)
+        return Control(strip(replay), replay.states[1].x - replay.states[0].x)
 
     @property
     def line(self):
@@ -421,6 +437,32 @@ def ink(found):
     return Ink(found, dark)
 
 
+def lettering(found, control):
+    if found.shape != control.strip.shape:
+        raise Fault(f"the control picture covers {control.strip.shape}, not {found.shape}")
+    paper = max(1, sum(Counter(itertools.chain.from_iterable(found.columns)).most_common(1)[0][0]))
+    dark, start = ink(found).dark, BUTTON * found.scale - found.first
+    changed = tuple(
+        sum(abs(a - b) for color, other in zip(column, usual) for a, b in zip(color, other)) / paper
+        for column, usual in zip(found.columns[start:], control.strip.columns[start:]))
+    return Ink(found, dark[:start] + changed)
+
+
+def furniture(host):
+    def shown(part):
+        return f"{part[0][0]:.1f} to {part[-1][1]:.1f}" if part else "absent"
+
+    rows = []
+    for (scale, focused), control in host.controls.items():
+        found, button = ink(control.strip), BUTTON - control.strip.origin
+        edges = [(found.strip.at(index), found.strip.at(index + 1)) for index, value in enumerate(found.dark) if value > INKED]
+        letter, beyond = [edge for edge in edges if edge[0] < button], [edge for edge in edges if edge[0] >= button]
+        good = bool(letter) and -EDGE <= letter[0][0] and letter[-1][1] <= control.width + BEARING
+        rows.append(Row(f"{scale}x {'focused' if focused else 'left'}", good, f"{CONTROL!r} within 0.0 to {control.width:.1f}, then nothing before {button:.1f}",
+                        f"{CONTROL!r} {shown(letter)}, clear button {shown(beyond)}"))
+    return (Check("fixture: a control letter and the clear button share the field", tuple(rows)),)
+
+
 def highlighted(found):
     tints = Counter(color for column in found.columns for color in column if tinted(color)).most_common(1)
     if not tints:
@@ -444,7 +486,7 @@ def caret_column(found):
 
 def still(host, wanted):
     text, scale = wanted
-    return ink(strip(host.replay(commit(text) + (BLANK,), scale)))
+    return lettering(strip(host.replay(commit(text) + (BLANK,), scale)), host.controls[scale, False])
 
 
 def joined(left, right):
@@ -468,10 +510,10 @@ def pieces(case):
 
 def measure(host, texts, focus=SEARCH):
     steps = tuple(itertools.chain.from_iterable(put(text, 0) + key("end") for text in texts))
-    states, found = host.replay(steps, focus=focus).states[1:], {}
+    states, found = host.replay(steps, focus=focus).states, {}
     for index, text in enumerate(texts):
-        home, end = states[index * 4 + 2:index * 4 + 4]
-        width = abs(home.x - end.x)
+        home, end = states[index * 4 + 3:index * 4 + 5]
+        width = max(home.x, end.x) - states[0].x
         if (home.text, end.text, home.caret, end.caret) != (text, text, 0, units(text)) or width <= 0:
             raise Fault(f"cannot measure {text!r}: home {home} end {end}")
         found[text] = width
@@ -556,7 +598,10 @@ def rendering(case, widths, stills):
         clear = best in allowed and score < WORST_MATCH and second - score > CLEAR_MATCH
         rows.append(Row("left to right order", clear, " or ".join(map(shown, allowed)), f"{shown(best)} (mismatch {score:.2f}, next {second:.2f})"))
         order, base = (best, allowed[best]) if best in allowed else (order, base)
-    return arrange(case, order, base, widths), Check(f"{case.name}: rendered text", tuple(rows))
+    layout = arrange(case, order, base, widths)
+    loose = [f"{offset} by {place.high - place.low:.1f}" for table in layout.tables for offset, place in table if place.exact and place.high - place.low > NEAR]
+    rows.append(Row("edges measured two ways", not loose, "agree at every letter", f"disagree at {', '.join(loose)}" if loose else "agree"))
+    return layout, Check(f"{case.name}: rendered text", tuple(rows))
 
 
 def seen(state, origin, text):
@@ -634,12 +679,14 @@ def journey(host, layout, scale):
     composed, inserted = found[0], [part[-1] for part in found[1:1 + len(stops)]]
     home, away, right, left = found[1 + len(stops):]
     hits, returns = pointing(host, layout, scale, (origin, *composed))
-    title = f"{layout.case.name} {scale}x"
+    title, first = f"{layout.case.name} {scale}x", home[-1]
+    begun = first.text == text and first.anchor == first.caret == 0 and layout.fits(0, first.x - origin.x)
     return (
         Check(f"{title}: caret of composed text at every offset", placed(layout, origin, composed)),
         Check(f"{title}: caret after inserting at every offset", placed(layout, origin, inserted)),
         Check(f"{title}: caret follows the script", steady(layout, composed)),
-        Check(f"{title}: left arrow from home", leg(layout, origin, (home[-1], *away), -1)[:2]),
+        Check(f"{title}: left arrow from home", (
+            Row("home", begun, layout.wanted(0), seen(first, origin, text)), *leg(layout, origin, (first, *away), -1)[:2])),
         Check(f"{title}: right arrow across the line", leg(layout, origin, (away[-1], *right), 1)),
         Check(f"{title}: left arrow across the line", leg(layout, origin, (right[-1], *left), -1)),
         Check(f"{title}: click near painted edges", hits),
@@ -901,12 +948,13 @@ def scrolled(host, name, text, flow, target):
             break
     else:
         return (Check(title, (Row("caret", False, "painted", f"absent in {BLINK_RETRIES} replays"),)),)
-    dark = ink(found).dark
+    dark = lettering(found, host.controls[COARSE, True]).dark
     left, right = sum(dark[:max(0, column - 2)]), sum(dark[column + 3:])
     near = sum(dark[max(0, column - 14):max(0, column - 2)]), sum(dark[column + 3:column + 15])
     leftmost = (target == "home") == (flow == LTR)
     good = left < 1 and near[1] > 1 if leftmost else right < 1 and near[0] > 1
-    return (Check(title, (Row("ink", good, f"only to the {'right' if leftmost else 'left'}", f"left {left:.1f} right {right:.1f}, caret @{found.at(column):.1f}"),)),)
+    return (Check(title, (Row("ink", good, f"only to the {'right' if leftmost else 'left'}, starting beside the caret",
+                              f"left {left:.1f} ({near[0]:.1f} beside) right {right:.1f} ({near[1]:.1f} beside), caret @{found.at(column):.1f}"),)),)
 
 
 def broken(name, error):
@@ -964,6 +1012,8 @@ def report(checks):
         good = bool(check.rows) and not wrong
         failed += not good
         print("PASS" if good else "FAIL", check.name, f"({len(check.rows) - len(wrong)} of {len(check.rows)})", flush=True)
+        if not check.rows:
+            print("     rows: expected at least one comparison; observed none, so the fixture is too small for this check", flush=True)
         for row in wrong:
             print(f"     {row.label}: expected {row.expected}; observed {row.observed}", flush=True)
         if good:
@@ -978,7 +1028,7 @@ def prepare(host, pool):
     wanted = sorted(wanted)
     widths = pool.map(partial(attempt, partial(measure, host)), texts)
     stills = dict(zip(wanted, pool.map(partial(attempt, partial(still, host)), wanted)))
-    layouts, checks = {}, []
+    layouts, checks = {}, [*furniture(host)]
     for case, found in zip(CASES, widths):
         try:
             layouts[case.name], check = rendering(case, found, stills)
