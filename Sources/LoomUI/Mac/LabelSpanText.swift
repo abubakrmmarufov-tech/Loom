@@ -1,14 +1,19 @@
 import Foundation
 import LoomCore
 
+extension LoomCoreTextBackend.Label.Span: LoomTextSpan {}
+
 extension LoomCoreTextBackend.Label {
     public struct SpanText {
-        public private(set) var spans: [Span]
-        public private(set) var length: Int
+        private var buffer: LoomSpanBuffer<Span>
+
+        public var spans: [Span] { buffer.spans }
+        public var length: Int { buffer.length }
+        public var string: String { buffer.string }
+        public var label: LoomCoreTextBackend.Label { LoomCoreTextBackend.Label(spans: spans, color: nil) }
 
         public init(_ spans: [Span] = []) {
-            self.spans = spans.filter { !$0.text.isEmpty }
-            self.length = self.spans.reduce(0) { $0 + $1.text.utf16.count }
+            buffer = LoomSpanBuffer(spans)
         }
 
         public init(_ text: String, font: LoomFont?, color: LoomColor?) {
@@ -25,10 +30,6 @@ extension LoomCoreTextBackend.Label {
             self.init(spans)
         }
 
-        public var string: String { spans.map(\.text).joined() }
-
-        public var label: LoomCoreTextBackend.Label { LoomCoreTextBackend.Label(spans: spans, color: nil) }
-
         @discardableResult
         public mutating func append(_ text: String, font: LoomFont?, color: LoomColor?) -> NSRange {
             let range = NSRange(location: length, length: text.utf16.count)
@@ -37,40 +38,15 @@ extension LoomCoreTextBackend.Label {
         }
 
         public mutating func append(_ other: SpanText) {
-            spans.append(contentsOf: other.spans)
-            length += other.length
+            buffer.append(other.buffer)
         }
 
         public mutating func update(_ range: NSRange, _ change: (inout Span) -> Void) {
-            let lower = max(0, range.location)
-            let upper = min(length, range.location + range.length)
-            guard range.location != NSNotFound, lower < upper else { return }
-            var result: [Span] = []
-            result.reserveCapacity(spans.count + 2)
-            var offset = 0
-            for span in spans {
-                let units = Array(span.text.utf16)
-                let start = offset, end = offset + units.count
-                offset = end
-                guard start < upper, end > lower else {
-                    result.append(span)
-                    continue
-                }
-                let from = max(lower, start) - start, to = min(upper, end) - start
-                func piece(_ a: Int, _ b: Int) -> Span {
-                    span.replacingText(String(decoding: units[a ..< b], as: UTF16.self))
-                }
-                if from > 0 { result.append(piece(0, from)) }
-                var changed = piece(from, to)
-                change(&changed)
-                result.append(changed)
-                if to < units.count { result.append(piece(to, units.count)) }
-            }
-            spans = result
+            buffer.update(range, change)
         }
 
         public mutating func updateAll(_ change: (inout Span) -> Void) {
-            for index in spans.indices { change(&spans[index]) }
+            buffer.updateAll(change)
         }
 
         public func range(of text: String) -> NSRange {
