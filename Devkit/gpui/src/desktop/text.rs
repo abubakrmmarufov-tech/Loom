@@ -1604,8 +1604,8 @@ mod tests {
         let glyph = |index, x, y| ShapedGlyph { id: GlyphId(0), position: point(px(x), px(y)), index, is_emoji: false };
         let text = "مُح";
         for index in [0, 2] {
-            let glyphs = vec![glyph(4, 0., 0.), glyph(index, 11.5, 2.), glyph(0, 10., 0.)];
-            let runs = vec![ShapedRun { font_id: FontId(0), glyphs: glyphs.into() }];
+            let glyphs = [glyph(4, 0., 0.), glyph(index, 11.5, 2.), glyph(0, 10., 0.)];
+            let runs = vec![ShapedRun { font_id: FontId(0), glyphs: glyphs.into_iter().collect() }];
             let line = LineLayout { width: px(20.), runs, ..Default::default() };
             let [head, tail] = [0..4, 4..6].map(|range| within(text, &line, range));
             assert_eq!((head.width, tail.width), (px(10.), px(10.)));
