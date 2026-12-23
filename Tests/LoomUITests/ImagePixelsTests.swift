@@ -13,8 +13,11 @@ final class ImagePixelsTests: XCTestCase {
         let pixels = try XCTUnwrap(LoomImage(image, size: CGSize(width: 1.5, height: 1)).pixels)
         XCTAssertEqual([pixels.width, pixels.height], [3, 2])
         XCTAssertEqual(pixels.scale, 2)
-        let clear: [UInt8] = [0, 0, 0, 0]
-        XCTAssertEqual([UInt8](pixels.premultipliedRGBA), [255, 0, 0, 255] + clear + clear + clear + clear + [0, 0, 255, 255])
+        let expected: [UInt8] = [
+            255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255
+        ]
+        XCTAssertEqual([UInt8](pixels.premultipliedRGBA), expected)
     }
 
     func testAnEmptyImageHasNoPixels() {
