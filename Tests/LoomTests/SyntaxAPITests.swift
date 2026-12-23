@@ -457,8 +457,8 @@ final class SyntaxAPITests: XCTestCase {
 
     func testDiagnosticRangesMatchCompilerLocationsAcrossLineEndings() throws {
         let lines = ["VStack {", #"  Text("👩🏽‍💻")"#, "  Text(unknownValue)", "}"]
-        let sources = [lines.joined(separator: "\n"), lines.joined(separator: "\r\n"),
-                       lines[0] + "\n" + lines[1] + "\r\n" + lines[2] + "\n" + lines[3]]
+        let mixed = "\(lines[0])\n\(lines[1])\r\n\(lines[2])\n\(lines[3])"
+        let sources = [lines.joined(separator: "\n"), lines.joined(separator: "\r\n"), mixed]
         for source in sources {
             let diagnostic = try XCTUnwrap(LoomSyntax.diagnose(source, prelude: nil, trust: .user))
             XCTAssertEqual(diagnostic.line, 3)
