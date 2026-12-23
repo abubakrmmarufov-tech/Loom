@@ -1,8 +1,13 @@
+public enum LoomCaretSide: Sendable {
+    case previous, next
+}
+
 public struct LoomTextEdit: Equatable, Sendable {
     private struct Snapshot: Equatable {
         let text: String
         let anchor: Int
         let caret: Int
+        let side: LoomCaretSide
     }
 
     public static let undoLimit = 200
@@ -10,6 +15,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     public private(set) var text: String
     public private(set) var anchor: Int
     public private(set) var caret: Int
+    public private(set) var side = LoomCaretSide.previous
     public private(set) var marked: Range<Int>?
     public var limit: Int
     public var multiline: Bool
@@ -114,20 +120,27 @@ public struct LoomTextEdit: Equatable, Sendable {
         return self.offset(character: start)..<self.offset(character: end)
     }
 
-    public mutating func place(_ offset: Int, extending: Bool = false) {
-        caret = snapped(offset)
-        if !extending { anchor = caret }
+    public mutating func place(_ offset: Int, extending: Bool = false, side: LoomCaretSide? = nil) {
+        let offset = snapped(offset)
+        select(from: extending ? anchor : offset, to: offset)
+        if let side { self.side = side }
     }
 
     public mutating func select(_ range: Range<Int>, reversed: Bool = false) {
         let range = snapped(range)
-        anchor = reversed ? range.upperBound : range.lowerBound
-        caret = reversed ? range.lowerBound : range.upperBound
+        select(from: reversed ? range.upperBound : range.lowerBound, to: reversed ? range.lowerBound : range.upperBound)
+    }
+
+    private mutating func select(from anchor: Int, to caret: Int) {
+        if anchor != self.anchor || caret != self.caret { side = .previous }
+        self.anchor = anchor
+        self.caret = caret
     }
 
     public mutating func reset(_ value: String) {
         guard !value.utf16.elementsEqual(text.utf16) else { return }
         text = value
+        side = .previous
         marked = nil
         origin = nil
         compositionSource = nil
@@ -171,10 +184,11 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     private mutating func splice(_ range: Range<Int>, _ insert: String) {
+        if !range.isEmpty || !insert.isEmpty { side = .previous }
         text = String(text[..<index(range.lowerBound)]) + insert + text[index(range.upperBound)...]
     }
 
-    private var snapshot: Snapshot { Snapshot(text: text, anchor: anchor, caret: caret) }
+    private var snapshot: Snapshot { Snapshot(text: text, anchor: anchor, caret: caret, side: side) }
 
     var committedText: String { origin?.text ?? text }
 
@@ -209,7 +223,10 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     private mutating func finish() {
         marked = nil
-        if let old = origin { record(old) }
+        if let old = origin {
+            record(old)
+            if old.anchor == anchor, old.caret == caret, old.text.utf16.elementsEqual(text.utf16) { side = old.side }
+        }
         origin = nil
         compositionSource = nil
     }
@@ -411,6 +428,7 @@ public struct LoomTextEdit: Equatable, Sendable {
         text = old.text
         anchor = old.anchor
         caret = old.caret
+        side = old.side
         marked = nil
         origin = nil
         compositionSource = nil
