@@ -1,6 +1,10 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomSIMD
+
+protocol PhysicsBodyLayer: AnyObject {
+    var opacity: Float { get set }
+}
 
 extension LoomPhysicsPlugin {
     func eventID(_ body: Int32) -> String {
@@ -66,7 +70,7 @@ extension LoomPhysicsPlugin {
                 append("physicsBreak", [.string(element.style.id), .string("body"), .double(Double(impulse))])
                 brokenBodies[ObjectIdentifier(element)] = element.style.body
                 remove(at: i)
-                (element.renderObject as? CALayer)?.opacity = 0
+                (element.renderObject as? PhysicsBodyLayer)?.opacity = 0
             }
         }
         if handlers.contains("physicsWake") || handlers.contains("physicsSleep") {
