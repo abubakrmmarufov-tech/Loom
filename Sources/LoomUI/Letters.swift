@@ -26,6 +26,10 @@ public final class LoomLetters {
         layers[i].transform = t
     }
 
+    package func setTransform(_ i: Int, _ t: LoomTransform3D) {
+        setTransform(i, CATransform3D(t))
+    }
+
     public func end() {
         if let h = host, h.letters === self {
             h.endLetters()

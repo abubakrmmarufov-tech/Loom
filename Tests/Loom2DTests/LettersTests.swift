@@ -68,6 +68,27 @@ final class LettersTests: XCTestCase {
         #endif
     }
 
+    func testLetterRotationAndOffsetReachOnlyTheChosenLayer() throws {
+        let v = try view(bubble("AB"))
+        let letters = try XCTUnwrap(v.beginLetters(try text(v)))
+        defer { letters.end() }
+        let first = try XCTUnwrap(letters.layers.first)
+        let second = try XCTUnwrap(letters.layers.dropFirst().first)
+        let initial = first.transform
+        let transform = LoomPhysicsPlugin.letterTransform(-4.5, 7, .pi / 2)
+        letters.setTransform(1, transform)
+        XCTAssertTrue(CATransform3DEqualToTransform(first.transform, initial))
+        let moved = second.transform
+        XCTAssertEqual(moved.m11, 0, accuracy: 0.000001)
+        XCTAssertEqual(moved.m12, 1, accuracy: 0.000001)
+        XCTAssertEqual(moved.m21, -1, accuracy: 0.000001)
+        XCTAssertEqual(moved.m22, 0, accuracy: 0.000001)
+        XCTAssertEqual(moved.m41, -4.5)
+        XCTAssertEqual(moved.m42, 7)
+        letters.setTransform(1, LoomTransform3D.identity)
+        XCTAssertTrue(CATransform3DIsIdentity(second.transform))
+    }
+
     func testLettersAtIdentityMatchTheStaticText() throws {
         let v = try view(bubble("Kerning AV To fi, café 👍🏽 שלום"))
         let before = pixels(v)

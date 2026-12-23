@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import LoomCore
 import LoomUI
 
@@ -101,7 +101,7 @@ extension LoomPhysicsPlugin {
                 let xf = world.interpolatedTransform(id, alpha: alpha)
                 let dx = CGFloat(xf.p.x) * s - set.rest[i].x
                 let dy = CGFloat(xf.p.y) * s - set.rest[i].y
-                var t = CATransform3DIdentity
+                var t = LoomTransform3D.identity
                 t.m11 = CGFloat(xf.q.x); t.m12 = CGFloat(xf.q.y)
                 t.m21 = -CGFloat(xf.q.y); t.m22 = CGFloat(xf.q.x)
                 t.m41 = dx; t.m42 = dy
@@ -146,8 +146,8 @@ extension LoomPhysicsPlugin {
         letterSets[k].snapStart = clock
     }
 
-    static func letterTransform(_ dx: CGFloat, _ dy: CGFloat, _ angle: CGFloat) -> CATransform3D {
-        var t = CATransform3DIdentity
+    static func letterTransform(_ dx: CGFloat, _ dy: CGFloat, _ angle: CGFloat) -> LoomTransform3D {
+        var t = LoomTransform3D.identity
         let c = cos(angle), sn = sin(angle)
         t.m11 = c; t.m12 = sn
         t.m21 = -sn; t.m22 = c

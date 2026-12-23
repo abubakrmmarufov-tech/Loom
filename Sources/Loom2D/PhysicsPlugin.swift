@@ -4,6 +4,8 @@ import LoomDeformables
 import LoomSIMD
 import LoomUI
 
+extension CALayer: PhysicsBodyLayer {}
+
 public enum Loom2D {
     private static var installed = false
 
@@ -459,7 +461,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
                         }
                         if brokenBodies[key] == child.style.body {
                             brokenSeen[key] = child.style.body
-                            (child.renderObject as? CALayer)?.opacity = 0
+                            (child.renderObject as? PhysicsBodyLayer)?.opacity = 0
                             continue
                         }
                         if let i = existing { remove(at: i) }
@@ -711,7 +713,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         if e.style.joint != .null { pendingJoints = true }
         index[key] = i
         byBody[id] = i
-        if let l = e.renderObject as? CALayer, l.opacity == 0 { l.opacity = Float(e.style.opacity) }
+        if let l = e.renderObject as? PhysicsBodyLayer, l.opacity == 0 { l.opacity = Float(e.style.opacity) }
         return true
     }
 
