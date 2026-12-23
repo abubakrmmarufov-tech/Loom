@@ -140,6 +140,23 @@ pub fn cells(text: &str, layout: &LineLayout, kern: f32, width: f32) -> Vec<Stre
     if cells.is_empty() { vec![whole] } else { cells }
 }
 
+fn starts_right_to_left(text: &str) -> bool {
+    text.chars().find(|&c| c.is_alphabetic() || matches!(c as u32, 0x61c | 0x200e | 0x200f)).is_some_and(is_right_to_left)
+}
+
+pub fn hung(cells: Vec<Stretch>, text: &str) -> Vec<Stretch> {
+    let ink = text.trim_end().len();
+    let (words, spaces) = cells.split_at(cells.partition_point(|c| c.range.start < ink));
+    let opening = words.first().filter(|c| c.rtl && starts_right_to_left(text)).map(|c| c.right);
+    let Some(start) = opening else { return cells };
+    if words.iter().any(|c| c.right > start) || spaces.iter().any(|c| c.rtl || c.left < start) {
+        return cells;
+    }
+    let end = words.iter().fold(start, |end, c| end.min(c.left));
+    let past = |c: &Stretch| Stretch { range: c.range.clone(), left: end - (c.right - start), right: end - (c.left - start), rtl: true };
+    words.iter().cloned().chain(spaces.iter().map(past)).collect()
+}
+
 pub fn joined(stretches: &[Stretch]) -> impl Iterator<Item = Stretch> {
     let follows = |a: &Stretch, b: &Stretch| a.rtl == b.rtl && (a.edge(true) - b.edge(false)).abs() < TOUCHING;
     stretches.chunk_by(follows).map(|part| {
@@ -261,6 +278,43 @@ mod tests {
         assert_eq!(offsets(&spaced, &[0, 2, 4, 5]), [26., 14., 2., -10.]);
         let letter = cells("אב", &placed(&[(2, -1.), (0, 10.)], 20.), 0., 20.);
         assert_eq!(offsets(&letter, &[0, 2, 4]), [20., 10., -1.]);
+    }
+
+    #[test]
+    fn spaces_painted_past_the_start_of_a_right_to_left_line_hang_at_its_end() {
+        let hang = |text: &str, order: &[usize]| hung(even(text, order), text);
+        let one = hang("אב ", &[2, 0, 4]);
+        assert_eq!(runs(&one), [(0..5, -10., 20., true)]);
+        assert_eq!(offsets(&one, &[0, 2, 4, 5]), [20., 10., 0., -10.]);
+        assert_eq!(hits(&one, &[-9., 1., 9., 11., 19., 25.]), [5, 4, 2, 2, 0, 0]);
+        let several = hang("אב  ", &[2, 0, 4, 5]);
+        assert_eq!(runs(&several), [(0..6, -20., 20., true)]);
+        assert_eq!(offsets(&several, &[0, 2, 4, 5, 6]), [20., 10., 0., -10., -20.]);
+        let numbered = hang("אב 12 ", &[5, 6, 4, 2, 0, 7]);
+        assert_eq!(runs(&numbered), [(0..5, 20., 50., true), (5..7, 0., 20., false), (7..8, -10., 0., true)]);
+        let signed = hang("\u{200f}אב ", &[5, 3, 7]);
+        assert_eq!(runs(&signed), [(0..8, -10., 20., true)]);
+    }
+
+    #[test]
+    fn spaces_keep_their_painted_place_when_the_line_does_not_read_from_the_right() {
+        let cases: [(&str, &[usize]); 11] = [
+            ("אב ", &[4, 2, 0]),
+            ("אב", &[2, 0]),
+            ("אב  גד", &[8, 6, 5, 4, 2, 0]),
+            ("ab ", &[0, 1, 2]),
+            ("a אב ", &[0, 1, 4, 2, 6]),
+            ("  אב ", &[0, 1, 4, 2, 6]),
+            ("אב! ", &[2, 0, 4, 5]),
+            ("(אב) ", &[0, 3, 1, 5, 6]),
+            ("אב a ", &[2, 0, 4, 5, 6]),
+            ("אב a גד ", &[2, 0, 4, 5, 6, 9, 7, 11]),
+            ("\u{200e}אב ", &[5, 3, 7]),
+        ];
+        for (text, order) in cases {
+            let cells = even(text, order);
+            assert_eq!(hung(cells.clone(), text), cells, "{text:?}");
+        }
     }
 
     #[test]

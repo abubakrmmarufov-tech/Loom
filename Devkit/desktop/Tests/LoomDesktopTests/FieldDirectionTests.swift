@@ -491,6 +491,11 @@ final class FieldDirectionTests: XCTestCase {
                     let first = field.rect(start..<start)
                     field.click(first.minX - width + 1, first.midY)
                     XCTAssertEqual(field.caret, end - 1, "\(words) line \(line)")
+                    XCTAssertEqual(field.press("left"), [end], "\(words) line \(line)")
+                    XCTAssertGreaterThan(field.place.midY, first.midY + 1, "\(words) line \(line)")
+                    XCTAssertEqual(field.press("right"), [end - 1], "\(words) line \(line)")
+                    XCTAssertEqual(field.place.midY, first.midY, accuracy: 0.5, "\(words) line \(line)")
+                    XCTAssertEqual(field.press("right", modifiers: 24) + field.press("left", modifiers: 24), [start, end], "\(words) line \(line)")
                     XCTAssertEqual(field.press("end"), [end], "\(words) line \(line)")
                     let ending = field.layout.caret(end)
                     XCTAssertEqual(field.place.midY, first.midY, accuracy: 0.5, "\(words) line \(line)")
@@ -526,6 +531,58 @@ final class FieldDirectionTests: XCTestCase {
         return stops
     }
 
+    func testSpacesAfterHebrewStayAtTheEndOfItsLine() throws {
+        let cases: [(text: String, left: [Int], right: [Int], wordsLeft: [Int], wordsRight: [Int])] = [
+            ("שלום ", [1, 2, 3, 4, 5, 5], [4, 3, 2, 1, 0, 0], [4, 5, 5], [0, 0]),
+            ("שלום   ", [1, 2, 3, 4, 5, 6, 7, 7], [6, 5, 4, 3, 2, 1, 0, 0], [4, 7, 7], [0, 0]),
+            ("שלום  עולם ", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11], [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0], [4, 10, 11, 11], [6, 0, 0]),
+            ("שלום 12 ", [1, 2, 3, 4, 5, 6, 5, 8, 8], [7, 6, 7, 4, 3, 2, 1, 0, 0], [4, 7, 8, 8], [5, 0, 0]),
+        ]
+        for kind in [line, several] {
+            for (text, left, right, wordsLeft, wordsRight) in cases {
+                try drive(kind, text) { field in
+                    let length = field.field.edit.length
+                    XCTAssertEqual(field.press("home") + field.press("right"), [0, 0], text)
+                    XCTAssertEqual(field.press("left", times: left.count), left, text)
+                    XCTAssertEqual(field.press("right", times: right.count), right, text)
+                    for modifiers: UInt32 in [4, 18] {
+                        XCTAssertEqual(field.press("right", modifiers: modifiers), [0], text)
+                        XCTAssertEqual(field.press("left", times: wordsLeft.count, modifiers: modifiers), wordsLeft, text)
+                        XCTAssertEqual(field.press("right", times: wordsRight.count, modifiers: modifiers), wordsRight, text)
+                    }
+                    XCTAssertEqual(field.press("left", modifiers: 24) + field.press("right", modifiers: 24), [length, 0], text)
+                    for start in [0, 1, length - 1] {
+                        for (name, end) in [("left", length), ("right", start)] {
+                            field.field.edit.select(start..<length)
+                            XCTAssertEqual(field.press(name), [end], "\(text) \(start) \(name)")
+                            XCTAssertTrue(field.field.edit.selection.isEmpty, "\(text) \(start) \(name)")
+                        }
+                    }
+                    XCTAssertEqual(field.press("home") + field.press("right", modifiers: 1), [0, 0], text)
+                    XCTAssertTrue(field.field.edit.selection.isEmpty, text)
+                    field.screen.type("א")
+                    XCTAssertEqual(field.field.edit.text, "א" + text)
+                }
+            }
+        }
+    }
+
+    func testArrowsWalkEveryLineThatEndsInASpaceInTheOrderItIsPainted() throws {
+        for text in ["שלום ", "שלום 12 ", "abc שלום ", "  שלום ", "שלום! ", "(שלום) ", "שלום one ", "שלום one עולם ", "one "] {
+            try drive(line, text) { field in
+                let length = field.field.edit.length, limit = length * 2 + 20
+                _ = field.press("home")
+                _ = self.walk(field, "right", limit: limit)
+                let there = self.walk(field, "left", limit: limit), here = self.walk(field, "right", limit: limit)
+                XCTAssertEqual(there.count, length + 1, text)
+                XCTAssertEqual(here.count, length + 1, text)
+                XCTAssertEqual(Set((there + here).map { $0.offset }), Set(0...length), text)
+                for (a, b) in zip(there, there.dropFirst()) { XCTAssertLessThan(b.place.minX, a.place.minX + 0.5, text) }
+                for (a, b) in zip(there, here.reversed()) { XCTAssertEqual(a.place.minX, b.place.minX, accuracy: 0.5, text) }
+            }
+        }
+    }
+
     func testArrowsReachBothEndsOfWrappedText() throws {
         let latin = Array(repeating: "wrapped words", count: 9).joined(separator: " ")
         let hebrew = Array(repeating: "שלום עולם", count: 14).joined(separator: " ")
@@ -557,9 +614,6 @@ final class FieldDirectionTests: XCTestCase {
                     let lines = stops.map { $0.place.minY }
                     XCTAssertEqual(lines, down ? lines.sorted() : lines.sorted(by: >))
                 }
-                #if os(Windows)
-                guard forward == "right" else { return }
-                #endif
                 XCTAssertEqual(field.caret, 0)
                 guard let order else { return }
                 XCTAssertEqual(there.map { $0.offset }, order)

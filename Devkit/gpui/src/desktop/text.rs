@@ -39,6 +39,7 @@ struct Segment {
 
 struct Bidi {
     text: SharedString,
+    hangs: bool,
     cells: OnceCell<Vec<Stretch>>,
 }
 
@@ -175,7 +176,7 @@ impl Shaper<'_> {
 
     fn segment(&self, x: f32, text: &str, start: usize, styles: Vec<(usize, Style)>) -> Segment {
         let clean = clean_line(text);
-        let bidi = right_to_left(text).then(|| Bidi { text: SharedString::from(&*clean), cells: OnceCell::new() });
+        let bidi = right_to_left(text).then(|| Bidi { text: SharedString::from(&*clean), hangs: false, cells: OnceCell::new() });
         let size = px(styles[0].1.size);
         let layout = if let [(len, style)] = styles.as_slice() {
             let run = [plain_run(*len, &style.font)];
@@ -217,6 +218,9 @@ impl Shaper<'_> {
             if ink != row.range {
                 let words = self.shape(ink);
                 line.width = words.width;
+                if let [Segment { bidi: Some(bidi), .. }] = line.segments.as_mut_slice() {
+                    bidi.hangs = true;
+                }
                 if self.text[row.range.end..].starts_with(|c: char| c != '\n') {
                     line.hang(&words);
                 }
@@ -440,7 +444,7 @@ impl Segment {
     fn cells(&self) -> Option<&[Stretch]> {
         let (bidi, layout) = (self.bidi.as_ref()?, self.layout.as_ref()?);
         let measured = || direction::cells(bidi.text.as_ref(), layout, self.styles[0].1.kern, self.width);
-        Some(bidi.cells.get_or_init(measured))
+        Some(bidi.cells.get_or_init(|| if bidi.hangs { direction::hung(measured(), bidi.text.as_ref()) } else { measured() }))
     }
 
     fn each_span(&self, range: Range<usize>, mut visit: impl FnMut(f32, f32)) {
@@ -1105,8 +1109,7 @@ mod tests {
             assert_eq!(line.row, *row);
             let shown = shaper.trimmed(row.range.clone());
             let places: Vec<f32> = graphemes(&text[shown.clone()]).iter().map(|i| line.x(shown.start + i)).collect();
-            let letters = &places[..places.len() - 1];
-            assert!(letters.windows(2).all(|pair| pair[1] < pair[0]), "{letters:?}");
+            assert!(places.windows(2).all(|pair| pair[1] < pair[0]), "{places:?}");
             assert_eq!(line.index(line.x(shown.start) - 0.1), shown.start);
             assert_eq!(line.runs().iter().map(|run| run.range.len()).sum::<usize>(), row.range.len());
         }
@@ -1142,7 +1145,9 @@ mod tests {
                 let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
                 let shaper = Shaper { system: &system, text: &text, spans: &spans };
                 let alone = shaped(&system, words, kern);
-                let expected: Vec<_> = graphemes(words).into_iter().filter(|at| *at < words.len()).map(|at| (at, alone.x(at))).collect();
+                let is_reversed = matches!(alone.runs(), [run] if run.rtl);
+                let shown = graphemes(words).into_iter().filter(|at| is_reversed || *at < words.len());
+                let expected: Vec<_> = shown.map(|at| (at, alone.x(at))).collect();
                 for start in [0, words.len() + space.len()] {
                     let end = start + words.len();
                     let line = shaper.line(&Row { range: start..end + space.len(), cut: None }, &spans[0].style);
@@ -1155,6 +1160,54 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    fn whole_line(system: &WindowTextSystem, text: &str, kern: f32) -> Line {
+        let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
+        Shaper { system, text, spans: &spans }.line(&Row { range: 0..text.len(), cut: None }, &spans[0].style)
+    }
+
+    #[test]
+    fn spaces_after_right_to_left_words_end_their_line_wherever_they_are_painted() {
+        let system = system();
+        for text in ["שלום ", "שלום   ", "שלום  עולם ", "مرحبا "] {
+            for kern in [0., 1.5] {
+                let line = whole_line(&system, text, kern);
+                let glyphs = painted(&line, 0..text.len());
+                let is_past_the_start = glyphs[glyphs.len() - 1].1 > glyphs[0].1;
+                assert_eq!(is_past_the_start, cfg!(windows), "{text:?} {glyphs:?}");
+                assert_eq!(directions(&line), [(0..text.len(), true)], "{text:?}");
+                let places: Vec<f32> = graphemes(text).into_iter().map(|index| line.x(index)).collect();
+                assert!(places.windows(2).all(|pair| pair[1] < pair[0]), "{text:?} {places:?}");
+                for (index, x) in graphemes(text).into_iter().zip(places) {
+                    assert_eq!(line.index(x), index, "{text:?} at {x}");
+                }
+                assert_eq!([line.index(-100.), line.index(line.width + 100.)], [text.len(), 0], "{text:?}");
+            }
+        }
+        let numbered = whole_line(&system, "שלום 12 ", 0.);
+        assert_eq!(directions(&numbered), [(11..12, true), (9..11, false), (0..9, true)]);
+    }
+
+    #[test]
+    fn spaces_after_other_lines_keep_the_place_the_system_paints() {
+        let system = system();
+        let cases = [
+            ("one ", false),
+            ("abc שלום ", false),
+            ("\u{200e}שלום ", false),
+            ("  שלום ", true),
+            ("שלום! ", true),
+            ("(שלום) ", true),
+            ("שלום one ", true),
+            ("שלום one עולם ", true),
+        ];
+        for (text, opens_in_hebrew) in cases {
+            let line = whole_line(&system, text, 0.);
+            assert_eq!(line.runs(), shaped(&system, text, 0.).runs(), "{text:?}");
+            let is_reversed = line.x(0) > line.x(text.len());
+            assert_eq!(is_reversed, opens_in_hebrew && !cfg!(windows), "{text:?} {:?}", line.runs());
         }
     }
 
