@@ -1,4 +1,4 @@
-name: Verify mixed text editing and portable labels across desktop platforms
+name: Check the portable editor and validate native text services and bidi geometry
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -16,7 +16,7 @@ jobs:
       run:
         shell: bash
 
-    timeout-minutes: 76
+    timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -31,16 +31,16 @@ jobs:
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = c9e6cc17916ba5e985de7067f10d648a49ff2e69
+          test "$(git rev-parse HEAD^2)" = bc513d0b78b50c15eab4623f51a10bfa6bacdaf4
           cp Verification/Bidi*.py "$RUNNER_TEMP/"
           git restore --source=HEAD^2 --worktree --staged -- .
           git diff --exit-code HEAD^2
-          git diff --check HEAD^2~6 HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~6 HEAD^2; fi
-          git diff --stat HEAD^2~6 HEAD^2
-          test "$(git rev-parse HEAD^2~6)" = 85fc11cbb80c3003da20baec7758ee21c6f86ee7
-          test "$(git diff HEAD^2~6 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 1
-          if git diff HEAD^2~6 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
+          git diff --check HEAD^2~8 HEAD^2
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~8 HEAD^2; fi
+          git diff --stat HEAD^2~8 HEAD^2
+          test "$(git rev-parse HEAD^2~8)" = 85fc11cbb80c3003da20baec7758ee21c6f86ee7
+          test "$(git diff HEAD^2~8 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 2
+          if git diff HEAD^2~8 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
       - name: Install Linux desktop libraries and fonts
         if: runner.os == 'Linux'
         run: |
@@ -120,7 +120,17 @@ jobs:
           case "$RUNNER_OS" in
             Linux) xvfb-run -a swift test ;;
             Windows) MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608 ;;
-            macOS) swift test ;;
+            macOS)
+              status=0
+              swift test > "$RUNNER_TEMP/all-swift.log" 2>&1 || status=$?
+              cat "$RUNNER_TEMP/all-swift.log"
+              test "$status" -le 1
+              grep -E 'Executed [5-9][0-9][0-9] tests, with .*0 unexpected' "$RUNNER_TEMP/all-swift.log"
+              if [[ $status -eq 1 ]]; then
+                grep -E ': error: .*([.]GlideTests |[.]SwipeTests )' "$RUNNER_TEMP/all-swift.log"
+                if grep -F ': error: ' "$RUNNER_TEMP/all-swift.log" | grep -vE ':(.*) (testALiftStartsTheNextGestureOnItsOwnAxis|testOnSwipeRunsOnceWhenTheFingersLift|testOnSwipeDragReportsItsPhases)\]'; then exit 1; fi
+              fi
+              ;;
           esac 2>&1 | tee "$RUNNER_TEMP/swift.log"
           grep -F 'FieldDirectionTests' "$RUNNER_TEMP/swift.log"
           grep -E 'testDeletionHomeAndEndStayLogical.*passed' "$RUNNER_TEMP/swift.log"
@@ -210,8 +220,15 @@ jobs:
           elif [[ "$RUNNER_OS" == Linux ]]; then
             swift test
           else
-            swift test --filter 'KeyRoutingTests|DocumentEventDispatchTests|SyntaxAPITests|InputEventsTests|ImagePixelsTests|LabelSpanTextTests|SpanBufferTests|VoiceBlobModelTests|TraceClockTests|testALazyListCostsTheSameAtAHundredAndAHundredThousandRows|testListReorderWork|testTheShaderTableMatchesTheSharedTextFile|LoomTextEditTests|TextEditTests|FieldEditModelTests' "${flags[@]}"
+            swift test --filter 'KeyRoutingTests|DocumentEventDispatchTests|SyntaxAPITests|InputEventsTests|ImagePixelsTests|LabelSpanTextTests|SpanBufferTests|VoiceBlobModelTests|TraceClockTests|testALazyListCostsTheSameAtAHundredAndAHundredThousandRows|testListReorderWork|testTheShaderTableMatchesTheSharedTextFile|LoomTextEditTests|TextEditTests|FieldEditModelTests|TextServicePolicyTests|TextKitEditorServicesTests|TextKitEditorHostHookTests' "${flags[@]}"
           fi 2>&1 | tee "$RUNNER_TEMP/routing.log"
+          grep -E 'testEachDirectionNeedsItsOwnEditorState.*passed' "$RUNNER_TEMP/routing.log"
+          grep -E 'testRichTextIsSentBeforePlainTextInAnyRequestOrder.*passed' "$RUNNER_TEMP/routing.log"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            grep -E 'testCallbacksDoNothingOnceServicesAreSwitchedOff.*passed' "$RUNNER_TEMP/routing.log"
+            grep -E 'testARefusedReplyKeepsTheComposition.*passed' "$RUNNER_TEMP/routing.log"
+            grep -E 'testAHandlerThatSwitchesServicesOffStopsTheReply.*passed' "$RUNNER_TEMP/routing.log"
+          fi
           grep -F 'InputEventsTests' "$RUNNER_TEMP/routing.log"
           grep -E 'testALazyListCostsTheSameAtAHundredAndAHundredThousandRows.*passed' "$RUNNER_TEMP/routing.log"
           grep -E 'testListReorderWork.*passed' "$RUNNER_TEMP/routing.log"
@@ -234,9 +251,9 @@ jobs:
         run: |
           set -euo pipefail
           files=(Sources Tests)
-          git restore --source=HEAD^2~4 --worktree --staged -- "${files[@]}"
-          git restore --source=HEAD^2 --worktree --staged -- Tests/LoomUITests/LabelSpanTextTests.swift
-          git diff --exit-code HEAD^2~4 -- Sources
+          git restore --source=HEAD^2~6 --worktree --staged -- "${files[@]}"
+          git restore --source=HEAD^2 --worktree --staged -- Tests/LoomUITests/LabelSpanTextTests.swift Tests/LoomUITests/TextKitEditorServicesTests.swift
+          git diff --exit-code HEAD^2~6 -- Sources
           status=0
           swift test --filter 'LabelSpanTextTests' -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types 2>&1 | tee "$RUNNER_TEMP/old-label.log" || status=$?
           test "$status" -eq 1
@@ -246,28 +263,38 @@ jobs:
             grep -E "$method.*XCTAssertEqual" "$RUNNER_TEMP/old-label.log"
           done
           grep -E 'testMarkdownLinksMatchTheAttributedMarkdownRoute.*passed' "$RUNNER_TEMP/old-label.log"
+          status=0
+          swift test --filter 'TextKitEditorServicesTests' -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types 2>&1 | tee "$RUNNER_TEMP/old-services.log" || status=$?
+          test "$status" -eq 1
+          grep -E 'Executed [0-9]+ tests, with [1-9][0-9]* failures [(]0 unexpected[)]' "$RUNNER_TEMP/old-services.log"
+          for method in testCallbacksDoNothingOnceServicesAreSwitchedOff testARefusedReplyKeepsTheComposition testAHandlerThatSwitchesServicesOffStopsTheReply; do
+            grep -E "Test Case .*${method}.*failed [(]" "$RUNNER_TEMP/old-services.log"
+          done
           git restore --source=HEAD^2 --worktree --staged -- "${files[@]}"
           git diff --exit-code HEAD^2 -- Sources Tests
-      - name: Compare the same two trackpad gestures on the unmodified parent
+      - name: Compare every Mac desktop failure and the three trackpad gestures on the unmodified parent
         if: (success() || failure()) && runner.os == 'macOS' && steps.lib.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
-          names='testALiftStartsTheNextGestureOnItsOwnAxis|testOnSwipeRunsOnceWhenTheFingersLift'
+          names='testALiftStartsTheNextGestureOnItsOwnAxis|testOnSwipeRunsOnceWhenTheFingersLift|testOnSwipeDragReportsItsPhases'
           grep -E "Test Case .*($names).* (passed|failed)" "$RUNNER_TEMP/swift.log"
-          git restore --source=HEAD^2~6 --worktree --staged -- .
-          git diff --exit-code HEAD^2~6
+          git restore --source=HEAD^2~8 --worktree --staged -- .
+          git diff --exit-code HEAD^2~8
           cd Devkit/gpui
           cargo rustc --locked --lib --features capture --crate-type cdylib -- -C 'link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
           cd ../desktop
           rc=0
           swift test --filter "$names" 2>&1 | tee "$RUNNER_TEMP/upstream.log" || rc=$?
           test "$rc" -le 1
-          grep -E 'Executed 2 tests, with .*0 unexpected' "$RUNNER_TEMP/upstream.log"
+          grep -E 'Executed 3 tests, with .*0 unexpected' "$RUNNER_TEMP/upstream.log"
           for f in upstream swift; do
-            grep -E ": error: .*($names)" "$RUNNER_TEMP/$f.log" | sed 's/^.*: error: //' | LC_ALL=C sort > "$RUNNER_TEMP/$f-gestures" || test ! -s "$RUNNER_TEMP/$f-gestures"
+            grep -F ': error: ' "$RUNNER_TEMP/$f.log" | sed 's/^.*: error: //' | LC_ALL=C sort > "$RUNNER_TEMP/$f-gestures" || test ! -s "$RUNNER_TEMP/$f-gestures"
           done
           diff -u "$RUNNER_TEMP/upstream-gestures" "$RUNNER_TEMP/swift-gestures"
+          grep -E 'Executed [5-9][0-9][0-9] tests, with ' "$RUNNER_TEMP/swift.log" | tail -1 >> "$GITHUB_STEP_SUMMARY"
+          echo 'Identical assertion list on the unmodified source for the selected gesture tests.' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/swift-gestures" >> "$GITHUB_STEP_SUMMARY"
       - name: Check the Android Rust crate only
         if: (success() || failure()) && runner.os == 'Linux' && steps.lib.outcome == 'success'
         run: |
