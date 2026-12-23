@@ -31,21 +31,21 @@ jobs:
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 1beb216017bfd7e128391eef6ac1ac72e549d646
+          test "$(git rev-parse HEAD^2)" = c9e6cc17916ba5e985de7067f10d648a49ff2e69
           cp Verification/Bidi*.py "$RUNNER_TEMP/"
           git restore --source=HEAD^2 --worktree --staged -- .
           git diff --exit-code HEAD^2
-          git diff --check HEAD^2~5 HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~5 HEAD^2; fi
-          git diff --stat HEAD^2~5 HEAD^2
-          test "$(git rev-parse HEAD^2~5)" = e43911e95a1abc9c7564b93be28b65e3841817cd
-          test "$(git diff HEAD^2~5 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 1
-          if git diff HEAD^2~5 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
+          git diff --check HEAD^2~6 HEAD^2
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~6 HEAD^2; fi
+          git diff --stat HEAD^2~6 HEAD^2
+          test "$(git rev-parse HEAD^2~6)" = 85fc11cbb80c3003da20baec7758ee21c6f86ee7
+          test "$(git diff HEAD^2~6 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 1
+          if git diff HEAD^2~6 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
       - name: Install Linux desktop libraries and fonts
         if: runner.os == 'Linux'
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --no-install-recommends -y libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb xauth fonts-noto-core
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --no-install-recommends -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb xauth fonts-noto-core
           fc-match :lang=he
           fc-match :lang=ar
       - name: Select Swift and Metal for macOS
@@ -123,6 +123,8 @@ jobs:
             macOS) swift test ;;
           esac 2>&1 | tee "$RUNNER_TEMP/swift.log"
           grep -F 'FieldDirectionTests' "$RUNNER_TEMP/swift.log"
+          grep -E 'testDeletionHomeAndEndStayLogical.*passed' "$RUNNER_TEMP/swift.log"
+          grep -E 'testTheInputMethodStaysInPlaceWhileThePromptSlides.*passed' "$RUNNER_TEMP/swift.log"
           grep -E 'testMixedLinesAgreeWithTheirBytesWhereverTheFlowBreaksOrCutsThem.*passed' "$RUNNER_TEMP/swift.log"
           grep -E 'testAnImageBesideTheEllipsisKeepsItsWidthAndAHiddenOneHasNone.*passed' "$RUNNER_TEMP/swift.log"
           grep -E 'testAPointOnTheEllipsisBelongsToTheLastShownCharacter.*passed' "$RUNNER_TEMP/swift.log"
@@ -202,7 +204,7 @@ jobs:
             swift build --target "$target" "${flags[@]}"
           done
           if [[ "$RUNNER_OS" == Windows ]]; then
-            # The portable package only has LoomTests. Expanding the filter exceeds the Windows command line limit.
+            # Expanding the test filter exceeds the Windows command line limit.
             # Match the 8 MiB LoomDesktop stack for recursive VM tests. Keep Git Bash from rewriting the linker flag.
             MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608
           elif [[ "$RUNNER_OS" == Linux ]]; then
@@ -232,9 +234,9 @@ jobs:
         run: |
           set -euo pipefail
           files=(Sources Tests)
-          git restore --source=HEAD^2~3 --worktree --staged -- "${files[@]}"
+          git restore --source=HEAD^2~4 --worktree --staged -- "${files[@]}"
           git restore --source=HEAD^2 --worktree --staged -- Tests/LoomUITests/LabelSpanTextTests.swift
-          git diff --exit-code HEAD^2~3 -- Sources
+          git diff --exit-code HEAD^2~4 -- Sources
           status=0
           swift test --filter 'LabelSpanTextTests' -Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types 2>&1 | tee "$RUNNER_TEMP/old-label.log" || status=$?
           test "$status" -eq 1
@@ -246,6 +248,26 @@ jobs:
           grep -E 'testMarkdownLinksMatchTheAttributedMarkdownRoute.*passed' "$RUNNER_TEMP/old-label.log"
           git restore --source=HEAD^2 --worktree --staged -- "${files[@]}"
           git diff --exit-code HEAD^2 -- Sources Tests
+      - name: Compare the same two trackpad gestures on the unmodified parent
+        if: (success() || failure()) && runner.os == 'macOS' && steps.lib.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          names='testALiftStartsTheNextGestureOnItsOwnAxis|testOnSwipeRunsOnceWhenTheFingersLift'
+          grep -E "Test Case .*($names).* (passed|failed)" "$RUNNER_TEMP/swift.log"
+          git restore --source=HEAD^2~6 --worktree --staged -- .
+          git diff --exit-code HEAD^2~6
+          cd Devkit/gpui
+          cargo rustc --locked --lib --features capture --crate-type cdylib -- -C 'link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
+          cd ../desktop
+          rc=0
+          swift test --filter "$names" 2>&1 | tee "$RUNNER_TEMP/upstream.log" || rc=$?
+          test "$rc" -le 1
+          grep -E 'Executed 2 tests, with .*0 unexpected' "$RUNNER_TEMP/upstream.log"
+          for f in upstream swift; do
+            grep -E ": error: .*($names)" "$RUNNER_TEMP/$f.log" | sed 's/^.*: error: //' | LC_ALL=C sort > "$RUNNER_TEMP/$f-gestures" || test ! -s "$RUNNER_TEMP/$f-gestures"
+          done
+          diff -u "$RUNNER_TEMP/upstream-gestures" "$RUNNER_TEMP/swift-gestures"
       - name: Check the Android Rust crate only
         if: (success() || failure()) && runner.os == 'Linux' && steps.lib.outcome == 'success'
         run: |
@@ -253,126 +275,3 @@ jobs:
           rustup target add x86_64-linux-android
           cd Devkit/android
           cargo check --locked --lib --tests --target x86_64-linux-android
-  game:
-    needs: native
-    if: '!cancelled()'
-    runs-on: macos-26-intel
-    timeout-minutes: 68
-    env:
-      BASE: e43911e95a1abc9c7564b93be28b65e3841817cd
-      CANDIDATE: 1beb216017bfd7e128391eef6ac1ac72e549d646
-      SUITES: 'Loom2DTests|LoomGameTests|Loom3DPhysicsTests|Loom3DTests.RenderLimitsTests'
-      REGRESSIONS: 'testPlayingTheCurrentClipAtFrameZeroDoesNotRepeatItsEvent|testPlayingTheDefaultClipAnnouncesItOnce|testInitialClipEventRequestsAFrameAndReplayingInItsHandlerDoesNotLoop|testReplayingAClipThatAdvancedBackToFrameZeroDoesNotRepeatItsEvent|testDeclaringTheClipAlreadyPlayingDoesNotRepeatItsEvent|testPausedWorldKeepsAFirstFrameEventUntilItResumes|testStaticSensorMovedOverASleepingBodyReportsItEnteringAndLeaving'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 14
-          persist-credentials: false
-      - name: Verify all submitted commits and compare only submitted files
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$CANDIDATE"
-          test "$(git rev-parse "$CANDIDATE~5")" = "$BASE"
-          git log -6 --oneline "$CANDIDATE"
-          git restore --source="$CANDIDATE" --worktree --staged -- .
-          git diff --exit-code "$CANDIDATE"
-          git diff --exit-code "$BASE" "$CANDIDATE" -- .github Package.swift
-          git diff --stat "$BASE" "$CANDIDATE"
-          git diff "$BASE" "$CANDIDATE" -- Sources | grep -E '^[+-]import ' | tee "$RUNNER_TEMP/imports"
-          diff -u <(printf '%s\n' '+import Foundation' '-import AppKit' '+import Foundation') "$RUNNER_TEMP/imports"
-          git diff --check "$BASE" "$CANDIDATE"
-          scripts/unsafe-diff.sh "$BASE" "$CANDIDATE"
-          sudo xcode-select --switch /Applications/Xcode_26.6.app
-          xcodebuild -version
-          swift --version
-          cat >> Package.swift <<'SWIFT'
-
-          package.targets.removeAll { $0.type == .test && !["Loom2DTests", "LoomGameTests", "Loom3DPhysicsTests", "Loom3DTests"].contains($0.name) }
-          SWIFT
-          git diff -- Package.swift
-      - name: Record every game assertion on unmodified upstream sources and tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          git restore --source="$BASE" --staged --worktree -- Sources Tests
-          git diff --exit-code "$BASE" -- Sources Tests
-          status=0
-          swift test --jobs 2 --filter "$SUITES" 2>&1 | tee "$RUNNER_TEMP/base.log" || status=$?
-          tail -42 "$RUNNER_TEMP/base.log"
-          test "$status" -le 1
-          python3 - "$RUNNER_TEMP/base.log" "$status" <<'PY'
-          import re, sys
-          from pathlib import Path
-          path = Path(sys.argv[1])
-          data = path.read_text()
-          totals = re.findall(r'Executed (\d+) tests, with (?:\d+ tests? skipped and )?(\d+) failures? \(0 unexpected\)', data)
-          assert totals, data[-900:]
-          count, failures = map(int,totals[-1])
-          assert count >= 400 and (failures > 0) == (int(sys.argv[2]) == 1)
-          lines = sorted(line.split(': error: ',1)[1] for line in data.splitlines() if ': error: -[' in line)
-          assert len(lines) == failures, (failures,lines)
-          cases = sorted(re.findall(r"Test Case '([^']+)' started", data))
-          assert len(cases) == count, (len(cases),count)
-          path.with_suffix('.txt').write_text('\n'.join(lines)+'\n')
-          path.with_suffix('.cases').write_text('\n'.join(cases)+'\n')
-          print(count,'tests',failures,'assertions failed')
-          PY
-      - name: Require each of the seven new regressions to fail against the same upstream source
-        shell: bash
-        run: |
-          set -euo pipefail
-          files=(Tests/Loom2DTests/GameCoreTests.swift Tests/Loom2DTests/PhysicsTests.swift)
-          git restore --source="$CANDIDATE" --worktree --staged -- "${files[@]}"
-          git diff --exit-code "$CANDIDATE" -- "${files[@]}"
-          git diff --exit-code "$BASE" -- Sources
-          status=0
-          swift test --jobs 2 --filter "$REGRESSIONS" 2>&1 | tee "$RUNNER_TEMP/before.log" || status=$?
-          tail -65 "$RUNNER_TEMP/before.log"
-          test "$status" -eq 1
-          grep -E 'Executed 7 tests, with [1-9][0-9]* failures [(]0 unexpected[)]' "$RUNNER_TEMP/before.log"
-          for method in testPlayingTheCurrentClipAtFrameZeroDoesNotRepeatItsEvent testPlayingTheDefaultClipAnnouncesItOnce testInitialClipEventRequestsAFrameAndReplayingInItsHandlerDoesNotLoop testReplayingAClipThatAdvancedBackToFrameZeroDoesNotRepeatItsEvent testDeclaringTheClipAlreadyPlayingDoesNotRepeatItsEvent testPausedWorldKeepsAFirstFrameEventUntilItResumes Loom2DTests.PhysicsTests.testStaticSensorMovedOverASleepingBodyReportsItEnteringAndLeaving; do
-            grep -E "Test Case .*${method}.*failed [(]" "$RUNNER_TEMP/before.log"
-            grep -E "${method}.*XCT(Assert|Unwrap)" "$RUNNER_TEMP/before.log" | sed -n '1p'
-          done
-      - name: Require all seven regressions to pass on the exact candidate
-        shell: bash
-        run: |
-          set -euo pipefail
-          git restore --source="$CANDIDATE" --worktree --staged -- Sources Tests
-          git diff --exit-code "$CANDIDATE" -- Sources Tests
-          swift test --jobs 2 --filter "$REGRESSIONS" 2>&1 | tee "$RUNNER_TEMP/fixed.log"
-          grep -F 'Executed 7 tests, with 0 failures' "$RUNNER_TEMP/fixed.log"
-      - name: Compare the game suites and the renderer to the same unchanged sources
-        shell: bash
-        run: |
-          set -euo pipefail
-          status=0
-          swift test --jobs 2 --filter "$SUITES" 2>&1 | tee "$RUNNER_TEMP/all.log" || status=$?
-          test "$status" -le 1
-          python3 - "$RUNNER_TEMP/all.log" "$status" <<'PY'
-          import re, sys
-          from pathlib import Path
-          path = Path(sys.argv[1])
-          data = path.read_text()
-          totals = re.findall(r'Executed (\d+) tests, with (?:\d+ tests? skipped and )?(\d+) failures? \(0 unexpected\)', data)
-          assert totals, data[-900:]
-          count, failures = map(int,totals[-1])
-          assert count >= 400 and (failures > 0) == (int(sys.argv[2]) == 1)
-          lines = sorted(line.split(': error: ',1)[1] for line in data.splitlines() if ': error: -[' in line)
-          assert len(lines) == failures, (failures,lines)
-          cases = sorted(re.findall(r"Test Case '([^']+)' started", data))
-          assert len(cases) == count, (len(cases),count)
-          path.with_suffix('.txt').write_text('\n'.join(lines)+'\n')
-          path.with_suffix('.cases').write_text('\n'.join(cases)+'\n')
-          print(count,'tests',failures,'assertions failed')
-          PY
-          grep -E 'Test Case .*testScenesGiveUnicodeGlyphsStableBoundedCodes.*passed' "$RUNNER_TEMP/all.log"
-          grep -E 'Test Suite .*RenderLimitsTests.*started' "$RUNNER_TEMP/base.log"
-          diff -u <(grep -E 'Test Case .*RenderLimitsTests.*started' "$RUNNER_TEMP/base.log" | sort) <(grep -E 'Test Case .*RenderLimitsTests.*started' "$RUNNER_TEMP/all.log" | sort)
-          cat "$RUNNER_TEMP/all.txt"
-          diff -u "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/all.txt"
-          test -z "$(LC_ALL=C comm -23 "$RUNNER_TEMP/base.cases" "$RUNNER_TEMP/all.cases")"
-          test "$(LC_ALL=C comm -13 "$RUNNER_TEMP/base.cases" "$RUNNER_TEMP/all.cases" | wc -l)" -eq 7
-          grep -E 'testResetShowsABrokenBodyAgain.*passed' "$RUNNER_TEMP/all.log"
-          echo 'All seven regressions failed before and passed after. The broken body test passed. All existing cases ran, and all assertions match the comparison build.' >> "$GITHUB_STEP_SUMMARY"

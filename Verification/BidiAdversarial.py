@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import NamedTuple
@@ -19,6 +20,8 @@ from BidiReplay import (
 SAME, SPARE = 0.1, 2 * BEARING
 NOTE_END = WIDTH - FIELD_MARGIN
 FILLED_LINES, FEWEST_LINES, MOST_LINES = 3.3, 3, 7
+BLANK_LETTER, DOT, BLANKS = "\u00a0", ".", (40, 80)
+ROUNDING, TRACED = 3, 4
 SEAMS = 3, 7
 DROP, SETTLE = (("--preedit", ""),), (("--wait", "1"),)
 CANCELS = (("an empty preedit", DROP), ("escape", key("escape")), ("backspace", key("backspace")), ("undo", key(UNDO)))
@@ -42,6 +45,12 @@ UNITS = (
 class Line(NamedTuple):
     home: object
     stop: object
+
+
+class Seen(NamedTuple):
+    found: object
+    tails: object
+    alone: object
 
 
 def chain(parts):
@@ -71,24 +80,64 @@ def band(replay, state):
     return Strip(math.floor(origin.x), COARSE, origin.x, tuple(zip(*rows)))
 
 
+def paper(found):
+    return Counter(itertools.chain.from_iterable(found.columns)).most_common(1)[0][0]
+
+
+def on_line(states, carets, line):
+    return tuple(state.caret for state in states) == carets and all(abs(state.y - line.home.y) <= SAME for state in states)
+
+
 def lines_above(host, text, line):
-    start = line.home.caret
-    if not start:
+    start, replays, dots = line.home.caret, [], []
+    for count in BLANKS if start else ():
+        replay = posed(host, commit(cut(text, 0, start) + BLANK_LETTER * count + DOT) + key("left") + key("home") + key("tab"), NOTE)
+        states, wanted = replay.states[1:4], (start + count + 1, start + count, start)
+        if not on_line(states, wanted, line):
+            raise Fault(f"{count} blanks and a dot after unit {start} do not wrap like the text: end, left and home reach "
+                        f"{', '.join(f'{state.caret} @{state.y:.1f}' for state in states)}, not {wanted} @{line.home.y:.1f}")
+        replays.append(replay)
+        dots.append((states[1].x, states[0].x))
+    if dots and not dots[0][1] + EDGE < dots[1][0] - EDGE:
+        raise Fault(f"the dots after unit {start} share columns: {spelled(dots)}")
+    return tuple(replays)
+
+
+def tails(above, line):
+    if not above:
         return None
-    replay = posed(host, commit(cut(text, 0, start) + "\n") + key("tab"), NOTE)
-    typed = replay.states[1]
-    if typed.caret != start + 1 or abs(typed.y - line.home.y) > SAME:
-        raise Fault(f"the lines above unit {start} end at {typed.caret} and height {typed.y:.1f} on their own, not at {start + 1} and {line.home.y:.1f}")
-    return replay
+    first, second = (band(replay, line.home) for replay in above)
+    lighter = tuple(tuple(max(pair, key=sum) for pair in zip(*columns)) for columns in zip(first.columns, second.columns))
+    return first._replace(columns=lighter)
 
 
-def letters(replay, state, above=None):
-    found = ink(band(replay, state))
-    tails = ink(band(above, state)).dark if above else (0.0,) * len(found.dark)
-    places = [found.strip.at(index) + 0.5 for index, (value, tail) in enumerate(zip(found.dark, tails)) if value - tail > INKED]
+def by_itself(host, text, number, line):
+    words, breaks = cut(text, line.home.caret, line.stop.caret).strip(), number - 1
+    replay = posed(host, commit("\n" * breaks + words) + key("home") + key("tab"), NOTE)
+    states, wanted = replay.states[1:3], (breaks + units(words), breaks)
+    if not on_line(states, wanted, line):
+        raise Fault(f"the words of line {number} do not fill one line below {breaks} empty ones: end and home reach "
+                    f"{', '.join(f'{state.caret} @{state.y:.1f}' for state in states)}, not {wanted} @{line.home.y:.1f}")
+    return band(replay, line.home)
+
+
+def letters(label, found, tails=None):
+    own = ink(found)
+    above = ink(tails).dark if tails else (0.0,) * len(own.dark)
+    places = [found.at(index) + 0.5 for index, (value, tail) in enumerate(zip(own.dark, above)) if value - tail > INKED]
     if not places:
-        raise Fault(f"no letters painted at height {state.y:.1f}")
+        raise Fault(f"no letters painted on {label}")
     return places
+
+
+def traced(x, seen):
+    found = seen.found
+    index = round((x - 0.5 + found.origin) * found.scale) - found.first
+    column, blank = found.columns[index], paper(found)
+    rows = [y for y, color in enumerate(column) if color != blank]
+    dark = [f"{ink(strip).dark[index]:.2f}" if strip else "not drawn" for strip in seen]
+    return (f"{x:.1f} has ink {dark[0]} on rows {rows[0]}..{rows[-1]} of {len(column)}, "
+            f"the lines above give {dark[1]}, its words alone {dark[2]}")
 
 
 def told(state):
@@ -229,11 +278,12 @@ def lined(host, text):
     return lines
 
 
-def covered(label, places, spans):
+def covered(label, places, spans, seen):
     missed = [x for x in places if not any(low - EDGE <= x <= high + EDGE for low, high in spans)]
     tight = bool(spans) and places[0] - SPARE <= spans[0][0] and spans[-1][1] <= places[-1] + SPARE
+    details = "".join(f"; {traced(x, seen)}" for x in missed[:TRACED])
     return Row(label, tight and not missed, f"every letter from {places[0]:.1f} to {places[-1]:.1f} and nothing far beyond",
-               f"{spelled(spans)}, {len(missed)} of {len(places)} inked columns outside")
+               f"{spelled(spans)}, {len(missed)} of {len(places)} inked columns outside{details}")
 
 
 def bounded(label, line, origin, places, flow):
@@ -249,9 +299,44 @@ def beside(host, text, number, line, places):
     alone = posed(host, commit(words) + key("tab"), NOTE)
     if abs(alone.states[1].y - alone.states[0].y) > SAME:
         raise Fault(f"line {number} needs more than one line when its words are typed alone: {words!r}")
-    wanted = letters(alone, alone.states[1])
+    wanted = letters(f"line {number} typed alone", band(alone, alone.states[1]))
     good = abs(places[0] - wanted[0]) <= NEAR and abs(places[-1] - wanted[-1]) <= NEAR
     return Row(f"line {number}", good, f"{wanted[0]:.1f} to {wanted[-1]:.1f}", f"{places[0]:.1f} to {places[-1]:.1f}")
+
+
+def repeated(number, previous, plain, above):
+    def shot(replay):
+        return grid(replay, math.floor(replay.states[0].y), math.floor(previous.home.y + previous.home.h - 1), NOTE_END)
+
+    wanted = shot(plain)
+    spots = [spot for replay in above for spot in differing(shot(replay), wanted)]
+    return Row(f"line {number}, lines above drawn again without it", not spots, "identical", extent(spots))
+
+
+def blends(blank, color, own, tail):
+    if tail == blank:
+        return color == own
+    if own == blank:
+        return color == tail
+    return sum(color) <= min(sum(own), sum(tail)) + ROUNDING
+
+
+def explained(number, seen):
+    found, above, alone = seen
+    if not found.shape == above.shape == alone.shape:
+        raise Fault(f"line {number} covers {found.shape}, the lines above {above.shape} and its words alone {alone.shape}")
+    blank = paper(found)
+
+    def strays(words):
+        return [(x, y) for x, columns in enumerate(zip(found.columns, words, above.columns))
+                for y, colors in enumerate(zip(*columns)) if not blends(blank, *colors)]
+
+    spots, aside = strays(alone.columns), strays(alone.columns[1:] + alone.columns[:1])
+    hanging = sum(own == blank != tail for columns in zip(alone.columns, above.columns) for own, tail in zip(*columns))
+    return (
+        Row(f"line {number}", not spots, "every pixel from its own words or the lines above", f"{extent(spots)}, {hanging} pixels only from the lines above"),
+        Row("control: its words one column aside", bool(aside), "some pixels differ", extent(aside)),
+    )
 
 
 def wrapped(host, name, unit, flow):
@@ -262,18 +347,23 @@ def wrapped(host, name, unit, flow):
     picked, second = single.states[-1], lines[1]
     rows = [Row("line 2 selected", (picked.anchor, picked.caret) == (second.home.caret, second.stop.caret),
                 f"{second.home.caret}..{second.stop.caret}", f"{picked.anchor}..{picked.caret}")]
-    painted = [letters(plain, line.home, lines_above(host, text, line)) for line in lines]
-    for number, (line, places) in enumerate(zip(lines, painted), 1):
-        rows.append(covered(f"line {number}, all selected", places, highlighted(band(whole, line.home))))
+    above = [lines_above(host, text, line) for line in lines]
+    seen = [Seen(band(plain, line.home), tails(replays, line), by_itself(host, text, number, line) if flow else None)
+            for number, (line, replays) in enumerate(zip(lines, above), 1)]
+    painted = [letters(f"line {number}", part.found, part.tails) for number, part in enumerate(seen, 1)]
+    rows += [repeated(number, previous, plain, replays) for number, (previous, replays) in enumerate(zip(lines, above[1:]), 2)]
+    for number, (line, places, part) in enumerate(zip(lines, painted, seen), 1):
+        rows.append(covered(f"line {number}, all selected", places, highlighted(band(whole, line.home)), part))
         spans = highlighted(band(single, line.home))
-        rows.append(covered("line 2, alone selected", places, spans) if line is second
+        rows.append(covered("line 2, alone selected", places, spans, part) if line is second
                     else Row(f"line {number}, line 2 selected", not spans, "no highlight", spelled(spans)))
         if flow:
             rows.append(bounded(f"line {number}, home and end", line, plain.states[0], places, flow))
     checks = [Check(f"wrapped {name}: highlight and line ends follow the painted letters", tuple(rows))]
     if flow:
-        moved = tuple(beside(host, text, *item) for item in zip(itertools.count(1), lines[:-1], painted))
+        moved = tuple(beside(host, text, *item) for item in zip(itertools.count(1), lines, painted))
         checks.append(Check(f"wrapped {name}: a line sits where its words sit when typed alone", moved))
+        checks.append(Check(f"wrapped {name}: the last line holds only its words and the tails above it", explained(len(lines), seen[-1])))
     return tuple(checks)
 
 
