@@ -5,6 +5,7 @@ mod audio;
 mod appearance;
 #[cfg(target_os = "windows")]
 mod clipboard;
+mod direction;
 #[cfg(target_os = "windows")]
 mod dialogs;
 #[cfg(target_os = "windows")]
