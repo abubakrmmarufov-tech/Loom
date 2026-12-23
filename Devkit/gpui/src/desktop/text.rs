@@ -254,7 +254,8 @@ impl Shaper<'_> {
             let mut runs = runs(styles, splits);
             runs[0].len += before.len();
             runs[styles.len() - 1].len += after.len();
-            within(&self.system.layout_line(line.clone(), px(styles[0].1.size), &runs, None), before.len()..before.len() + text.len())
+            let layout = self.system.layout_line(line.clone(), px(styles[0].1.size), &runs, None);
+            within(&line, &layout, before.len()..before.len() + text.len())
         };
         let layout = shape(&[]);
         let splits = changes_inside_glyphs(&layout, styles);
@@ -415,15 +416,20 @@ fn placed(x: f32, text: &str, start: usize, mut layout: Arc<LineLayout>, styles:
     Segment { x, width: layout.width.into(), start, len: text.len(), text: SharedString::from(text), layout: Some(layout), styles, bidi }
 }
 
-fn within(layout: &LineLayout, range: Range<usize>) -> LineLayout {
-    let places = layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| g.position.x).skip(1).chain([layout.width]);
-    let mut next = places.collect::<Vec<_>>().into_iter();
+fn within(text: &str, layout: &LineLayout, range: Range<usize>) -> LineLayout {
+    let mut places = if text.contains(is_mark) {
+        direction::glyph_origins(text, layout)
+    } else {
+        layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| f32::from(g.position.x)).collect()
+    };
+    places.push(f32::from(layout.width));
+    let mut advances = places.windows(2).map(|pair| px(pair[1] - pair[0]));
     let mut dropped = px(0.);
     let mut kept = |run: &ShapedRun| {
         let glyphs = run.glyphs.iter().filter_map(|glyph| {
-            let end = next.next()?;
+            let advance = advances.next()?;
             if !range.contains(&glyph.index) {
-                dropped += end - glyph.position.x;
+                dropped += advance;
                 return None;
             }
             let position = point(glyph.position.x - dropped, glyph.position.y);
@@ -1590,6 +1596,22 @@ mod tests {
             assert_eq!(f32::from(layout.width), 24.);
             let cells = direction::cells(text, &layout);
             assert_eq!([0, 4, 6].map(|index| direction::offset(&cells, index)), [24., 12., 0.]);
+        }
+    }
+
+    #[test]
+    fn a_mark_painted_first_does_not_set_the_edge_of_a_cut() {
+        let glyph = |index, x, y| ShapedGlyph { id: GlyphId(0), position: point(px(x), px(y)), index, is_emoji: false };
+        let text = "مُح";
+        for index in [0, 2] {
+            let glyphs = vec![glyph(4, 0., 0.), glyph(index, 11.5, 2.), glyph(0, 10., 0.)];
+            let runs = vec![ShapedRun { font_id: FontId(0), glyphs: glyphs.into() }];
+            let line = LineLayout { width: px(20.), runs, ..Default::default() };
+            let [head, tail] = [0..4, 4..6].map(|range| within(text, &line, range));
+            assert_eq!((head.width, tail.width), (px(10.), px(10.)));
+            assert_eq!(head.runs[0].glyphs[0].position, point(px(1.5), px(2.)));
+            assert_eq!(head.runs[0].glyphs[1].position, point(px(0.), px(0.)));
+            assert_eq!(direction::offset(&direction::cells(&text[..4], &head), 4), 0.);
         }
     }
 

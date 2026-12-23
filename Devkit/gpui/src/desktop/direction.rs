@@ -109,6 +109,18 @@ fn clusters(text: &str, bounds: &[usize], layout: &LineLayout) -> Vec<Cluster> {
     clusters
 }
 
+pub fn glyph_origins(text: &str, layout: &LineLayout) -> Vec<f32> {
+    let bounds: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
+    let mut origins = vec![None; bounds.len()];
+    for base in clusters(text, &bounds, layout) {
+        origins[base.grapheme] = Some(base.left);
+    }
+    layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| {
+        let at = bounds.partition_point(|&i| i <= g.index).saturating_sub(1);
+        origins[at].unwrap_or_else(|| f32::from(g.position.x))
+    }).collect()
+}
+
 pub fn cells(text: &str, layout: &LineLayout) -> Vec<Stretch> {
     let bounds: Vec<usize> = GraphemeClusterSegmenter::new().segment_str(text).collect();
     let whole = Stretch { range: 0..text.len(), left: 0., right: layout.width.into(), rtl: false };
