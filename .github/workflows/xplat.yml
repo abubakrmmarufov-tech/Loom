@@ -1,4 +1,4 @@
-name: Verify desktop editing and game events against the same upstream revision
+name: Verify desktop editing, physics and both shader table line endings
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -26,21 +26,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 9
+          fetch-depth: 10
           persist-credentials: false
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 05bd1a1be18f106ab3ec48e41b2204a74342371e
+          test "$(git rev-parse HEAD^2)" = b252e40dff4e104fd4c7dd1a14c85f81f65a63f1
           cp Verification/Bidi*.py "$RUNNER_TEMP/"
           git restore --source=HEAD^2 --worktree --staged -- .
           git diff --exit-code HEAD^2
-          git diff --check HEAD^2~6 HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~6 HEAD^2; fi
-          git diff --stat HEAD^2~6 HEAD^2
-          test "$(git rev-parse HEAD^2~6)" = 6a33a536709dd2215a0ccd0f5becd1559b686046
-          test "$(git diff HEAD^2~6 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 2
-          if git diff HEAD^2~6 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
+          git diff --check HEAD^2~5 HEAD^2
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~5 HEAD^2; fi
+          git diff --stat HEAD^2~5 HEAD^2
+          test "$(git rev-parse HEAD^2~5)" = d8045c48c68a0c8a424ac37fc4c6b74c115124bc
+          test "$(git diff HEAD^2~5 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 2
+          if git diff HEAD^2~5 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
       - name: Install Linux desktop libraries and fonts
         if: runner.os == 'Linux'
         run: |
@@ -119,11 +119,13 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           case "$RUNNER_OS" in
             Linux) xvfb-run -a swift test ;;
-            Windows) MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608 --filter 'FieldDirectionTests|TextRunsTests|FieldTests|SearchFieldTests' ;;
-            macOS) swift test --filter 'FieldDirectionTests|TextRunsTests|FieldTests|SearchFieldTests' ;;
+            Windows) MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608 --filter 'FieldDirectionTests|TextRunsTests|FieldTests|SearchFieldTests|DragTests|VoiceBlobTests' ;;
+            macOS) swift test --filter 'FieldDirectionTests|TextRunsTests|FieldTests|SearchFieldTests|DragTests|VoiceBlobTests' ;;
           esac 2>&1 | tee "$RUNNER_TEMP/swift.log"
           grep -F 'FieldDirectionTests' "$RUNNER_TEMP/swift.log"
           grep -F 'TextRunsTests' "$RUNNER_TEMP/swift.log"
+          grep -E 'testFocusOnlyVisitsTheSelectedPagerPage.*passed' "$RUNNER_TEMP/swift.log"
+          grep -E 'testADragReportsItsMovesAndOneEndAndNeverTaps.*passed' "$RUNNER_TEMP/swift.log"
       - name: Replay IME and text selection
         if: (success() || failure()) && steps.lib.outcome == 'success'
         working-directory: Devkit/desktop
@@ -185,9 +187,14 @@ jobs:
           elif [[ "$RUNNER_OS" == Linux ]]; then
             swift test
           else
-            swift test --filter 'KeyRoutingTests|DocumentEventDispatchTests|SyntaxAPITests|InputEventsTests|ImagePixelsTests|LettersTests' "${flags[@]}"
+            swift test --filter 'KeyRoutingTests|DocumentEventDispatchTests|SyntaxAPITests|InputEventsTests|ImagePixelsTests|LettersTests|VoiceBlobModelTests|TraceClockTests|testTheShaderTableMatchesTheSharedTextFile' "${flags[@]}"
           fi 2>&1 | tee "$RUNNER_TEMP/routing.log"
           grep -F 'InputEventsTests' "$RUNNER_TEMP/routing.log"
+          git ls-files --eol Devkit/gpui/src/glass/table.txt
+          grep -E 'testDragVelocityUsesRecentSamplesOnly.*passed' "$RUNNER_TEMP/routing.log"
+          grep -E 'testOriginIsOnTheUptimeClock.*passed' "$RUNNER_TEMP/routing.log"
+          grep -E 'testTheShaderTableMatchesTheSharedTextFile.*passed' "$RUNNER_TEMP/routing.log"
+          grep -E 'testTheLevelIsSmoothedPerFrameAndSettles.*passed' "$RUNNER_TEMP/routing.log"
           grep -F 'testDiagnosticRangesMatchCompilerLocationsAcrossLineEndings' "$RUNNER_TEMP/routing.log"
           if [[ "$RUNNER_OS" == macOS ]]; then
             grep -E 'ImagePixelsTests[ .]testAnImageGivesItsPixelsAsPremultipliedRGBA.*passed' "$RUNNER_TEMP/routing.log"
@@ -224,19 +231,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 9
+          fetch-depth: 10
           persist-credentials: false
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 05bd1a1be18f106ab3ec48e41b2204a74342371e
+          test "$(git rev-parse HEAD^2)" = b252e40dff4e104fd4c7dd1a14c85f81f65a63f1
           cp Verification/Bidi*.py "$RUNNER_TEMP/"
-          test "$(git rev-parse HEAD^2~6)" = 6a33a536709dd2215a0ccd0f5becd1559b686046
-          git restore --source=HEAD^2~6 --worktree --staged -- .
-          git diff --exit-code HEAD^2~6
-          git diff --check HEAD^2~6 HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~6 HEAD^2; fi
-          git diff --stat HEAD^2~6 HEAD^2
+          test "$(git rev-parse HEAD^2~5)" = d8045c48c68a0c8a424ac37fc4c6b74c115124bc
+          git restore --source=HEAD^2~5 --worktree --staged -- .
+          git diff --exit-code HEAD^2~5
+          git diff --check HEAD^2~5 HEAD^2
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~5 HEAD^2; fi
+          git diff --stat HEAD^2~5 HEAD^2
       - name: Install Linux desktop libraries and fonts
         if: runner.os == 'Linux'
         run: |
@@ -319,24 +326,24 @@ jobs:
     needs: native
     if: '!cancelled()'
     runs-on: macos-26-intel
-    timeout-minutes: 50
+    timeout-minutes: 68
     env:
-      BASE: 6a33a536709dd2215a0ccd0f5becd1559b686046
-      CANDIDATE: 05bd1a1be18f106ab3ec48e41b2204a74342371e
+      BASE: d8045c48c68a0c8a424ac37fc4c6b74c115124bc
+      CANDIDATE: b252e40dff4e104fd4c7dd1a14c85f81f65a63f1
       SUITES: 'Loom2DTests|LoomGameTests|Loom3DPhysicsTests'
       REGRESSIONS: 'testPlayingTheCurrentClipAtFrameZeroDoesNotRepeatItsEvent|testPlayingTheDefaultClipAnnouncesItOnce|testInitialClipEventRequestsAFrameAndReplayingInItsHandlerDoesNotLoop|testReplayingAClipThatAdvancedBackToFrameZeroDoesNotRepeatItsEvent|testDeclaringTheClipAlreadyPlayingDoesNotRepeatItsEvent|testPausedWorldKeepsAFirstFrameEventUntilItResumes|testStaticSensorMovedOverASleepingBodyReportsItEnteringAndLeaving'
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 9
+          fetch-depth: 10
           persist-credentials: false
-      - name: Verify all six commits and compare only submitted files
+      - name: Verify all submitted commits and compare only submitted files
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD^2)" = "$CANDIDATE"
-          test "$(git rev-parse "$CANDIDATE~6")" = "$BASE"
-          git log -7 --oneline "$CANDIDATE"
+          test "$(git rev-parse "$CANDIDATE~5")" = "$BASE"
+          git log -6 --oneline "$CANDIDATE"
           git restore --source="$CANDIDATE" --worktree --staged -- .
           git diff --exit-code "$CANDIDATE"
           git diff --exit-code "$BASE" "$CANDIDATE" -- .github Package.swift
@@ -360,7 +367,7 @@ jobs:
           git restore --source="$BASE" --staged --worktree -- Sources Tests
           git diff --exit-code "$BASE" -- Sources Tests
           status=0
-          swift test --filter "$SUITES" > "$RUNNER_TEMP/base.log" 2>&1 || status=$?
+          swift test --jobs 2 --filter "$SUITES" 2>&1 | tee "$RUNNER_TEMP/base.log" || status=$?
           tail -42 "$RUNNER_TEMP/base.log"
           test "$status" -le 1
           python3 - "$RUNNER_TEMP/base.log" "$status" <<'PY'
@@ -389,7 +396,7 @@ jobs:
           git diff --exit-code "$CANDIDATE" -- "${files[@]}"
           git diff --exit-code "$BASE" -- Sources
           status=0
-          swift test --filter "$REGRESSIONS" > "$RUNNER_TEMP/before.log" 2>&1 || status=$?
+          swift test --jobs 2 --filter "$REGRESSIONS" 2>&1 | tee "$RUNNER_TEMP/before.log" || status=$?
           tail -65 "$RUNNER_TEMP/before.log"
           test "$status" -eq 1
           grep -E 'Executed 8 tests, with [1-9][0-9]* failures [(]0 unexpected[)]' "$RUNNER_TEMP/before.log"
@@ -403,13 +410,13 @@ jobs:
           set -euo pipefail
           git restore --source="$CANDIDATE" --worktree --staged -- Sources Tests
           git diff --exit-code "$CANDIDATE" -- Sources Tests
-          swift test --filter "$REGRESSIONS" 2>&1 | tee "$RUNNER_TEMP/fixed.log"
+          swift test --jobs 2 --filter "$REGRESSIONS" 2>&1 | tee "$RUNNER_TEMP/fixed.log"
           grep -F 'Executed 8 tests, with 0 failures' "$RUNNER_TEMP/fixed.log"
       - name: Exercise the 3D renderer on the same revision
         shell: bash
         run: |
           set -euo pipefail
-          swift test --filter 'Loom3DTests.RenderLimitsTests' 2>&1 | tee "$RUNNER_TEMP/renderer.log"
+          swift test --jobs 2 --filter 'Loom3DTests.RenderLimitsTests' 2>&1 | tee "$RUNNER_TEMP/renderer.log"
           grep -E 'Executed 8 tests, with .*0 failures' "$RUNNER_TEMP/renderer.log"
           grep -E 'Test Case .*testScenesGiveUnicodeGlyphsStableBoundedCodes.*passed' "$RUNNER_TEMP/renderer.log"
       - name: Run all three game test targets and reject any change to baseline failures
@@ -417,7 +424,7 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          swift test --filter 'Loom2DTests|LoomGameTests|Loom3DPhysicsTests' 2>&1 | tee "$RUNNER_TEMP/all.log" || status=$?
+          swift test --jobs 2 --filter 'Loom2DTests|LoomGameTests|Loom3DPhysicsTests' 2>&1 | tee "$RUNNER_TEMP/all.log" || status=$?
           test "$status" -le 1
           python3 - "$RUNNER_TEMP/all.log" "$status" <<'PY'
           import re, sys
