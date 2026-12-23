@@ -658,6 +658,16 @@ impl Segment {
         visit(start.min(end), start.max(end));
     }
 
+    fn decorations(&self, x: f32, scale: f32, mut draw: impl FnMut(&Style, Pixels, Pixels)) {
+        let mut from = 0;
+        for (end, style) in &self.styles {
+            let range = std::mem::replace(&mut from, *end)..*end;
+            if style.background.a > 0. || style.underline || style.strike {
+                self.each_span(range, |a, b| draw(style, px(x + (self.x + a) * scale), px((b - a) * scale)));
+            }
+        }
+    }
+
     fn style(&self, index: usize) -> &Style {
         let i = self.styles.partition_point(|(end, _)| *end <= index).min(self.styles.len() - 1);
         &self.styles[i].1
@@ -674,12 +684,7 @@ impl Block {
         let mut marks = Vec::new();
         for s in self.lines.get(line).iter().flat_map(|line| &line.segments) {
             let Some(layout) = &s.layout else { continue };
-            let mut from = 0;
-            for (end, style) in &s.styles {
-                let (a, b) = (s.offset(from), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
-                from = *end;
-                let left = px(x + (s.x + a.min(b)) * scale);
-                let width = px((b - a).abs() * scale);
+            s.decorations(x, scale, |style, left, width| {
                 let color = ink.unwrap_or(style.color).opacity(opacity);
                 let mut bar = |top: f32, height: f32, radius: f32, color: Hsla| {
                     marks.push(Mark::Rect(Bounds::new(point(left, px(top)), size(width, px(height))), px(radius), color));
@@ -694,7 +699,7 @@ impl Block {
                 if style.strike {
                     bar(baseline - style.size * scale * 0.28, thickness, 0., color);
                 }
-            }
+            });
             for run in &layout.runs {
                 for glyph in run.glyphs.iter() {
                     if glyph.is_emoji {
@@ -740,32 +745,23 @@ impl Block {
         window.paint_layer(|window| {
             for s in &line.segments {
                 let Some(layout) = &s.layout else { continue };
-                let mut from = 0;
-                for (end, style) in &s.styles {
-                    let range = std::mem::replace(&mut from, *end)..*end;
-                    if style.background.a <= 0. && !style.underline && !style.strike {
-                        continue;
+                s.decorations(x, scale, |style, left, width| {
+                    let color = ink.unwrap_or(style.color).opacity(opacity);
+                    if style.background.a > 0. {
+                        let top = baseline - self.ascent * scale;
+                        let bounds = Bounds::new(point(left, px(top)), size(width, px((self.ascent + self.descent) * scale)));
+                        window.paint_quad(fill(bounds, style.background.opacity(opacity)).corner_radii(px(4. * scale)));
                     }
-                    s.each_span(range, |a, b| {
-                        let left = px(x + (s.x + a) * scale);
-                        let width = px((b - a) * scale);
-                        let color = ink.unwrap_or(style.color).opacity(opacity);
-                        if style.background.a > 0. {
-                            let top = baseline - self.ascent * scale;
-                            let bounds = Bounds::new(point(left, px(top)), size(width, px((self.ascent + self.descent) * scale)));
-                            window.paint_quad(fill(bounds, style.background.opacity(opacity)).corner_radii(px(4. * scale)));
-                        }
-                        let thickness = px((style.size * scale / 14.).max(1.));
-                        if style.underline {
-                            let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
-                            window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
-                        }
-                        if style.strike {
-                            let line = StrikethroughStyle { thickness, color: Some(color) };
-                            window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
-                        }
-                    });
-                }
+                    let thickness = px((style.size * scale / 14.).max(1.));
+                    if style.underline {
+                        let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
+                        window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
+                    }
+                    if style.strike {
+                        let line = StrikethroughStyle { thickness, color: Some(color) };
+                        window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
+                    }
+                });
                 for run in &layout.runs {
                     for glyph in run.glyphs.iter() {
                         let style = s.style(glyph.index);
@@ -1482,6 +1478,36 @@ mod tests {
                 assert_eq!(line.index(line.x(index)), index, "{text}");
             }
             assert_eq!([-10., 0.1, line.width - 0.1, line.width + 10.].map(|x| line.index(x)), [text.len(), text.len(), 0, 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn blurred_underlines_follow_the_painted_parts_of_their_range() {
+        let system = system();
+        for (text, end, count) in [("שלום", 8, 1), ("abcשלוםdef", 7, 2)] {
+            let base = style(400., 0.);
+            let mut spans = vec![Span { range: 0..end, style: Style { underline: true, ..base.clone() } }];
+            if end < text.len() {
+                spans.push(Span { range: end..text.len(), style: base.clone() });
+            }
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let row = Row { range: 0..text.len(), cut: None };
+            let block = shaper.block(&[row], &base, None);
+            let line = &block.lines[0];
+            let marks = block.marks(0, 11., 22., 1.5, 1., None).unwrap();
+            let bars: Vec<_> = marks.into_iter().filter_map(|mark| match mark {
+                Mark::Rect(bounds, _, _) => Some((f32::from(bounds.left()), f32::from(bounds.right()))),
+                Mark::Glyph { .. } => None,
+            }).collect();
+            assert_eq!(bars.len(), count, "{text}");
+            assert!((bars[0].0 - 11.).abs() < 0.01);
+            assert!(bars.iter().all(|(a, b)| a < b));
+            if count == 1 {
+                assert!((bars[0].1 - 11. - 1.5 * line.width).abs() < 0.01);
+            } else {
+                assert!(bars[0].1 < bars[1].0);
+                assert!((bars[1].0 - 11. - 1.5 * line.x(end)).abs() < 0.01);
+            }
         }
     }
 
