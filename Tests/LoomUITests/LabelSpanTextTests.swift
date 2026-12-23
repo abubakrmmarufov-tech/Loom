@@ -32,6 +32,27 @@ final class LabelSpanTextTests: XCTestCase {
         XCTAssertEqual(text.spans.map(\.color), [nil, .red])
     }
 
+    func testPartialSurrogateEditKeepsTheEmojiAndItsLink() {
+        var text = SpanText("א🙂b", font: font, color: .gray)
+        text.update(NSRange(location: 2, length: 1)) { $0.linkValue = "smile" }
+        XCTAssertEqual(text.string, "א🙂b")
+        XCTAssertEqual(text.spans.map(\.text), ["א", "🙂", "b"])
+        let bridged = text.label.bridged
+        XCTAssertEqual(bridged.string, text.string)
+        XCTAssertEqual(bridged.attribute(.link, at: 1, effectiveRange: nil) as? String, "smile")
+        XCTAssertEqual(bridged.attribute(.link, at: 2, effectiveRange: nil) as? String, "smile")
+        XCTAssertNil(bridged.attribute(.link, at: 3, effectiveRange: nil))
+    }
+
+    func testAppendUsesCurrentLengthAfterReplacingSpanText() {
+        var text = SpanText("a", font: font, color: nil)
+        text.updateAll { $0.text = "🙂" }
+        XCTAssertEqual(text.append("b", font: font, color: .red), NSRange(location: 2, length: 1))
+        text.update(NSRange(location: 2, length: 1)) { $0.text = "שלום" }
+        XCTAssertEqual(text.string, "🙂שלום")
+        XCTAssertEqual(text.length, text.label.bridged.length)
+    }
+
     func testMarkdownLinksMatchTheAttributedMarkdownRoute() {
         let text = SpanText(markdownLinks: "Open [TOKEN](a) and [more](b)", body: (font, .gray), link: (bold, .blue), alignment: .natural,
                             substitute: { $0.replacingOccurrences(of: "TOKEN", with: "the list") }, linkValue: { "go:" + $0 })

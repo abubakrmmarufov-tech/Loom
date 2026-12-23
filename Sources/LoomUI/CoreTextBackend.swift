@@ -702,6 +702,21 @@ extension LoomCoreTextBackend {
     }
 }
 
+extension LoomCoreTextBackend.Label.SpanText {
+    public init(markdownLinks text: String, body: (font: LoomFont, color: CGColor), link: (font: LoomFont, color: CGColor),
+                alignment: NSTextAlignment? = nil, substitute: (String) -> String = { $0 }, linkValue: (String) -> Any? = { _ in nil }) {
+        var spans: [LoomCoreTextBackend.Label.Span] = []
+        LoomMarkdown.forEachLinkRun(text, keepUnmatchedBrackets: false) { run, target in
+            let style = target == nil ? body : link
+            var span = LoomCoreTextBackend.Label.Span(substitute(run), font: style.font, color: style.color)
+            span.alignment = alignment
+            span.linkValue = target.flatMap(linkValue)
+            spans.append(span)
+        }
+        self.init(spans)
+    }
+}
+
 extension LoomCoreTextBackend.Label {
     public struct Span {
         public var text: String
