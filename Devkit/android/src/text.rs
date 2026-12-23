@@ -223,7 +223,7 @@ pub extern "C" fn loom_text_byte(id: u32, n: u32, x: f32) -> u32 {
 
 #[derive_ReprC]
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoomTextRun {
     start: u32,
     end: u32,
@@ -233,12 +233,15 @@ pub struct LoomTextRun {
 }
 
 #[ffi_export]
-pub fn loom_text_runs(_id: u32, _line: u32) -> u32 {
-    1
+pub fn loom_text_runs(id: u32, n: u32) -> u32 {
+    TEXT.with_borrow(|t| u32::from(t.blocks.get(&id).is_some_and(|b| (n as usize) < b.lines.len())))
 }
 
 #[ffi_export]
-pub fn loom_text_run(id: u32, n: u32, _index: u32) -> LoomTextRun {
+pub fn loom_text_run(id: u32, n: u32, index: u32) -> LoomTextRun {
+    if index >= loom_text_runs(id, n) {
+        return LoomTextRun::default();
+    }
     LoomTextRun {
         start: loom_text_line_start(id, n),
         end: loom_text_line_end(id, n),
@@ -282,4 +285,20 @@ pub extern "C" fn loom_text_paint(
             }
         })
     });
+}
+
+#[test]
+fn runs_are_available_only_for_a_live_line() {
+    let id = u32::MAX;
+    let line = Line { glyphs: vec![], width: 0., offset: 4 };
+    let block = Block { lines: vec![line], size: 12., truncated: false };
+    TEXT.with_borrow_mut(|t| t.blocks.insert(id, block));
+    assert_eq!(loom_text_runs(id, 0), 1);
+    assert_eq!(loom_text_run(id, 0, 0), LoomTextRun { start: 4, end: 4, ..Default::default() });
+    assert_eq!(loom_text_run(id, 0, 1), LoomTextRun::default());
+    assert_eq!(loom_text_runs(id, 1), 0);
+    assert_eq!(loom_text_run(id, 1, 0), LoomTextRun::default());
+    loom_text_free(id);
+    assert_eq!(loom_text_runs(id, 0), 0);
+    assert_eq!(loom_text_run(id, 0, 0), LoomTextRun::default());
 }
