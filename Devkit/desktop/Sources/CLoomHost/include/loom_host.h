@@ -31,6 +31,11 @@ typedef struct {
 typedef struct {
     float ascent, descent, cap_height;
 } LoomTextFace;
+typedef struct {
+    uint32_t start, end;
+    float left, right;
+    bool rtl;
+} LoomTextRun;
 uint32_t loom_text_shape(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float kern);
 LoomTextCluster loom_text_cluster(uint32_t index);
 uint32_t loom_text_breaks(const char *_Nonnull text);
@@ -48,6 +53,8 @@ float loom_text_descent(uint32_t id);
 float loom_text_line_width(uint32_t id, uint32_t line);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
+uint32_t loom_text_runs(uint32_t id, uint32_t line);
+LoomTextRun loom_text_run(uint32_t id, uint32_t line, uint32_t index);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
 void loom_clip_push(float x, float y, float w, float h);
