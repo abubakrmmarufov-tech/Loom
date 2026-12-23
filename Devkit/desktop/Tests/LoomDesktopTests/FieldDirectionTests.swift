@@ -28,6 +28,10 @@ final class FieldDirectionTests: XCTestCase {
                 return caret
             }
         }
+
+        func compose(_ text: String) { screen.edit(1, session: field.session, range: nil, text: text, selected: nil) }
+
+        func commit(_ text: String) { screen.edit(0, session: field.session, range: nil, text: text, selected: nil) }
     }
 
     private static let width: CGFloat = 300
@@ -216,6 +220,158 @@ final class FieldDirectionTests: XCTestCase {
         }
     }
 
+    func testADroppedPreeditReturnsToItsSideOfASeam() throws {
+        for drop in ["commit", "escape", "backspace"] {
+            try drive(line, "abcשלוםdef") { field in
+                field.field.edit.place(5)
+                XCTAssertEqual(field.press("right", times: 2), [4, 3], drop)
+                let place = field.place
+                XCTAssertGreaterThan(place.minX, field.rect(4..<4).minX, drop)
+                for _ in 0..<2 {
+                    field.compose("に")
+                    field.compose("にほ")
+                    XCTAssertEqual(field.field.edit.text, "abcにほשלוםdef", drop)
+                    if drop == "commit" { field.commit("") } else { _ = field.press(drop) }
+                    XCTAssertEqual(field.field.edit.text, "abcשלוםdef", drop)
+                    XCTAssertEqual(field.caret, 3, drop)
+                    XCTAssertEqual(field.place, place, drop)
+                }
+                XCTAssertEqual(field.press("right"), [8], drop)
+            }
+        }
+    }
+
+    func testUndoReturnsToItsSideOfASeam() throws {
+        let ways: [(name: String, leave: (Driver) -> Void)] = [
+            ("a typed letter", { field in
+                field.screen.type("X")
+                _ = field.press("z")
+            }),
+            ("a typed letter after redo", { field in
+                field.screen.type("X")
+                _ = field.press("z")
+                _ = field.press("z", modifiers: 1)
+                _ = field.press("z")
+            }),
+            ("a letter typed over an erased one", { field in
+                field.screen.type("X")
+                _ = field.press("backspace")
+                field.screen.type("Y")
+                _ = field.press("z", times: 3)
+            }),
+            ("a preedit", { field in
+                field.compose("に")
+                _ = field.press("z")
+            }),
+            ("a dropped preedit", { field in
+                field.compose("に")
+                field.commit("")
+                _ = field.press("z")
+            }),
+            ("a committed preedit", { field in
+                field.compose("に")
+                field.commit("日")
+                _ = field.press("z")
+            }),
+        ]
+        for (name, leave) in ways {
+            for modifiers: UInt32 in [0, 1] {
+                try drive(line, "abcשלוםdef") { field in
+                    field.field.edit.place(5)
+                    XCTAssertEqual(field.press("right", times: 2, modifiers: modifiers), [4, 3], name)
+                    let anchor = field.field.edit.anchor, place = field.place
+                    XCTAssertEqual(anchor, modifiers == 0 ? 3 : 5, name)
+                    XCTAssertGreaterThan(place.minX, field.rect(4..<4).minX, name)
+                    leave(field)
+                    XCTAssertEqual(field.field.edit.text, "abcשלוםdef", name)
+                    XCTAssertEqual(field.field.edit.anchor, anchor, name)
+                    XCTAssertEqual(field.caret, 3, name)
+                    XCTAssertEqual(field.place, place, name)
+                    XCTAssertEqual(field.press("right", modifiers: modifiers), [8], name)
+                    XCTAssertEqual(field.field.edit.anchor, modifiers == 0 ? 8 : 5, name)
+                }
+            }
+        }
+    }
+
+    func testRedoReturnsToItsSideOfASeam() throws {
+        try drive(line, "abcשלוםdef") { field in
+            field.field.edit.place(3)
+            field.screen.type("X")
+            field.field.edit.place(6)
+            XCTAssertEqual(field.press("right", times: 2), [5, 4])
+            let place = field.place
+            XCTAssertGreaterThan(place.minX, field.rect(5..<5).minX)
+            XCTAssertEqual(field.press("z") + field.press("home"), [3, 0])
+            XCTAssertEqual(field.press("z", modifiers: 1), [4])
+            XCTAssertEqual(field.field.edit.text, "abcXשלוםdef")
+            XCTAssertEqual(field.place, place)
+            XCTAssertEqual(field.press("right"), [9])
+        }
+    }
+
+    func testRepeatedStatesKeepTheirOwnSidesOfASeam() throws {
+        let text = "abcשלוםdef", typed = "abcXשלוםdef"
+        try drive(line, text) { field in
+            func visit(_ steps: Int, modifiers: UInt32 = 0) -> [String] {
+                (0..<steps).map { _ in
+                    _ = field.press("z", modifiers: modifiers)
+                    guard field.field.edit.text == text else { return field.field.edit.text }
+                    XCTAssertEqual(field.field.edit.selection, 3..<3)
+                    return field.place.minX > field.rect(4..<4).minX ? "far" : "near"
+                }
+            }
+            func rewrite() {
+                field.screen.type("X")
+                XCTAssertEqual(field.press("backspace"), [3])
+            }
+            field.field.edit.place(3)
+            rewrite()
+            field.field.edit.place(5)
+            XCTAssertEqual(field.press("right", times: 2), [4, 3])
+            rewrite()
+            field.screen.type("Y")
+            XCTAssertEqual(visit(5), ["near", typed, "far", typed, "near"])
+            XCTAssertEqual(visit(5, modifiers: 1), [typed, "far", typed, "near", "abcYשלוםdef"])
+            XCTAssertEqual(visit(3), ["near", typed, "far"])
+            XCTAssertEqual(field.press("right"), [8])
+        }
+    }
+
+    func testOnlyARestoredStateReturnsToItsSideOfASeam() throws {
+        let text = "abcשלוםdef"
+        let ways: [(name: String, leave: (Driver) -> Void)] = [
+            ("typed back", { field in
+                field.screen.type("X")
+                _ = field.press("backspace")
+            }),
+            ("reached again from the other side", { field in
+                field.screen.type("X")
+                _ = field.press("z")
+                XCTAssertEqual(field.press("home") + field.press("right", times: 3), [0, 1, 2, 3])
+                field.screen.type("X")
+                _ = field.press("z")
+            }),
+            ("rewritten by the document", { field in
+                field.screen.type("X")
+                XCTAssertTrue(field.field.sync(text: text))
+                field.field.edit.place(3)
+                _ = field.press("z")
+            }),
+        ]
+        for (name, leave) in ways {
+            try drive(line, text) { field in
+                field.field.edit.place(5)
+                XCTAssertEqual(field.press("right", times: 2), [4, 3], name)
+                leave(field)
+                XCTAssertEqual(field.field.edit.text, text, name)
+                XCTAssertEqual(field.caret, 3, name)
+                XCTAssertLessThan(field.place.minX, field.rect(4..<4).minX, name)
+                XCTAssertEqual(field.press("right"), [6], name)
+            }
+        }
+    }
+
     func testAMixedSelectionIsPaintedInPartsAndClicksStayAtTheirSeam() throws {
         try drive(line, "abcשלוםdef") { field in
             let hebrew = field.rect(3..<7), latin = field.rect(0..<3)
@@ -314,6 +470,47 @@ final class FieldDirectionTests: XCTestCase {
                 XCTAssertEqual(field.press(away), [field.field.edit.length - 1], "\(away) in \(text)")
                 field.field.edit.select(1..<field.field.edit.length - 1)
                 XCTAssertEqual(field.press(back), [1], "\(back) in \(text)")
+            }
+        }
+    }
+
+    func testWrappedRightToLeftLinesStayInsideTheirWidth() throws {
+        for words in ["שלום עולם טוב מאוד", "مرحبا يا صديقي العزيز"] {
+            let text = Array(repeating: words, count: 8).joined(separator: " ")
+            try drive(several, text, height: 300) { field in
+                let edit = field.field.edit, block = field.layout.block, area = field.layout.area, left = CGFloat(field.layout.left)
+                XCTAssertGreaterThan(block.lines, 2)
+                for line in 0..<block.lines - 1 {
+                    let start = edit.offset(byte: block.start(line)), end = edit.offset(byte: block.end(line)), width = CGFloat(block.widths[line])
+                    field.field.edit.place(0)
+                    XCTAssertEqual(field.layout.caret(start).minX, min(left + width, area.maxX - 1), accuracy: 0.5, "\(words) line \(line)")
+                    let parts = field.layout.rects(start..<end)
+                    XCTAssertEqual(parts.count, 1, "\(words) line \(line)")
+                    XCTAssertEqual(parts[0].minX, left, accuracy: 0.5, "\(words) line \(line)")
+                    XCTAssertEqual(parts[0].maxX, left + width, accuracy: 0.5, "\(words) line \(line)")
+                    let first = field.rect(start..<start)
+                    field.click(first.minX - width + 1, first.midY)
+                    XCTAssertEqual(field.caret, end - 1, "\(words) line \(line)")
+                    XCTAssertEqual(field.press("end"), [end], "\(words) line \(line)")
+                    let ending = field.layout.caret(end)
+                    XCTAssertEqual(field.place.midY, first.midY, accuracy: 0.5, "\(words) line \(line)")
+                    XCTAssertGreaterThanOrEqual(ending.minX, area.minX, "\(words) line \(line)")
+                    XCTAssertLessThan(ending.minX, area.maxX, "\(words) line \(line)")
+                }
+            }
+        }
+    }
+
+    func testACaretAfterATrailingSpaceStaysInsideTheField() throws {
+        for kind in [line, several, "SearchField(\"Search\", text: $note)"] {
+            try drive(kind, "שלום ") { field in
+                XCTAssertEqual(field.press("end"), [5], kind)
+                let caret = field.layout.caret(5), area = field.layout.area
+                XCTAssertGreaterThanOrEqual(caret.minX, area.minX, kind)
+                XCTAssertLessThan(caret.maxX, area.maxX, kind)
+                field.screen.type("ם")
+                XCTAssertEqual(field.field.edit.text, "שלום ם", kind)
+                XCTAssertEqual(field.layout.caret(6).minX, CGFloat(field.layout.left), accuracy: 1, kind)
             }
         }
     }

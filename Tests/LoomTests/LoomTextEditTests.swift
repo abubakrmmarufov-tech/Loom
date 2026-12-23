@@ -277,6 +277,65 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(markedMultiline.marked, 0..<3)
     }
 
+    func testEveryUndoStepKeepsItsOwnCaretSide() {
+        var edit = LoomTextEdit("ab")
+        for side in [.next, .previous, .next, .previous] as [LoomCaretSide] {
+            edit.place(1, side: side)
+            edit.replace(with: "x")
+            XCTAssertEqual(edit.side, .previous)
+            edit.replace(1..<2, with: "")
+            XCTAssertEqual(edit.side, .previous)
+        }
+        func sides(_ step: (inout LoomTextEdit) -> Void) -> [LoomCaretSide] {
+            (0..<4).map { _ in
+                step(&edit)
+                XCTAssertEqual(edit.text, "axb")
+                step(&edit)
+                XCTAssertEqual(edit.text, "ab")
+                XCTAssertEqual(edit.selection, 1..<1)
+                return edit.side
+            }
+        }
+        XCTAssertEqual(edit.undoDepth, 8)
+        XCTAssertEqual(sides { $0.revert() }, [.previous, .next, .previous, .next])
+        XCTAssertEqual(sides { $0.redo() }, [.previous, .next, .previous, .previous])
+        XCTAssertEqual(sides { $0.revert() }, [.previous, .next, .previous, .next])
+    }
+
+    func testTheCaretSideLastsUntilTheCaretOrTextChanges() {
+        var edit = LoomTextEdit("ab")
+        edit.place(1, side: .next)
+        edit.place(1)
+        edit.select(1..<1)
+        XCTAssertEqual(edit.side, .next)
+        for drop in [{ $0.cancel() }, { $0.mark(with: "") }, { $0.replace(with: "") }, { $0.replace($0.marked, with: "") }, { $0.revert() }] as [(inout LoomTextEdit) -> Void] {
+            edit.mark(with: "に")
+            XCTAssertEqual(edit.side, .previous)
+            drop(&edit)
+            XCTAssertEqual(edit.text, "ab")
+            XCTAssertEqual(edit.side, .next)
+        }
+        edit.place(2)
+        XCTAssertEqual(edit.side, .previous)
+        edit.place(1, side: .next)
+        edit.reset("ac")
+        XCTAssertEqual(edit.selection, 1..<1)
+        XCTAssertEqual(edit.side, .previous)
+    }
+
+    func testAnUndoGroupRestoresTheCaretSideItStartedWith() {
+        var field = LoomFieldEditor(text: "ab")
+        field.edit.place(1, side: .next)
+        field.beginBatchEdit()
+        field.commitText("x", newCursorPosition: 1)
+        field.commitText("y", newCursorPosition: 1)
+        field.endBatchEdit()
+        XCTAssertEqual(field.edit.side, .previous)
+        field.revert()
+        XCTAssertEqual(field.text, "ab")
+        XCTAssertEqual(field.edit.side, .next)
+    }
+
     func testExternalChangeEndsComposition() {
         var edit = LoomTextEdit("a😀")
         edit.mark(with: "に")

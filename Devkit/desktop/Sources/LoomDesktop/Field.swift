@@ -68,7 +68,7 @@ final class Field {
     }
 
     func place(_ spot: FieldSpot, extending: Bool = false) {
-        edit.place(spot.offset, extending: extending)
+        edit.place(spot.offset, extending: extending, side: spot.side)
         self.spot = edit.caret == spot.offset ? spot : nil
     }
 
@@ -164,7 +164,7 @@ struct FieldLayout {
 
     private func line(at byte: Int) -> Int { (0..<block.lines).last { block.start($0) <= byte } ?? 0 }
 
-    private func side(_ offset: Int, _ line: Int) -> CaretSide { spot.flatMap { $0.offset == offset && $0.line == line ? $0.side : nil } ?? .previous }
+    private func side(_ offset: Int) -> CaretSide { offset == edit.caret ? edit.side : .previous }
 
     func caret(_ offset: Int) -> CGRect {
         if !cells.isEmpty { return cells[max(0, min(cells.count - 1, offset))] }
@@ -172,8 +172,9 @@ struct FieldLayout {
         let line = line(offset, byte)
         let baseline = block.baselines.indices.contains(line) ? block.baselines[line] : 0
         let empty = mirrored ? Double(block.size.width) : 0
-        let x = lead(line) + (edit.text.isEmpty ? empty : block.x(line, byte, side(offset, line)))
-        return CGRect(x: !wraps ? x : min(x, max(left, Double(area.maxX) - 1)), y: top + baseline - block.ascent, width: 1, height: block.ascent + block.descent)
+        let x = lead(line) + (edit.text.isEmpty ? empty : block.x(line, byte, side(offset)))
+        let low = min(left, Double(area.minX)), high = wraps ? max(left, Double(area.maxX) - 1) : .infinity
+        return CGRect(x: min(max(low, x), high), y: top + baseline - block.ascent, width: 1, height: block.ascent + block.descent)
     }
 
     func rects(_ range: Range<Int>) -> [CGRect] {
@@ -324,7 +325,7 @@ extension FieldLayout {
             return (right ? runs : runs.reversed()).map { Stop(line: line, run: $0, forward: right != $0.rightToLeft) }
         }
         let byte = self.byte(offset), line = self.line(offset, byte)
-        let run = block.runs(line).run(at: byte, side(offset, line))
+        let run = block.runs(line).run(at: byte, side(offset))
         return path[(path.firstIndex { $0.line == line && (run == nil || $0.run == run) } ?? 0)...]
     }
 }
