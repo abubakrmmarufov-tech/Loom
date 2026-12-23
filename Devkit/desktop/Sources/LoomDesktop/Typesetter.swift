@@ -29,7 +29,10 @@ final class TextBlock {
     let descent: Double
     private let indent: Double
     private let bounds: [Range<Int>]
+    private let hidden: Range<Int>?
     var stamp = 0
+    private var knownRuns: [Int: [LineRun]] = [:]
+    private(set) lazy var hasRightToLeft = (0..<lines).contains { runs($0).contains(where: \.rightToLeft) }
 
     fileprivate init(_ key: Typesetter.Key, shaper: HostTextShaper) {
         let text = LoomClusterText(key.spans.map { span in
@@ -88,6 +91,7 @@ final class TextBlock {
             }
         }
         loom_text_base(face.family, Float(face.size), Float(face.weight), face.tabular ? 8 : 0, ink.packed)
+        hidden = flow.lines.last?.cut.map { byte($0.lowerBound)..<byte($0.upperBound) }
         var bounds = flow.lines.map { byte($0.characterRange.location)..<end($0) }
         for (line, bytes) in zip(flow.lines, bounds) {
             loom_text_line(UInt32(bytes.lowerBound), UInt32(bytes.upperBound), line.cut != nil, UInt32(byte(line.cut?.lowerBound ?? 0)), UInt32(byte(line.cut?.upperBound ?? 0)))
@@ -115,6 +119,26 @@ final class TextBlock {
     func start(_ line: Int) -> Int { bounds.indices.contains(line) ? bounds[line].lowerBound : 0 }
     func end(_ line: Int) -> Int { bounds.indices.contains(line) ? bounds[line].upperBound : 0 }
 
+    func runs(_ line: Int) -> [LineRun] {
+        if let known = knownRuns[line] { return known }
+        let runs = (0..<loom_text_runs(id, UInt32(line))).map { index in
+            let run = loom_text_run(id, UInt32(line), index)
+            return LineRun(bytes: Int(run.start)..<Int(run.end), left: Double(run.left), right: Double(run.right), rightToLeft: run.rtl)
+        }
+        knownRuns[line] = runs
+        return runs
+    }
+
+    func x(_ line: Int, _ byte: Int, _ side: CaretSide) -> Double { runs(line).run(at: byte, side)?.edge(byte) ?? x(line, byte) }
+
+    func precedes(_ line: Int, _ byte: Int, _ x: Double) -> Bool {
+        if let hidden, !hidden.isEmpty, hidden.lowerBound == byte { return true }
+        let runs = runs(line)
+        guard runs.side(at: byte, near: x) == .previous else { return false }
+        let edge = self.x(line, byte, .previous)
+        return runs.run(at: byte, .previous)?.rightToLeft == true ? x >= edge : x < edge
+    }
+
     func lead(_ line: Int, width: Double, align: Align) -> Double {
         guard widths.indices.contains(line) else { return 0 }
         let start = line == 0 ? indent : 0
@@ -126,24 +150,28 @@ final class TextBlock {
     }
 
     func rects(_ from: Int, _ to: Int, origin: (Int) -> CGPoint = { _ in .zero }) -> [CGRect] {
-        (0..<lines).compactMap { line in
+        (0..<lines).flatMap { line -> [CGRect] in
             let last = end(line)
             let a = max(from, start(line)), b = min(to, last)
-            guard a < b else { return nil }
-            return rect(line, a..<b, lineEnd: last, at: origin(line))
+            guard a < b else { return [] }
+            return rects(line, a..<b, lineEnd: last, at: origin(line))
         }
     }
 
     func forEachImageRect(_ marks: [Mark], origin: (Int) -> CGPoint, draw: (String, CGRect, Double) -> Void) {
         Mark.imageFragments(marks, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, last, shown in
-            draw(name, rect(line, bytes, lineEnd: last, at: origin(line)), shown)
+            for rect in rects(line, bytes, lineEnd: last, at: origin(line)) { draw(name, rect, shown) }
         }
     }
 
-    private func rect(_ line: Int, _ bytes: Range<Int>, lineEnd: Int, at: CGPoint) -> CGRect {
-        let left = x(line, bytes.lowerBound), right = bytes.upperBound == lineEnd ? widths[line] : x(line, bytes.upperBound)
-        return CGRect(x: Double(at.x) + min(left, right), y: Double(at.y) + baselines[line] - ascent,
-                      width: abs(right - left), height: ascent + descent)
+    private func rects(_ line: Int, _ bytes: Range<Int>, lineEnd: Int, at: CGPoint) -> [CGRect] {
+        let runs = runs(line), place = x(line, bytes.lowerBound)
+        let isPainted = !runs.isEmpty && hidden?.clamped(to: bytes) != bytes
+        let spans = isPainted ? runs.spans(bytes, lineEnd: lineEnd, width: widths[line], x: { x(line, $0) }) : [place...place]
+        return spans.map { span in
+            CGRect(x: Double(at.x) + span.lowerBound, y: Double(at.y) + baselines[line] - ascent,
+                   width: span.upperBound - span.lowerBound, height: ascent + descent)
+        }
     }
 }
 
@@ -188,7 +216,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let spoilers = Spoilers()
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { $0.rects($1.start, $1.end, origin: $2) }
     var edges: (TextBlock, [Int]) -> [Double]? = { block, bytes in
-        guard block.lines == 1, !block.truncated else { return nil }
+        guard block.lines == 1, !block.truncated, !block.hasRightToLeft else { return nil }
         let end = block.end(0)
         return bytes.map { $0 == end ? block.widths[0] : block.x(0, $0) }
     }
