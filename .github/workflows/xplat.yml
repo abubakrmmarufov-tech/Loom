@@ -31,16 +31,16 @@ jobs:
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 62df55779615ade08960997b8931593c2c9a9bd6
+          test "$(git rev-parse HEAD^2)" = a4889d775db5f0444df690fbc40936d056634bd1
           cp Verification/Bidi*.py "$RUNNER_TEMP/"
           git restore --source=HEAD^2 --worktree --staged -- .
           git diff --exit-code HEAD^2
-          git diff --check HEAD^2~9 HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~9 HEAD^2; fi
-          git diff --stat HEAD^2~9 HEAD^2
-          test "$(git rev-parse HEAD^2~9)" = b3517525761f17d86467c394f8c7feac44334e2a
-          test "$(git diff HEAD^2~9 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 1
-          if git diff HEAD^2~9 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
+          git diff --check HEAD^2~4 HEAD^2
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~4 HEAD^2; fi
+          git diff --stat HEAD^2~4 HEAD^2
+          test "$(git rev-parse HEAD^2~4)" = 57abb29b6e1b4df1b24424e9f8e1d5b79e707aac
+          test "$(git diff HEAD^2~4 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 1
+          if git diff HEAD^2~4 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
       - name: Install Linux desktop libraries and fonts
         if: runner.os == 'Linux'
         run: |
@@ -212,8 +212,8 @@ jobs:
           set -euo pipefail
           names='testALiftStartsTheNextGestureOnItsOwnAxis|testOnSwipeRunsOnceWhenTheFingersLift|testOnSwipeDragReportsItsPhases'
           grep -E "Test Case .*($names).* (passed|failed)" "$RUNNER_TEMP/swift.log"
-          git restore --source=HEAD^2~9 --worktree --staged -- .
-          git diff --exit-code HEAD^2~9
+          git restore --source=HEAD^2~4 --worktree --staged -- .
+          git diff --exit-code HEAD^2~4
           cd Devkit/gpui
           oldrc=0
           cargo test --locked --features capture --lib -- desktop::text::tests::kerning_follows_every_character desktop::text::tests::arabic_letters_stay_joined_where_a_word_is_cut --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/upstream-native.log" || oldrc=$?
