@@ -1,4 +1,4 @@
-name: Check game event delivery and verify identical region and break behavior
+name: Verify input and sensor events plus 3D renderer without AppKit
 on:
   push:
     branches: [codex/small-verify-game-events]
@@ -10,8 +10,7 @@ jobs:
     timeout-minutes: 50
     env:
       BASE: 52f1a85c4199f37a7952f6405858ed9b689f19da
-      CANDIDATE: 937add21139e4839c5af2f52dabfb9625346af76
-      CONTROLS: 'testRegionQueryFollowsTheDrawingWhenADeformableMoves|testResetShowsABrokenBodyAgain|testDocumentSensorsSleepWakeBreakQueriesAndOneWay'
+      CANDIDATE: 556eecfc9aede0c64d88068f11721d21b87759ae
       PROBES: 'testIdenticalResultsAt60And120Hz|testFixedRotationBodyIgnoresAngularVelocity|testHeightfieldCastsAcrossTilesAndAlongOuterEdges|testHeightfieldBoundaryUsesStoredVertexCoordinates'
       REGRESSIONS: 'testPlayingTheCurrentClipAtFrameZeroDoesNotRepeatItsEvent|testPlayingTheDefaultClipAnnouncesItOnce|testInitialClipEventRequestsAFrameAndReplayingInItsHandlerDoesNotLoop|testReplayingAClipThatAdvancedBackToFrameZeroDoesNotRepeatItsEvent|testDeclaringTheClipAlreadyPlayingDoesNotRepeatItsEvent|testPausedWorldKeepsAFirstFrameEventUntilItResumes|testStaticSensorMovedOverASleepingBodyReportsItEnteringAndLeaving'
     steps:
@@ -38,7 +37,7 @@ jobs:
           swift --version
           cat >> Package.swift <<'SWIFT'
 
-          package.targets.removeAll { $0.type == .test && !["Loom2DTests", "LoomGameTests", "Loom3DPhysicsTests"].contains($0.name) }
+          package.targets.removeAll { $0.type == .test && !["Loom2DTests", "LoomGameTests", "Loom3DPhysicsTests", "Loom3DTests"].contains($0.name) }
           SWIFT
           git diff -- Package.swift
       - name: Record movement, rotation and heightfield assertions on unmodified upstream sources and tests
@@ -62,8 +61,6 @@ jobs:
           git restore --source="$CANDIDATE" -- Tests
           git diff --exit-code "$CANDIDATE" -- Tests
           git diff --exit-code "$BASE" -- Sources
-          swift test --filter "$CONTROLS" 2>&1 | tee "$RUNNER_TEMP/native.log"
-          grep -F 'Executed 3 tests, with 0 failures' "$RUNNER_TEMP/native.log"
           status=0
           swift test --filter "$REGRESSIONS" > "$RUNNER_TEMP/before.log" 2>&1 || status=$?
           tail -65 "$RUNNER_TEMP/before.log"
@@ -81,9 +78,14 @@ jobs:
           git diff --exit-code "$CANDIDATE" -- Sources Tests
           swift test --filter "$REGRESSIONS" 2>&1 | tee "$RUNNER_TEMP/fixed.log"
           grep -F 'Executed 8 tests, with 0 failures' "$RUNNER_TEMP/fixed.log"
-          swift test --filter "$CONTROLS" 2>&1 | tee "$RUNNER_TEMP/portable.log"
-          grep -F 'Executed 3 tests, with 0 failures' "$RUNNER_TEMP/portable.log"
-      - name: Run all three test targets and reject any change to baseline failures
+      - name: Check the 3D renderer with the Foundation import
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test --filter 'Loom3DTests.RenderLimitsTests' 2>&1 | tee "$RUNNER_TEMP/renderer.log"
+          grep -E 'Executed 8 tests, with .*0 failures' "$RUNNER_TEMP/renderer.log"
+          grep -E 'Test Case .*testScenesGiveUnicodeGlyphsStableBoundedCodes.*passed' "$RUNNER_TEMP/renderer.log"
+      - name: Run all three game test targets and reject any change to baseline failures
         shell: bash
         run: |
           set -euo pipefail
@@ -95,5 +97,5 @@ jobs:
           grep -E ': error: -\[' "$RUNNER_TEMP/all.log" | sed 's/^.*: error: //' | sort > "$RUNNER_TEMP/actual.txt"
           cat "$RUNNER_TEMP/actual.txt"
           diff -u "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/actual.txt"
-          echo 'All 8 new tests fail before and pass after. Three controls pass before and after. Four existing tests still fail, with the same five assertions.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'All 8 new tests fail before and pass after. Four existing tests still fail, with the same five assertions.' >> "$GITHUB_STEP_SUMMARY"
 

@@ -459,7 +459,7 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
                         }
                         if brokenBodies[key] == child.style.body {
                             brokenSeen[key] = child.style.body
-                            hideBrokenBody(child)
+                            (child.renderObject as? CALayer)?.opacity = 0
                             continue
                         }
                         if let i = existing { remove(at: i) }
@@ -750,10 +750,6 @@ public final class LoomPhysicsPlugin: LoomViewPlugin {
         guard config.continuous, let game = budget.continuous else { return total < budget.bodies }
         guard total < max(budget.bodies, game.bodies) else { return false }
         return moving ? movingTotal < game.movingBodies : total - movingTotal < game.staticBodies
-    }
-
-    func hideBrokenBody(_ element: Element) {
-        (element.renderObject as? CALayer)?.opacity = 0
     }
 
     func remove(at i: Int) {

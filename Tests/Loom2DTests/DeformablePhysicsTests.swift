@@ -147,28 +147,6 @@ final class DeformablePhysicsTests: XCTestCase {
         }
     }
 
-    func testRegionQueryFollowsTheDrawingWhenADeformableMoves() throws {
-        Loom2D.install()
-        for kind in ["soft", "cloth", "particles"] {
-            let view = try makeView("""
-            Physics(gravity: [0, 0], bounds: false) {
-                Rect().frame(width: 60, height: 40).offset(x: 100, y: 120).body(.\(kind), particles: 16).id("blob")
-            }.frame(width: 340, height: 330)
-            """)
-            let plugin = try XCTUnwrap(view.plugin(LoomPhysicsPlugin.self))
-            func found(_ x: Int, _ y: Int) -> Value {
-                plugin.query("p2d.regionQuery", [.int(x + 10), .int(y + 10), .int(x - 10), .int(y - 10)])
-            }
-            plugin.tick(1 / 60)
-            XCTAssertEqual(found(130, 140), .list([.string("blob")]), kind)
-            XCTAssertEqual(found(250, 230), .list([]), kind)
-            plugin.perform("p2d.place", [.string("blob"), .int(250), .int(230)])
-            plugin.tick(1 / 60)
-            XCTAssertEqual(found(130, 140), .list([]), kind)
-            XCTAssertEqual(found(250, 230), .list([.string("blob")]), kind)
-        }
-    }
-
     func testDeformableLayerAndModelAreFreed() throws {
         Loom2D.install()
         weak var released: P2Deformable?

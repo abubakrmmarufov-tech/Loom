@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import LoomCore
 import LoomSIMD
 
@@ -66,7 +66,7 @@ extension LoomPhysicsPlugin {
                 append("physicsBreak", [.string(element.style.id), .string("body"), .double(Double(impulse))])
                 brokenBodies[ObjectIdentifier(element)] = element.style.body
                 remove(at: i)
-                hideBrokenBody(element)
+                (element.renderObject as? CALayer)?.opacity = 0
             }
         }
         if handlers.contains("physicsWake") || handlers.contains("physicsSleep") {
@@ -138,7 +138,7 @@ extension LoomPhysicsPlugin {
             var result = world.region(V2(x, y) / config.scale, V2(x2, y2) / config.scale).map(eventID).filter { !$0.isEmpty }
             let bounds = CGRect(x: CGFloat(min(x, x2)), y: CGFloat(min(y, y2)), width: CGFloat(abs(x2 - x)), height: CGFloat(abs(y2 - y)))
             for model in deformables {
-                if let id = model.element?.style.id, !id.isEmpty, model.drawnBounds?.intersects(bounds) == true { result.append(id) }
+                if let id = model.element?.style.id, !id.isEmpty, model.drawing.path?.boundingBox.intersects(bounds) == true { result.append(id) }
             }
             return .list(Set(result).sorted().prefix(64).map(Value.string))
         default:
