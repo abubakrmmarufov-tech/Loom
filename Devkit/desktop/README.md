@@ -89,7 +89,7 @@ swift test --filter LoomDesktopTests
 
 Carets, clicks and highlights follow the order in which the letters are painted. A mark stays with its letter and does not move the caret. `loom_text_run` lists the parts of a line that read in one direction, from left to right. The ellipsis of a shortened line is a part of its own and covers the text it hides.
 
-Where two directions meet, one offset has two caret places. A click keeps the nearer place. Typing keeps the caret beside the letter before it.
+Where two directions meet, one offset has two caret places. A click keeps the nearer place. Typing keeps the caret beside the letter before it. Undo, redo and a dropped preedit bring back the place the caret had. The space at the end of a wrapped line does not move its words.
 
 - Left and Right move by what is seen, alone and by words. At the edge of a line they go on to the next or previous line. On macOS, Cmd with Left or Right goes to that edge of the line.
 - The first letter of a paragraph decides which arrow moves down through its lines. The first letter of the text decides which arrow moves down through the paragraphs. A paragraph that reads the other way is entered at its far edge, so an arrow always reaches an end of the text.

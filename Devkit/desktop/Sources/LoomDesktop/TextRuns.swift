@@ -1,6 +1,6 @@
-enum CaretSide {
-    case previous, next
-}
+import LoomCore
+
+typealias CaretSide = LoomCaretSide
 
 struct LineRun: Equatable {
     let bytes: Range<Int>
@@ -32,7 +32,7 @@ extension [LineRun] {
             guard !part.isEmpty else { return }
             let from = run.edge(part.lowerBound) ?? x(part.lowerBound)
             let end = run.edge(part.upperBound) ?? x(part.upperBound)
-            let to = part.upperBound == lineEnd && !run.rightToLeft ? Swift.min(end, width) : end
+            let to = part.upperBound != lineEnd ? end : run.rightToLeft ? Swift.max(end, 0) : Swift.min(end, width)
             let span = Swift.min(from, to)...Swift.max(from, to)
             if let last = spans.last, span.lowerBound - last.upperBound < 0.01 {
                 spans[spans.count - 1] = last.lowerBound...Swift.max(last.upperBound, span.upperBound)

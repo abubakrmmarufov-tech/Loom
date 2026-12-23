@@ -180,7 +180,7 @@ def replay(app):
             for keys in ([], ["up"] * 11, ["up"] * 11 + ["down"] * 7):
                 draw([*note, "\n".join(["abcd"] * 12), *(v for key in keys for v in ("--key", key))], scale)
                 failed |= caret(trace, image, scale)
-            for steps in (["--click", "200,133", "--commit", "東京", "--preedit", "にほん@1,1"],
+            for steps in (["--click", "200,133", "--commit", "東京", "--preedit", "にほん@1,1", "--wait", "1"],
                           ["--click", "200,175", "--commit", "one", "--key", "enter", "--preedit", "に"]):
                 draw(steps, scale)
                 failed |= caret(trace, image, scale)

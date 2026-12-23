@@ -101,9 +101,11 @@ fn clusters(text: &str, bounds: &[usize], layout: &LineLayout, kern: f32, width:
         .map(|(grapheme, _, _, left)| Cluster { grapheme, rank: 0, left, right: left, strong: strong(&text[starts[grapheme]..]) })
         .collect();
     clusters.sort_by(|a, b| a.left.total_cmp(&b.left));
+    let hanging = clusters.first().filter(|c| text[starts[c.grapheme]..].starts_with(char::is_whitespace));
+    let end = width + hanging.map_or(0., |c| c.left.min(0.));
     for i in 0..clusters.len() {
         clusters[i].rank = i;
-        clusters[i].right = clusters.get(i + 1).map_or(width.max(clusters[i].left), |next| next.left);
+        clusters[i].right = clusters.get(i + 1).map_or(end.max(clusters[i].left), |next| next.left);
     }
     clusters.sort_by_key(|c| c.grapheme);
     clusters
@@ -247,6 +249,18 @@ mod tests {
         assert_eq!(runs(&even(brackets, &[10, 9, 8, 6, 7, 5, 4, 2, 0])), expected);
         assert_eq!(runs(&even("אב ", &[2, 0, 4])), [(0..4, 0., 20., true), (4..5, 20., 30., false)]);
         assert_eq!(runs(&even("אב ", &[4, 2, 0])), [(0..5, 0., 30., true)]);
+    }
+
+    #[test]
+    fn a_space_painted_before_the_start_of_the_line_adds_no_room_at_its_end() {
+        let hanging = cells("אב ", &placed(&[(4, -10.), (2, 0.), (0, 10.)], 30.), 0., 30.);
+        assert_eq!(runs(&hanging), [(0..5, -10., 20., true)]);
+        assert_eq!(offsets(&hanging, &[0, 2, 4, 5]), [20., 10., 0., -10.]);
+        assert_eq!(hits(&hanging, &[-9., 1., 9., 11., 19., 25.]), [5, 4, 2, 2, 0, 0]);
+        let spaced = cells("אב ", &placed(&[(4, -10.), (2, 0.), (0, 10.)], 30.), 2., 36.);
+        assert_eq!(offsets(&spaced, &[0, 2, 4, 5]), [26., 14., 2., -10.]);
+        let letter = cells("אב", &placed(&[(2, -1.), (0, 10.)], 20.), 0., 20.);
+        assert_eq!(offsets(&letter, &[0, 2, 4]), [20., 10., -1.]);
     }
 
     #[test]

@@ -215,7 +215,11 @@ impl Shaper<'_> {
             let mut line = self.shape(row.range.clone());
             let ink = self.trimmed(row.range.clone());
             if ink != row.range {
-                line.width = self.shape(ink).width;
+                let words = self.shape(ink);
+                line.width = words.width;
+                if self.text[row.range.end..].starts_with(|c: char| c != '\n') {
+                    line.hang(&words);
+                }
             }
             return line;
         };
@@ -324,6 +328,16 @@ fn changes_inside_glyphs(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<
 }
 
 impl Line {
+    fn hang(&mut self, words: &Line) {
+        let Some(shown) = words.segments.last() else { return };
+        let at = words.segments.len() - 1;
+        let Some(whole) = self.segments.get(at).filter(|s| s.bidi.is_some()) else { return };
+        let (Some(from), Some(to)) = (whole.ink(shown.len), shown.ink(shown.len)) else { return };
+        for segment in &mut self.segments[at..] {
+            segment.x += to - from;
+        }
+    }
+
     fn glyphs(&self) -> Vec<(usize, f32)> {
         let mut advances = vec![];
         for s in &self.segments {
@@ -403,6 +417,12 @@ impl Line {
 }
 
 impl Segment {
+    fn ink(&self, len: usize) -> Option<f32> {
+        let kern = self.styles.first()?.1.kern;
+        let glyphs = self.layout.as_ref()?.runs.iter().flat_map(|r| r.glyphs.iter()).enumerate();
+        glyphs.filter(|(_, g)| g.index < len).map(|(i, g)| f32::from(g.position.x) + kern * i as f32).reduce(f32::min)
+    }
+
     fn offset(&self, index: usize) -> f32 {
         let Some(layout) = &self.layout else { return 0. };
         if let Some(cells) = self.cells() {
@@ -1089,6 +1109,87 @@ mod tests {
             assert!(letters.windows(2).all(|pair| pair[1] < pair[0]), "{letters:?}");
             assert_eq!(line.index(line.x(shown.start) - 0.1), shown.start);
             assert_eq!(line.runs().iter().map(|run| run.range.len()).sum::<usize>(), row.range.len());
+        }
+    }
+
+    fn painted(line: &Line, shown: Range<usize>) -> Vec<(usize, f32)> {
+        let mut glyphs: Vec<(usize, f32)> = vec![];
+        for s in &line.segments {
+            let (kern, layout) = (s.styles[0].1.kern, s.layout.as_ref().unwrap());
+            let placed = layout.runs.iter().flat_map(|r| r.glyphs.iter()).enumerate();
+            glyphs.extend(placed.map(|(i, g)| (s.start + g.index, s.x + f32::from(g.position.x) + kern * i as f32)));
+        }
+        glyphs.retain(|(at, _)| shown.contains(at));
+        glyphs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        glyphs.into_iter().map(|(at, x)| (at - shown.start, x)).collect()
+    }
+
+    fn assert_same_places(found: &[(usize, f32)], expected: &[(usize, f32)], what: &str) {
+        assert!(!expected.is_empty(), "{what}");
+        assert_eq!(found.len(), expected.len(), "{what}");
+        for (a, b) in found.iter().zip(expected) {
+            assert!(a.0 == b.0 && (a.1 - b.1).abs() < 0.5, "{what}: {a:?} is not {b:?}");
+        }
+    }
+
+    #[test]
+    fn wrapped_right_to_left_lines_stand_where_their_words_alone_would() {
+        let system = system();
+        for words in ["שלום עולם טוב מאוד", "مرحبا يا صديقي العزيز", "  שלום עולם", "שלום one עולם two", "abc שלום"] {
+            for (space, kern) in [(" ", 0.), ("   ", 0.), (" ", 1.5)] {
+                let what = format!("{words:?} {space:?} {kern}");
+                let text = [words; 3].join(space);
+                let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
+                let shaper = Shaper { system: &system, text: &text, spans: &spans };
+                let alone = shaped(&system, words, kern);
+                let expected: Vec<_> = graphemes(words).into_iter().filter(|at| *at < words.len()).map(|at| (at, alone.x(at))).collect();
+                for start in [0, words.len() + space.len()] {
+                    let end = start + words.len();
+                    let line = shaper.line(&Row { range: start..end + space.len(), cut: None }, &spans[0].style);
+                    assert!((line.width - alone.width).abs() < 0.5, "{what}: {} is not {}", line.width, alone.width);
+                    assert_same_places(&painted(&line, start..end), &painted(&alone, 0..words.len()), &what);
+                    let carets: Vec<_> = expected.iter().map(|&(at, _)| (at, line.x(start + at))).collect();
+                    assert_same_places(&carets, &expected, &what);
+                    for x in (0..alone.width as usize).map(|x| x as f32 + 0.3) {
+                        assert_eq!(line.index(x), start + alone.index(x), "{what} at {x}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wrapped_line_of_two_sizes_hangs_only_its_last_space() {
+        let system = system();
+        let text = "שלום עולם טוב";
+        for at in [9, 17] {
+            let large = Style { size: 20., ..style(400., 0.) };
+            let spans = [Span { range: 0..at, style: style(400., 0.) }, Span { range: at..text.len(), style: large }];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let (line, words) = (shaper.line(&Row { range: 0..18, cut: None }, &spans[0].style), shaper.shape(0..17));
+            assert_eq!(line.width, words.width, "{at}");
+            assert_eq!(line.segments[0].x, 0., "{at}");
+            assert_same_places(&painted(&line, 0..17), &painted(&words, 0..17), &format!("{at}"));
+        }
+    }
+
+    #[test]
+    fn lines_that_do_not_wrap_keep_their_spaces_in_place() {
+        let system = system();
+        let cases = [
+            ("שלום עולם  ", 0..19),
+            ("שלום עולם \nטוב", 0..18),
+            ("  שלום", 0..10),
+            ("שלום\n", 9..9),
+            ("   שלום", 0..3),
+            ("one two three", 0..8),
+        ];
+        for (text, range) in cases {
+            let spans = [Span { range: 0..text.len(), style: style(400., 1.5) }];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let line = shaper.line(&Row { range: range.clone(), cut: None }, &spans[0].style);
+            let places = |line: &Line| line.segments.iter().map(|s| (s.start, s.len, s.x, s.width)).collect::<Vec<_>>();
+            assert_eq!(places(&line), places(&shaper.shape(range)), "{text:?}");
         }
     }
 

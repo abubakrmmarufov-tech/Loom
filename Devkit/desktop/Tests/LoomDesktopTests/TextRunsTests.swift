@@ -52,4 +52,11 @@ final class TextRunsTests: XCTestCase {
         let ending = [LineRun(bytes: 9..<12, left: 0, right: 20, rightToLeft: false), LineRun(bytes: 0..<9, left: 20, right: 60, rightToLeft: true)]
         XCTAssertEqual(spans(ending, 9..<12, lineEnd: 12, width: 60), [0...20])
     }
+
+    func testSpaceHangingBeforeTheLineIsLeftOutOfAHighlight() {
+        let hebrew = [LineRun(bytes: 0..<9, left: -5, right: 40, rightToLeft: true)]
+        XCTAssertEqual(spans(hebrew, 0..<9, lineEnd: 9, width: 40), [0...40])
+        XCTAssertEqual(spans(hebrew, 0..<8, lineEnd: 9, width: 40, x: [8: 0]), [0...40])
+        XCTAssertEqual(spans(hebrew, 4..<9, lineEnd: 9, width: 40, x: [4: 20]), [0...20])
+    }
 }
