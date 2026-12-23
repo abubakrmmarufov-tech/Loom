@@ -1,4 +1,4 @@
-name: Verify contextual shaping and mixed direction editing on all three desktops
+name: Check the integrated line cache and renderer with native typing and selection
 on:
   push:
     branches: [codex/verify-loom-changes]
@@ -31,16 +31,16 @@ jobs:
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 1c98dab7de89b6c3248b3ea50331d8ffeb2da651
+          test "$(git rev-parse HEAD^2)" = c6815c7c1bdc01fed41f1c6562e2dfdcdf8cac64
           cp Verification/Bidi*.py "$RUNNER_TEMP/"
           git restore --source=HEAD^2 --worktree --staged -- .
           git diff --exit-code HEAD^2
-          git diff --check HEAD^2~5 HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~5 HEAD^2; fi
-          git diff --stat HEAD^2~5 HEAD^2
-          test "$(git rev-parse HEAD^2~5)" = b9b853cd90870b805c8705abd3d018da0d973b7c
-          test "$(git diff HEAD^2~5 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 1
-          if git diff HEAD^2~5 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
+          git diff --check HEAD^2~7 HEAD^2
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~7 HEAD^2; fi
+          git diff --stat HEAD^2~7 HEAD^2
+          test "$(git rev-parse HEAD^2~7)" = b3517525761f17d86467c394f8c7feac44334e2a
+          test "$(git diff HEAD^2~7 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 1
+          if git diff HEAD^2~7 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
       - name: Install Linux desktop libraries and fonts
         if: runner.os == 'Linux'
         run: |
@@ -87,7 +87,8 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
           filters=(desktop::text:: desktop::direction::)
           if [[ "$RUNNER_OS" == Linux ]]; then filters=(); fi
-          "${display[@]}" cargo test -q --locked --features capture --lib -- "${filters[@]}" --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/new.log"
+          "${display[@]}" cargo test --locked --features capture --lib -- "${filters[@]}" --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/new.log"
+          grep -E "a_change_inside_the_joining_context_redraws_the_previous_line.*ok" "$RUNNER_TEMP/new.log"
           grep -E "test result: ok\. [1-9][0-9]+ passed;" "$RUNNER_TEMP/new.log"
       - name: Build the matching GPUI library
         id: lib
@@ -209,9 +210,19 @@ jobs:
           set -euo pipefail
           names='testALiftStartsTheNextGestureOnItsOwnAxis|testOnSwipeRunsOnceWhenTheFingersLift|testOnSwipeDragReportsItsPhases'
           grep -E "Test Case .*($names).* (passed|failed)" "$RUNNER_TEMP/swift.log"
-          git restore --source=HEAD^2~5 --worktree --staged -- .
-          git diff --exit-code HEAD^2~5
+          git restore --source=HEAD^2~7 --worktree --staged -- .
+          git diff --exit-code HEAD^2~7
           cd Devkit/gpui
+          oldrc=0
+          cargo test --locked --features capture --lib -- desktop::text::tests::kerning_follows_every_character desktop::text::tests::arabic_letters_stay_joined_where_a_word_is_cut --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/upstream-native.log" || oldrc=$?
+          if [[ "$oldrc" == 0 ]]; then
+            grep -F 'test result: ok. 2 passed' "$RUNNER_TEMP/upstream-native.log"
+          else
+            grep -E 'test result: FAILED. (0 passed; 2 failed|1 passed; 1 failed)' "$RUNNER_TEMP/upstream-native.log"
+            grep -F 'arabic_letters_stay_joined_where_a_word_is_cut' "$RUNNER_TEMP/upstream-native.log"
+            grep -F 'kerning_follows_every_character' "$RUNNER_TEMP/upstream-native.log"
+          fi
+          grep 'test result:' "$RUNNER_TEMP/upstream-native.log" >> "$GITHUB_STEP_SUMMARY"
           cargo rustc --locked --lib --features capture --crate-type cdylib -- -C 'link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
           cd ../desktop
           rc=0
