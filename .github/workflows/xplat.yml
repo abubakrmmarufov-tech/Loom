@@ -1,265 +1,35 @@
-name: Check the integrated line cache and renderer with native typing and selection
+name: Run the full Linux package without expanding the test filter
 on:
   push:
     branches: [codex/verify-loom-changes]
 permissions:
   contents: read
 jobs:
-  native:
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        os: [ubuntu-24.04, macos-26-intel, windows-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-
-    timeout-minutes: 100
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_PROFILE_TEST_DEBUG: 0
-      CARGO_INCREMENTAL: '0'
-      CARGO_NET_RETRY: 5
-      PYTHONUTF8: '1'
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 36
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 14
+          ref: 870ef9425341c7331af0f4e28ee104aa4c087cd7
           persist-credentials: false
-      - name: Check source integrity and contribution rules
-        run: |
-          set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = 870ef9425341c7331af0f4e28ee104aa4c087cd7
-          cp Verification/Bidi*.py "$RUNNER_TEMP/"
-          git restore --source=HEAD^2 --worktree --staged -- .
-          git diff --exit-code HEAD^2
-          git diff --check HEAD^2~4 HEAD^2
-          if [[ "$RUNNER_OS" == Linux ]]; then scripts/unsafe-diff.sh HEAD^2~4 HEAD^2; fi
-          git diff --stat HEAD^2~4 HEAD^2
-          test "$(git rev-parse HEAD^2~4)" = 57abb29b6e1b4df1b24424e9f8e1d5b79e707aac
-          test "$(git diff HEAD^2~4 HEAD^2 -- Sources/ | grep -c '^-import AppKit')" -eq 1
-          if git diff HEAD^2~4 HEAD^2 -- Sources/ | grep -E '^\+import (AppKit|Cocoa|CoreGraphics|QuartzCore|CoreText)'; then exit 1; fi
-      - name: Install Linux desktop libraries and fonts
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install --no-install-recommends -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb xauth fonts-noto-core
-          fc-match :lang=he
-          fc-match :lang=ar
-      - name: Select Swift and Metal for macOS
-        if: runner.os == 'macOS'
-        run: |
-          sudo xcode-select --switch /Applications/Xcode_26.2.app
-          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+      - name: Verify source commit
+        run: test "$(git rev-parse HEAD)" = 870ef9425341c7331af0f4e28ee104aa4c087cd7
       - name: Import Swift signing keys
-        if: runner.os == 'Linux'
         run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
       - uses: swift-actions/setup-swift@v3
-        if: runner.os == 'Linux'
         with:
           swift-version: '6.2.3'
-      - uses: compnerd/gha-setup-swift@main
-        if: runner.os == 'Windows'
-        with:
-          swift-version: swift-6.2.3-release
-          swift-build: 6.2.3-RELEASE
-      - name: Identify the native toolchain
-        run: |
-          rustc --version
-          cargo --version
-          echo "toolchain=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@v4
-        id: rust
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            Devkit/gpui/target/debug
-          key: bidi-test-v2-${{ runner.os }}-${{ env.toolchain }}-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
-      - name: Test the shared shaper and visual run geometry
-        id: shaper
-        working-directory: Devkit/gpui
-        run: |
-          set -eo pipefail
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          display=()
-          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
-          filters=(desktop::text:: desktop::direction::)
-          if [[ "$RUNNER_OS" == Linux ]]; then filters=(); fi
-          "${display[@]}" cargo test --locked --features capture --lib -- "${filters[@]}" --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/new.log"
-          grep -F "a_change_inside_the_joining_context_redraws_the_previous_line" "$RUNNER_TEMP/new.log"
-          grep -F "a_mark_painted_first_does_not_set_the_edge_of_a_cut" "$RUNNER_TEMP/new.log"
-          grep -E "test result: ok\. [1-9][0-9]+ passed;" "$RUNNER_TEMP/new.log"
-      - name: Report native glyph positions if one of the two cut tests fails
-        if: failure() && runner.os == 'macOS' && steps.shaper.outcome == 'failure'
-        working-directory: Devkit/gpui
-        run: |
-          set -eu
-          grep -F "arabic_" "$RUNNER_TEMP/new.log" | grep -E 'FAILED|panicked' || exit 0
-          trap 'git restore --source=HEAD^2 --worktree -- src/desktop/text.rs' EXIT
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("src/desktop/text.rs")
-          s=p.read_text()
-          i=s.index("    places.push(f32::from(layout.width));")
-          s=s[:i]+'''    let raw: Vec<_> = layout.runs.iter().flat_map(|r| r.glyphs.iter().map(|g| (g.index, f32::from(g.position.x), f32::from(g.position.y)))).collect();
-              eprintln!("TRACE {text:?} keep={range:?} width={:?} raw={raw:?} pen={places:?}",layout.width);
-          '''+s[i:]
-          p.write_text(s)
-          PY
-          cargo test --locked --features capture --lib -- desktop::text::tests::arabic_ --nocapture --test-threads=1
-      - name: Build the matching GPUI library
-        id: lib
-        if: (success() || failure()) && steps.shaper.outcome == 'success'
-        working-directory: Devkit/gpui
-        run: |
-          set -eo pipefail
-          case "$RUNNER_OS" in
-            macOS) link=(-- -C 'link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib') ;;
-            Windows) link=() ;;
-            *) link=(-- -C 'link-arg=-Wl,-soname,libloom_gpui.so') ;;
-          esac
-          cargo rustc --locked --lib --features capture --crate-type cdylib "${link[@]}"
-          library="$PWD/target/debug"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            cp "$library/loom_gpui.dll.lib" "$library/loom_gpui.lib"
-            library=$(cygpath -m "$library")
-            echo "$library" >> "$GITHUB_PATH"
-          else
-            echo "LD_LIBRARY_PATH=$library:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-            echo "DYLD_LIBRARY_PATH=$library:${DYLD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-          fi
-          echo "LOOM_HOST_LIBRARY=$library" >> "$GITHUB_ENV"
-      - name: Exercise desktop Swift and check all gesture failures against upstream
-        if: (success() || failure()) && steps.lib.outcome == 'success'
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          case "$RUNNER_OS" in
-            Linux) xvfb-run -a swift test ;;
-            Windows) MSYS2_ARG_CONV_EXCL=/STACK: swift test -Xlinker /STACK:8388608 ;;
-            macOS)
-              status=0
-              swift test > "$RUNNER_TEMP/all-swift.log" 2>&1 || status=$?
-              cat "$RUNNER_TEMP/all-swift.log"
-              test "$status" -le 1
-              grep -E 'Executed [5-9][0-9][0-9] tests, with .*0 unexpected' "$RUNNER_TEMP/all-swift.log"
-              if [[ $status -eq 1 ]]; then
-                grep -E ': error: .*([.]GlideTests |[.]SwipeTests )' "$RUNNER_TEMP/all-swift.log"
-                if grep -F ': error: ' "$RUNNER_TEMP/all-swift.log" | grep -vE ':(.*) (testALiftStartsTheNextGestureOnItsOwnAxis|testOnSwipeRunsOnceWhenTheFingersLift|testOnSwipeDragReportsItsPhases)\]'; then exit 1; fi
-              fi
-              ;;
-          esac 2>&1 | tee "$RUNNER_TEMP/swift.log"
-          grep -F 'FieldDirectionTests' "$RUNNER_TEMP/swift.log"
-          grep -E 'testHiddenTextAndAnEmptyFieldReadFromTheLeft.*passed' "$RUNNER_TEMP/swift.log"
-          grep -E 'testOnlyARestoredStateReturnsToItsSideOfASeam.*passed' "$RUNNER_TEMP/swift.log"
-          grep -E 'testDeletionHomeAndEndStayLogical.*passed' "$RUNNER_TEMP/swift.log"
-          grep -E 'testTheInputMethodStaysInPlaceWhileThePromptSlides.*passed' "$RUNNER_TEMP/swift.log"
-          grep -E 'testMixedLinesAgreeWithTheirBytesWhereverTheFlowBreaksOrCutsThem.*passed' "$RUNNER_TEMP/swift.log"
-          grep -E 'testAnImageBesideTheEllipsisKeepsItsWidthAndAHiddenOneHasNone.*passed' "$RUNNER_TEMP/swift.log"
-          grep -E 'testAPointOnTheEllipsisBelongsToTheLastShownCharacter.*passed' "$RUNNER_TEMP/swift.log"
-          grep -E 'testExternalReplacementBringsTheCaretBackIntoView.*passed' "$RUNNER_TEMP/swift.log"
-          grep -E 'testFieldEmptiedByItsDocumentShowsItsStart.*passed' "$RUNNER_TEMP/swift.log"
-          grep -F 'TextRunsTests' "$RUNNER_TEMP/swift.log"
-          grep -E 'testFocusOnlyVisitsTheSelectedPagerPage.*passed' "$RUNNER_TEMP/swift.log"
-          grep -E 'testADragReportsItsMovesAndOneEndAndNeverTaps.*passed' "$RUNNER_TEMP/swift.log"
-      - name: Replay IME and text selection
-        if: (success() || failure()) && steps.lib.outcome == 'success'
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          py=python3
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            bin=$(cygpath -u "$bin" | tr -d '\r')
-            py=python
-          fi
-          if [[ ! -e "$bin/LoomDesktop" && ! -e "$bin/LoomDesktop.exe" ]]; then swift build --product LoomDesktop; fi
-          cp -R demo fixtures "$bin/"
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          ime=0
-          "$py" Tests/ime/check.py replay "$bin" || ime=$?
-          "$py" Tests/selection/check.py "$bin"
-          test "$ime" -eq 0
-      - name: Run independent keyboard and screenshot verification
-        if: (success() || failure()) && runner.os == 'Linux' && steps.lib.outcome == 'success'
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          test -f "$bin/LoomDesktop" || swift build --product LoomDesktop
-          if [[ ! -f "$bin/demo/input.loom" ]]; then cp -R demo fixtures "$bin/"; fi
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          sha256sum "$RUNNER_TEMP/BidiReplay.py"
-          python3 "$RUNNER_TEMP/BidiReplay.py" "$bin" 2>&1 | tee "$RUNNER_TEMP/replay.log"
-          grep -E '^[0-9]+ of [0-9]+ checks passed, [1-9][0-9]+ replays' "$RUNNER_TEMP/replay.log"
-      - name: Stress mixed scripts, diacritics, selection and editing shortcuts
-        if: (success() || failure()) && runner.os == 'Linux' && steps.lib.outcome == 'success'
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          test -f "$bin/LoomDesktop" || swift build --product LoomDesktop
-          if [[ ! -f "$bin/demo/input.loom" ]]; then cp -R demo fixtures "$bin/"; fi
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          sha256sum "$RUNNER_TEMP/BidiStress.py"
-          python3 "$RUNNER_TEMP/BidiStress.py" "$bin" 2>&1 | tee "$RUNNER_TEMP/stress.log"
-          grep -E '^[0-9]+ of [0-9]+ checks passed, [1-9][0-9]+ replays' "$RUNNER_TEMP/stress.log"
-      - name: Check IME seams and undo with independent replay oracles
-        if: (success() || failure()) && runner.os == 'Linux' && steps.lib.outcome == 'success'
-        working-directory: Devkit/desktop
-        run: |
-          set -eo pipefail
-          bin=$(swift build --show-bin-path)
-          test -f "$bin/LoomDesktop" || swift build --product LoomDesktop
-          if [[ ! -f "$bin/demo/input.loom" ]]; then cp -R demo fixtures "$bin/"; fi
-          if [[ -d assets ]]; then cp -R assets "$bin/"; fi
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          sha256sum "$RUNNER_TEMP/BidiAdversarial.py"
-          python3 "$RUNNER_TEMP/BidiAdversarial.py" "$bin" 2>&1 | tee "$RUNNER_TEMP/adversarial.log"
-          grep -E '^[0-9]+ of [0-9]+ checks passed, [1-9][0-9]+ replays' "$RUNNER_TEMP/adversarial.log"
-      - name: Compare every Mac desktop failure and the three trackpad gestures on the unmodified parent
-        if: (success() || failure()) && runner.os == 'macOS' && steps.lib.outcome == 'success'
+      - name: Build portable targets and run every test without a command-line list
         shell: bash
         run: |
           set -euo pipefail
-          names='testALiftStartsTheNextGestureOnItsOwnAxis|testOnSwipeRunsOnceWhenTheFingersLift|testOnSwipeDragReportsItsPhases'
-          grep -E "Test Case .*($names).* (passed|failed)" "$RUNNER_TEMP/swift.log"
-          git restore --source=HEAD^2~4 --worktree --staged -- .
-          git diff --exit-code HEAD^2~4
-          cd Devkit/gpui
-          oldrc=0
-          cargo test --locked --features capture --lib -- desktop::text::tests::kerning_follows_every_character desktop::text::tests::arabic_letters_stay_joined_where_a_word_is_cut --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/upstream-native.log" || oldrc=$?
-          if [[ "$oldrc" == 0 ]]; then
-            grep -F 'test result: ok. 2 passed' "$RUNNER_TEMP/upstream-native.log"
-          else
-            grep -E 'test result: FAILED. (0 passed; 2 failed|1 passed; 1 failed)' "$RUNNER_TEMP/upstream-native.log"
-            grep -F 'arabic_letters_stay_joined_where_a_word_is_cut' "$RUNNER_TEMP/upstream-native.log"
-            grep -F 'kerning_follows_every_character' "$RUNNER_TEMP/upstream-native.log"
-          fi
-          grep 'test result:' "$RUNNER_TEMP/upstream-native.log" >> "$GITHUB_STEP_SUMMARY"
-          cargo rustc --locked --lib --features capture --crate-type cdylib -- -C 'link-arg=-Wl,-install_name,@rpath/libloom_gpui.dylib'
-          cd ../desktop
-          rc=0
-          swift test --filter "$names" 2>&1 | tee "$RUNNER_TEMP/upstream.log" || rc=$?
-          test "$rc" -le 1
-          grep -E 'Executed 3 tests, with .*0 unexpected' "$RUNNER_TEMP/upstream.log"
-          for f in upstream swift; do
-            grep -F ': error: ' "$RUNNER_TEMP/$f.log" | sed 's/^.*: error: //' | LC_ALL=C sort > "$RUNNER_TEMP/$f-gestures" || test ! -s "$RUNNER_TEMP/$f-gestures"
+          swift --version
+          for target in LoomGeometry LoomCore LoomCompiler LoomCoreAnimation; do
+            swift build --target "$target"
           done
-          diff -u "$RUNNER_TEMP/upstream-gestures" "$RUNNER_TEMP/swift-gestures"
-          grep -E 'Executed [5-9][0-9][0-9] tests, with ' "$RUNNER_TEMP/swift.log" | tail -1 >> "$GITHUB_STEP_SUMMARY"
-          echo 'Identical assertion list on the unmodified source for the selected gesture tests.' >> "$GITHUB_STEP_SUMMARY"
-          cat "$RUNNER_TEMP/swift-gestures" >> "$GITHUB_STEP_SUMMARY"
-      - name: Check the Android Rust crate only
-        if: (success() || failure()) && runner.os == 'Linux' && steps.lib.outcome == 'success'
-        run: |
-          set -eo pipefail
-          rustup target add x86_64-linux-android
-          cd Devkit/android
-          cargo check --locked --lib --tests --target x86_64-linux-android
+          swift test 2>&1 | tee "$RUNNER_TEMP/all.log"
+          for suite in LoomTextEditTests SpanBufferTests TextServicePolicyTests Loom3DPhysicsTests; do
+            grep -m1 -F "$suite" "$RUNNER_TEMP/all.log"
+          done
+          grep -E 'Executed [0-9]{4,} tests.*0 failures' "$RUNNER_TEMP/all.log" | tail -1 >> "$GITHUB_STEP_SUMMARY"
