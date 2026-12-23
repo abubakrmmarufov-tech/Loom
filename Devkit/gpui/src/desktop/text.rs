@@ -333,7 +333,10 @@ impl Shaper<'_> {
         let ascent = f32::from(self.system.ascent(id, px(base.size)));
         let descent = f32::from(self.system.descent(id, px(base.size))).abs();
         let lines = rows.iter().enumerate().map(|(i, row)| {
-            let same = known.and_then(|b| b.lines.get(i)).filter(|l| l.row == *row && row.range.end < kept);
+            let end = row.range.end;
+            let same = known.and_then(|b| b.lines.get(i)).filter(|l| {
+                l.row == *row && end < kept && end + self.context_after(end).len() < kept
+            });
             same.cloned().unwrap_or_else(|| Rc::new(self.line(row, base)))
         });
         Block { lines: lines.collect(), source: None, ascent, descent }
@@ -1061,6 +1064,26 @@ mod tests {
             known = Some(block);
         }
         assert!(kept > 1000, "{kept}");
+    }
+
+    #[test]
+    fn a_change_inside_the_joining_context_redraws_the_previous_line() {
+        let system = system();
+        let base = style(400., 0.);
+        let build = |text: &str, known: Option<&Block>| {
+            let spans = [Span { range: 0..text.len(), style: base.clone() }];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let cut = "one عل".len();
+            let rows = [0..3, 4..cut, cut..text.len()].map(|range| Row { range, cut: None });
+            let mut block = shaper.block(&rows, &base, known);
+            block.source = Some(Source { text: text.into(), spans: spans.into(), base: base.clone() });
+            block
+        };
+        let old = build("one عليكم", None);
+        let updated = build("one علي ", Some(&old));
+        assert!(Rc::ptr_eq(&updated.lines[0], &old.lines[0]));
+        assert!(!Rc::ptr_eq(&updated.lines[1], &old.lines[1]));
+        assert_eq!(shown(&updated), shown(&build("one علي ", None)));
     }
 
     #[test]
