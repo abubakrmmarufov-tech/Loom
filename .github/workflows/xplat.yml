@@ -31,7 +31,7 @@ jobs:
       - name: Check source integrity and contribution rules
         run: |
           set -eo pipefail
-          test "$(git rev-parse HEAD^2)" = a4889d775db5f0444df690fbc40936d056634bd1
+          test "$(git rev-parse HEAD^2)" = 870ef9425341c7331af0f4e28ee104aa4c087cd7
           cp Verification/Bidi*.py "$RUNNER_TEMP/"
           git restore --source=HEAD^2 --worktree --staged -- .
           git diff --exit-code HEAD^2
@@ -92,6 +92,24 @@ jobs:
           grep -F "a_change_inside_the_joining_context_redraws_the_previous_line" "$RUNNER_TEMP/new.log"
           grep -F "a_mark_painted_first_does_not_set_the_edge_of_a_cut" "$RUNNER_TEMP/new.log"
           grep -E "test result: ok\. [1-9][0-9]+ passed;" "$RUNNER_TEMP/new.log"
+      - name: Report native glyph positions if one of the two cut tests fails
+        if: failure() && runner.os == 'macOS' && steps.shaper.outcome == 'failure'
+        working-directory: Devkit/gpui
+        run: |
+          set -eu
+          grep -F "arabic_" "$RUNNER_TEMP/new.log" | grep -E 'FAILED|panicked' || exit 0
+          trap 'git restore --source=HEAD^2 --worktree -- src/desktop/text.rs' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("src/desktop/text.rs")
+          s=p.read_text()
+          i=s.index("    places.push(f32::from(layout.width));")
+          s=s[:i]+'''    let raw: Vec<_> = layout.runs.iter().flat_map(|r| r.glyphs.iter().map(|g| (g.index, f32::from(g.position.x), f32::from(g.position.y)))).collect();
+              eprintln!("TRACE {text:?} keep={range:?} width={:?} raw={raw:?} pen={places:?}",layout.width);
+          '''+s[i:]
+          p.write_text(s)
+          PY
+          cargo test --locked --features capture --lib -- desktop::text::tests::arabic_ --nocapture --test-threads=1
       - name: Build the matching GPUI library
         id: lib
         if: (success() || failure()) && steps.shaper.outcome == 'success'
