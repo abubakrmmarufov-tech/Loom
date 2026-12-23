@@ -5,19 +5,20 @@ public struct LoomTextEdits {
     public let ranges: [NSRange?]
     fileprivate let units: [UInt16]
 
+    static func scalarStart(_ index: Int, in source: [UInt16]) -> Int {
+        guard index > 0, index < source.count, UTF16.isTrailSurrogate(source[index]),
+              UTF16.isLeadSurrogate(source[index - 1]) else { return index }
+        return index - 1
+    }
+
     public init?(_ text: String, marks: [(range: NSRange, replacement: String?)]) {
         guard text.utf8.count <= VM.stringLimit, marks.count <= VM.collectionLimit else { return nil }
         let source = Array(text.utf16)
-        func boundary(_ index: Int) -> Int {
-            guard index > 0, index < source.count, UTF16.isTrailSurrogate(source[index]),
-                  UTF16.isLeadSurrogate(source[index - 1]) else { return index }
-            return index - 1
-        }
         var mapped = marks.map { mark -> NSRange? in
             let r = mark.range
             guard r.location >= 0, r.location <= source.count, r.length >= 0 else { return nil }
-            let start = boundary(r.location)
-            let end = boundary(r.location + min(r.length, source.count - r.location))
+            let start = Self.scalarStart(r.location, in: source)
+            let end = Self.scalarStart(r.location + min(r.length, source.count - r.location), in: source)
             guard start < end || (r.length == 0 && mark.replacement != nil) else { return nil }
             return NSRange(location: start, length: end - start)
         }
