@@ -11,6 +11,7 @@ STEP = re.compile(r"LoomDesktop: step (.+)$")
 WAYLAND = re.compile(r"set_cursor_rectangle\((-?\d+), (-?\d+), (-?\d+), (-?\d+)\)")
 WINDOWS = re.compile(r"LoomDesktop: native caret (-?\d+) (-?\d+) (-?\d+) (-?\d+)$")
 
+WORD = "alt" if sys.platform == "darwin" else "ctrl"
 
 REPLAYS = {
     "commit": (["--type", "ab", "--key", "left", "--preedit", "に@1,1", "--preedit", "日本@0,2", "--commit", "日本"], '"a日本b"', 3, 3, 3),
@@ -22,6 +23,11 @@ REPLAYS = {
     "emoji": (["--commit", "👨‍👩‍👧", "--commit", "😀", "--key", "backspace", "--key", "left", "--key", "right"], '"👨‍👩‍👧"', 8, 8, 3),
     "selection": (["--commit", "abc", "--key", "shift-left", "--preedit", "に", "--commit", "二"], '"ab二"', 3, 3, 2),
     "preedit-caret": (["--commit", "東京", "--preedit", "にほん@1,1"], '"東京にほん"', 3, 3, 1),
+    "hebrew arrows": (["--commit", "שלום", "--key", "right", "--key", "shift-right"], '"שלום"', 3, 2, 1),
+    "mixed arrows": (["--commit", "abשלgh", "--key", "home", *["--key", "right"] * 4], '"abשלgh"', 2, 2, 1),
+    "hebrew word arrows": (["--commit", "שלום עולם", "--key", "home", "--key", f"{WORD}-left"], '"שלום עולם"', 4, 4, 1),
+    "hebrew word selection": (["--commit", "שלום עולם", "--key", "home", *["--key", f"{WORD}-shift-left"] * 2], '"שלום עולם"', 0, 9, 1),
+    "mixed word arrows": (["--commit", "ab שלום gh", "--key", "home", *["--key", f"{WORD}-right"] * 2], '"ab שלום gh"', 7, 7, 1),
 }
 
 ROWS = "abcd\nabcd\nabcd"
@@ -35,6 +41,8 @@ LINES = {
     "extend": (ROWS, ["shift-up", "shift-home"], 14, 5),
     "document": (ROWS, ["START"], 0, 0),
     "page": ("\n".join(["abcd"] * 12), ["pageup"], 34, 34),
+    "opposite paragraphs right": ("abc\nשלום", ["START", *["right"] * 12], 4, 4),
+    "opposite paragraphs left": ("abc\nשלום", ["left"] * 12, 0, 0),
 }
 
 if sys.platform == "win32":
@@ -140,6 +148,10 @@ def replay(app):
         same = cold.group(2, 3, 4, 7) == warm.group(2, 3, 4, 7)
         failed |= not same
         print("same" if same else "DIFFERENT", "caret after retyping equivalent text")
+        ending, opening = [float(match[7]) for match in draw([*start, "--commit", "שלום", "--key", "home"], 1)][-2:]
+        placed = opening > ending + 10
+        failed |= not placed
+        print("same" if placed else "DIFFERENT", "hebrew text starts at its right edge", ending, opening)
         note = ["--click", "200,175", "--commit"]
         start = "cmd-up" if sys.platform == "darwin" else "ctrl-home"
         for name, (text, keys, anchor, caret_at) in LINES.items():
@@ -168,7 +180,7 @@ def replay(app):
             for keys in ([], ["up"] * 11, ["up"] * 11 + ["down"] * 7):
                 draw([*note, "\n".join(["abcd"] * 12), *(v for key in keys for v in ("--key", key))], scale)
                 failed |= caret(trace, image, scale)
-            for steps in (["--click", "200,133", "--commit", "東京", "--preedit", "にほん@1,1"],
+            for steps in (["--click", "200,133", "--commit", "東京", "--preedit", "にほん@1,1", "--wait", "1"],
                           ["--click", "200,175", "--commit", "one", "--key", "enter", "--preedit", "に"]):
                 draw(steps, scale)
                 failed |= caret(trace, image, scale)

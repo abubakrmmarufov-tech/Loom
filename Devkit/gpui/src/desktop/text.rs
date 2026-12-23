@@ -1,10 +1,11 @@
+use super::direction::{self, Stretch, joined, right_to_left};
 use gpui::{
     Bounds, Font, FontFeatures, FontStyle, FontWeight, Hsla, LineLayout, Pixels, ShapedGlyph, ShapedRun, SharedString,
     TextRun, UnderlineStyle, StrikethroughStyle, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
-use std::{borrow::Cow, cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::{OnceCell, RefCell}, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -34,6 +35,7 @@ struct Segment {
     text: SharedString,
     layout: Option<Arc<LineLayout>>,
     styles: Vec<(usize, Style)>,
+    bidi: Option<OnceCell<Vec<Stretch>>>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -46,6 +48,7 @@ struct Line {
     row: Row,
     width: f32,
     segments: Vec<Segment>,
+    runs: OnceCell<Vec<Stretch>>,
 }
 
 struct Source {
@@ -119,10 +122,6 @@ fn is_mark(c: char) -> bool {
     matches!(c as u32, 0x610..=0x61a | 0x64b..=0x65f | 0x670 | 0x6d6..=0x6ed | 0x8d3..=0x8ff)
 }
 
-fn right_to_left(text: &str) -> bool {
-    text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfefc))
-}
-
 struct Shaper<'a> {
     system: &'a WindowTextSystem,
     text: &'a str,
@@ -155,7 +154,7 @@ impl Shaper<'_> {
             let start = self.spans[i].range.start.max(range.start);
             let mut end = self.spans[i].range.end.min(range.end);
             if let Some(width) = first.attachment {
-                segments.push(Segment { x, width, start, len: end - start, text: SharedString::default(), layout: None, styles: vec![] });
+                segments.push(Segment { x, width, start, len: end - start, text: SharedString::default(), layout: None, styles: vec![], bidi: None });
                 x += width;
                 i += 1;
                 continue;
@@ -181,7 +180,7 @@ impl Shaper<'_> {
             x += segment.width;
             segments.push(segment);
         }
-        Line { row: Row { range, cut: None }, width: x, segments }
+        Line { row: Row { range, cut: None }, width: x, segments, runs: OnceCell::new() }
     }
 
     fn cuts_word(&self, index: usize) -> bool {
@@ -259,7 +258,11 @@ impl Shaper<'_> {
             let mut line = self.shape(row.range.clone());
             let ink = self.trimmed(row.range.clone());
             if ink != row.range {
-                line.width = self.shape(ink).width;
+                let words = self.shape(ink);
+                line.width = words.width;
+                if self.text[row.range.end..].starts_with(|c: char| c != '\n') {
+                    line.hang(&words);
+                }
             }
             return line;
         };
@@ -355,7 +358,8 @@ fn placed(x: f32, text: &str, start: usize, mut layout: Arc<LineLayout>, styles:
     if styles[0].1.kern != 0. {
         layout = Arc::new(spaced(&layout, px(styles[0].1.kern)));
     }
-    Segment { x, width: layout.width.into(), start, len: text.len(), text: SharedString::from(text), layout: Some(layout), styles }
+    let bidi = right_to_left(text).then(OnceCell::new);
+    Segment { x, width: layout.width.into(), start, len: text.len(), text: SharedString::from(text), layout: Some(layout), styles, bidi }
 }
 
 fn within(layout: &LineLayout, range: Range<usize>) -> LineLayout {
@@ -408,6 +412,16 @@ fn changes_inside_glyphs(layout: &LineLayout, styles: &[(usize, Style)]) -> Vec<
 }
 
 impl Line {
+    fn hang(&mut self, words: &Line) {
+        let Some(shown) = words.segments.last() else { return };
+        let at = words.segments.len() - 1;
+        let Some(whole) = self.segments.get(at).filter(|s| s.bidi.is_some()) else { return };
+        let (Some(from), Some(to)) = (whole.ink(shown.len), shown.ink(shown.len)) else { return };
+        for segment in &mut self.segments[at..] {
+            segment.x += to - from;
+        }
+    }
+
     fn glyphs(&self) -> Vec<(usize, f32)> {
         let mut advances = vec![];
         for s in &self.segments {
@@ -430,12 +444,12 @@ impl Line {
             if index >= s.start + s.len {
                 continue;
             }
-            if index <= s.start {
+            if index <= s.start && s.bidi.is_none() {
                 return s.x;
             }
-            return s.x + s.offset(index - s.start);
+            return s.x + s.offset(index.saturating_sub(s.start));
         }
-        self.segments.last().map_or(0., |s| s.x + s.width)
+        self.segments.last().map_or(0., |s| s.x + s.cells().map_or(s.width, |cells| direction::offset(cells, s.len)))
     }
 
     fn index(&self, x: f32) -> usize {
@@ -445,11 +459,43 @@ impl Line {
                 let Some(layout) = &s.layout else {
                     return if local * 2. < s.width { s.start } else { s.start + s.len };
                 };
+                if let Some(cells) = s.cells() {
+                    return s.start + direction::nearest(cells, local);
+                }
                 let index = layout.index_for_x(px(local)).and_then(|glyph| s.ligature(glyph + 1)).map(|ligature| ligature.index(local));
                 return s.start + index.unwrap_or_else(|| layout.closest_index_for_x(px(local))).min(s.len);
             }
         }
-        self.row.range.end
+        let last = self.segments.last().and_then(|s| Some((s, direction::nearest(s.cells()?, x - s.x))));
+        last.filter(|(s, at)| *at < s.len).map_or(self.row.range.end, |(s, at)| s.start + at)
+    }
+
+    fn runs(&self) -> &[Stretch] {
+        self.runs.get_or_init(|| {
+            let row = &self.row.range;
+            if self.row.cut.is_none() && self.segments.iter().all(|s| s.bidi.is_none()) {
+                return vec![Stretch { range: row.clone(), left: self.x(row.start), right: self.x(row.end), rtl: false }];
+            }
+            let mut stretches = vec![];
+            let mut start = row.start;
+            for (i, s) in self.segments.iter().enumerate() {
+                let end = if s.len > 0 { s.start + s.len } else { self.segments.get(i + 1).map_or(row.end, |next| next.start) };
+                match s.cells() {
+                    Some(cells) => stretches.extend(joined(cells).map(|run| run.shifted(s.start, s.x))),
+                    None => stretches.push(Stretch { range: start..end.max(start), left: s.x, right: s.x + s.width, rtl: false }),
+                }
+                start = end;
+            }
+            let hidden = stretches.last().filter(|last| last.range.end < row.end).map(|last| {
+                let edge = last.edge(true);
+                Stretch { range: last.range.end..row.end, left: edge, right: edge, rtl: last.rtl }
+            });
+            stretches.extend(hidden);
+            let is_cut = |at: usize| self.row.cut.as_ref().is_some_and(|cut| at == cut.start || at == cut.end);
+            let mut runs: Vec<Stretch> = stretches.chunk_by(|_, next| !is_cut(next.range.start)).flat_map(joined).collect();
+            runs.sort_by(|a, b| a.left.total_cmp(&b.left).then(a.right.total_cmp(&b.right)));
+            runs
+        })
     }
 }
 
@@ -475,8 +521,16 @@ impl Ligature {
 }
 
 impl Segment {
+    fn ink(&self, len: usize) -> Option<f32> {
+        let glyphs = self.layout.as_ref()?.runs.iter().flat_map(|r| r.glyphs.iter());
+        glyphs.filter(|g| g.index < len).map(|g| f32::from(g.position.x)).reduce(f32::min)
+    }
+
     fn offset(&self, index: usize) -> f32 {
         let Some(layout) = &self.layout else { return 0. };
+        if let Some(cells) = self.cells() {
+            return direction::offset(cells, index);
+        }
         self.ligature(index).map_or_else(|| layout.x_for_index(index).into(), |ligature| ligature.x(index))
     }
 
@@ -494,6 +548,20 @@ impl Segment {
         (letters.len() > 2 && left < right).then_some(Ligature { letters, left, right })
     }
 
+    fn cells(&self) -> Option<&[Stretch]> {
+        let (bidi, layout) = (self.bidi.as_ref()?, self.layout.as_ref()?);
+        Some(bidi.get_or_init(|| direction::cells(&clean_line(&self.text), layout)))
+    }
+
+    fn each_span(&self, range: Range<usize>, mut visit: impl FnMut(f32, f32)) {
+        if let Some(cells) = self.cells() {
+            return direction::spans(cells, range).into_iter().for_each(|(a, b)| visit(a, b));
+        }
+        let end = if range.end >= self.len.max(1) { self.width } else { self.offset(range.end) };
+        let start = self.offset(range.start);
+        visit(start.min(end), start.max(end));
+    }
+
     fn style(&self, index: usize) -> &Style {
         let i = self.styles.partition_point(|(end, _)| *end <= index).min(self.styles.len() - 1);
         &self.styles[i].1
@@ -507,25 +575,29 @@ impl Block {
             let Some(layout) = &s.layout else { continue };
             let mut from = 0;
             for (end, style) in &s.styles {
-                let (a, b) = (s.offset(from), if *end >= s.len.max(1) { s.width } else { s.offset(*end) });
-                from = *end;
-                let left = px(x + (s.x + a.min(b)) * scale);
-                let width = px((b - a).abs() * scale);
-                let color = ink.unwrap_or(style.color).opacity(opacity);
-                if style.background.a > 0. {
-                    let top = baseline - self.ascent * scale;
-                    let bounds = Bounds::new(point(left, px(top)), size(width, px((self.ascent + self.descent) * scale)));
-                    window.paint_quad(fill(bounds, style.background.opacity(opacity)).corner_radii(px(4. * scale)));
+                let range = std::mem::replace(&mut from, *end)..*end;
+                if style.background.a <= 0. && !style.underline && !style.strike {
+                    continue;
                 }
-                let thickness = px((style.size * scale / 14.).max(1.));
-                if style.underline {
-                    let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
-                    window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
-                }
-                if style.strike {
-                    let line = StrikethroughStyle { thickness, color: Some(color) };
-                    window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
-                }
+                s.each_span(range, |a, b| {
+                    let left = px(x + (s.x + a) * scale);
+                    let width = px((b - a) * scale);
+                    let color = ink.unwrap_or(style.color).opacity(opacity);
+                    if style.background.a > 0. {
+                        let top = baseline - self.ascent * scale;
+                        let bounds = Bounds::new(point(left, px(top)), size(width, px((self.ascent + self.descent) * scale)));
+                        window.paint_quad(fill(bounds, style.background.opacity(opacity)).corner_radii(px(4. * scale)));
+                    }
+                    let thickness = px((style.size * scale / 14.).max(1.));
+                    if style.underline {
+                        let line = UnderlineStyle { thickness, color: Some(color), wavy: false };
+                        window.paint_underline(point(left, px(baseline + style.size * scale * 0.12)), width, &line);
+                    }
+                    if style.strike {
+                        let line = StrikethroughStyle { thickness, color: Some(color) };
+                        window.paint_strikethrough(point(left, px(baseline - style.size * scale * 0.28)), width, &line);
+                    }
+                });
             }
             for run in &layout.runs {
                 for glyph in run.glyphs.iter() {
@@ -775,10 +847,39 @@ pub fn loom_text_byte(id: u32, line: u32, x: f32) -> u32 {
     read_line(id, line, |l| l.index(finite(x)) as u32)
 }
 
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoomTextRun {
+    start: u32,
+    end: u32,
+    left: f32,
+    right: f32,
+    rtl: bool,
+}
+
+#[ffi_export]
+pub fn loom_text_runs(id: u32, line: u32) -> u32 {
+    read_line(id, line, |l| l.runs().len() as u32)
+}
+
+#[ffi_export]
+pub fn loom_text_run(id: u32, line: u32, index: u32) -> LoomTextRun {
+    read_line(id, line, |l| {
+        l.runs().get(index as usize).map_or_else(LoomTextRun::default, |run| LoomTextRun {
+            start: run.range.start as u32,
+            end: run.range.end as u32,
+            left: run.left,
+            right: run.right,
+            rtl: run.rtl,
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, TestDispatcher};
+    use gpui::{FontId, GlyphId, TestAppContext, TestDispatcher};
 
     fn system() -> Rc<WindowTextSystem> {
         let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
@@ -1042,6 +1143,481 @@ mod tests {
         assert_eq!(first_letter(&spaced), first_letter(&accented));
         let ligature = line(c"fix", 4.);
         assert!(ligature.x(0) < ligature.x(1) && ligature.x(1) < ligature.x(2));
+    }
+
+    fn shaped(system: &WindowTextSystem, text: &str, kern: f32) -> Line {
+        let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
+        Shaper { system, text, spans: &spans }.shape(0..text.len())
+    }
+
+    fn extent(system: &WindowTextSystem, text: &str) -> f32 {
+        shaped(system, text, 0.).width
+    }
+
+    fn graphemes(text: &str) -> Vec<usize> {
+        GraphemeClusterSegmenter::new().segment_str(text).collect()
+    }
+
+    fn directions(line: &Line) -> Vec<(Range<usize>, bool)> {
+        line.runs().iter().map(|run| (run.range.clone(), run.rtl)).collect()
+    }
+
+    fn assert_near(actual: f32, expected: f32, what: &str) {
+        assert!((actual - expected).abs() <= 1., "{what}: {actual} is not near {expected}");
+    }
+
+    #[test]
+    fn hebrew_carets_stand_before_the_text_that_follows_them() {
+        let system = system();
+        for text in ["שלום", "ש", "שָׁלוֹם", "שלום עולם"] {
+            let line = shaped(&system, text, 0.);
+            assert_eq!(directions(&line), [(0..text.len(), true)], "{text}");
+            for index in graphemes(text) {
+                let before = if index == 0 { 0. } else { extent(&system, &text[..index]) };
+                assert_near(line.x(index), line.width - before, &format!("{text} byte {index}"));
+                assert_eq!(line.index(line.x(index)), index, "{text}");
+            }
+            assert_eq!([-10., 0.1, line.width - 0.1, line.width + 10.].map(|x| line.index(x)), [text.len(), text.len(), 0, 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn marks_leave_every_caret_where_the_bare_letters_have_it() {
+        let system = system();
+        for (marked, bare) in [("שָׁלוֹם", "שלום"), ("מִצְוָה", "מצוה"), ("בְּרֵאשִׁית", "בראשית")] {
+            let (line, plain) = (shaped(&system, marked, 0.), shaped(&system, bare, 0.));
+            let (letters, expected) = (graphemes(marked), graphemes(bare));
+            assert_eq!(letters.len(), expected.len(), "{marked}");
+            for (index, at) in letters.into_iter().zip(expected) {
+                let (found, wanted) = (line.width - line.x(index), plain.width - plain.x(at));
+                assert!((found - wanted).abs() < 0.5, "{marked} byte {index}: {found} is not {wanted}");
+            }
+        }
+    }
+
+    #[test]
+    fn direction_signs_leave_every_caret_where_the_bare_text_has_it() {
+        let system = system();
+        for (signed, bare) in [("שלום\u{200f}", "שלום"), ("\u{200f}שלום", "שלום"), ("שלום\u{200f} עולם", "שלום עולם")] {
+            let (line, plain) = (shaped(&system, signed, 0.), shaped(&system, bare, 0.));
+            assert_near(line.width, plain.width, "width");
+            for index in graphemes(signed) {
+                let at = signed[..index].replace('\u{200f}', "").len();
+                assert_near(line.x(index), plain.x(at), &format!("{signed:?} byte {index}"));
+            }
+        }
+    }
+
+    #[test]
+    fn arabic_carets_never_move_right_as_the_offset_grows() {
+        let system = system();
+        for text in ["سلام", "مَرْحَبًا", "لا إله", "مرحبا بالعالم"] {
+            let line = shaped(&system, text, 0.);
+            let places: Vec<f32> = graphemes(text).into_iter().map(|index| line.x(index)).collect();
+            assert_eq!(directions(&line), [(0..text.len(), true)], "{text}");
+            assert_near(places[0], line.width, text);
+            assert_near(places[places.len() - 1], 0., text);
+            assert!(places.windows(2).all(|pair| pair[1] <= pair[0] + 0.01), "{text}: {places:?}");
+            for &x in &places {
+                assert_near(line.x(line.index(x)), x, text);
+            }
+            assert_eq!([line.index(-10.), line.index(line.width + 10.)], [text.len(), 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn moving_a_highlight_preserves_mixed_carets_and_hit_testing() {
+        let system = system();
+        let text = "abcשלוםdef";
+        let shape = |changes: &[usize]| {
+            let spans = colored(text, changes);
+            Shaper { system: &system, text, spans: &spans }.shape(0..text.len())
+        };
+        let plain = shape(&[]);
+        assert_eq!(directions(&plain), [(0..3, false), (3..11, true), (11..14, false)]);
+        for pair in [[1, 5], [5, 9], [7, 12], [3, 11]] {
+            let highlighted = shape(&pair);
+            assert_eq!(highlighted.runs(), plain.runs());
+            for at in graphemes(text) {
+                assert_near(highlighted.x(at), plain.x(at), "caret");
+            }
+            for x in 0..plain.width.ceil() as usize {
+                assert_eq!(highlighted.index(x as f32), plain.index(x as f32), "{pair:?} at {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_lines_place_carets_and_clicks_by_direction() {
+        let system = system();
+        let hebrew = "שלום";
+        let text = format!("abc{hebrew}def");
+        let line = shaped(&system, &text, 0.);
+        let left = extent(&system, "abc");
+        let right = left + extent(&system, hebrew);
+        assert_eq!(directions(&line), [(0..3, false), (3..11, true), (11..14, false)]);
+        for (run, (from, to)) in line.runs().iter().zip([(0., left), (left, right), (right, line.width)]) {
+            assert_near(run.left, from, "left edge");
+            assert_near(run.right, to, "right edge");
+        }
+        for index in [1, 2] {
+            assert_near(line.x(index), extent(&system, &text[..index]), "latin before");
+        }
+        for index in [5, 7, 9] {
+            assert_near(line.x(index), right - extent(&system, &text[3..index]), "hebrew");
+            assert_eq!(line.index(line.x(index)), index);
+        }
+        for index in [12, 13, 14] {
+            assert_near(line.x(index), right + extent(&system, &text[11..index]), "latin after");
+        }
+        assert_eq!([left - 1., left + 1., right - 1., right + 1.].map(|x| line.index(x)), [3, 11, 3, 11]);
+        assert_eq!([line.index(-10.), line.index(line.width + 10.)], [0, 14]);
+    }
+
+    #[test]
+    fn numbers_keep_their_order_inside_right_to_left_text() {
+        let system = system();
+        let line = shaped(&system, "שלום 123", 0.);
+        assert_eq!(directions(&line), [(9..12, false), (0..9, true)]);
+        assert!(line.x(9) < line.x(10) && line.x(10) < line.x(11));
+        assert_near(line.x(9), 0., "first digit");
+        assert_near(line.x(12), extent(&system, "123"), "last digit");
+        assert_near(line.x(0), line.width, "first letter");
+    }
+
+    #[test]
+    fn letter_spacing_moves_right_to_left_carets_with_their_glyphs() {
+        let system = system();
+        let (plain, spaced) = (shaped(&system, "שלום", 0.), shaped(&system, "שלום", 3.));
+        for (after, index) in [0, 2, 4, 6, 8].into_iter().rev().enumerate() {
+            assert_near(spaced.x(index), plain.x(index) + 3. * after as f32, "spaced caret");
+        }
+    }
+
+    #[test]
+    fn letter_spacing_is_added_once_in_lines_of_both_directions() {
+        let system = system();
+        for text in ["שלום", "abc שלום 12", "שלום abc"] {
+            let (plain, spaced) = (shaped(&system, text, 0.), shaped(&system, text, 3.));
+            let glyphs = painted(&plain, 0..text.len());
+            let moved = |x: f32| x + 3. * glyphs.iter().filter(|(_, left)| *left < x - 0.5).count() as f32;
+            let expected: Vec<_> = glyphs.iter().map(|&(at, x)| (at, moved(x))).collect();
+            assert_same_places(&painted(&spaced, 0..text.len()), &expected, text);
+            assert!((spaced.width - plain.width - 3. * text.chars().count() as f32).abs() < 0.1, "{text}");
+            for index in graphemes(text) {
+                let (found, wanted) = (spaced.x(index), moved(plain.x(index)));
+                assert!((found - wanted).abs() < 0.1, "{text} byte {index}: {found} is not {wanted}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_in_spaced_right_to_left_text_finds_the_letter_drawn_there() {
+        let system = system();
+        let text = "שלום";
+        let line = shaped(&system, text, 5.);
+        for letter in graphemes(text).windows(2) {
+            let (right, left) = (line.x(letter[0]), line.x(letter[1]));
+            assert!(right - left > 5., "{letter:?} {left} {right}");
+            assert_eq!(line.index(right - (right - left) * 0.25), letter[0]);
+            assert_eq!(line.index(right - (right - left) * 0.75), letter[1]);
+        }
+    }
+
+    #[test]
+    fn letter_spacing_keeps_marks_on_their_letter() {
+        let glyph = |(index, x): (usize, f32)| ShapedGlyph { id: GlyphId(0), position: point(px(x), px(0.)), index, is_emoji: false };
+        let run = |glyphs: &[(usize, f32)]| ShapedRun { font_id: FontId(0), glyphs: glyphs.iter().copied().map(glyph).collect() };
+        let line = |runs: Vec<ShapedRun>| LineLayout { width: px(20.), runs, ..Default::default() };
+        let text = "שָל";
+        for runs in [vec![run(&[(4, 0.), (0, 10.), (0, 13.)])], vec![run(&[(4, 0.), (0, 10.)]), run(&[(0, 13.)])]] {
+            let layout = spaced(&line(runs), px(2.));
+            assert_eq!(f32::from(layout.width), 24.);
+            let cells = direction::cells(text, &layout);
+            assert_eq!([0, 4, 6].map(|index| direction::offset(&cells, index)), [24., 12., 0.]);
+        }
+    }
+
+    #[test]
+    fn arabic_carets_keep_their_place_where_a_word_is_cut() {
+        let system = system();
+        let text = "السلام عليكم مُحَمَّد";
+        for kern in [0., 2.] {
+            let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let whole = shaper.shape(0..text.len());
+            let cuts: Vec<usize> = graphemes(text).into_iter().filter(|&at| shaper.cuts_word(at)).collect();
+            assert_eq!(cuts.len(), 12);
+            for cut in cuts {
+                let [head, tail] = [0..cut, cut..text.len()].map(|range| shaper.shape(range));
+                let what = format!("cut at {cut} with {kern}");
+                assert_near(head.width + tail.width, whole.width, &what);
+                assert_near(head.x(cut), 0., &what);
+                assert_near(tail.x(cut), tail.width, &what);
+                for index in graphemes(text).into_iter().filter(|index| *index != cut) {
+                    let found = if index < cut { head.x(index) + tail.width } else { tail.x(index) };
+                    assert_near(found, whole.x(index), &format!("{what} byte {index}"));
+                }
+                assert_eq!((directions(&head), directions(&tail)), (vec![(0..cut, true)], vec![(cut..text.len(), true)]), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_ligature_beside_hebrew_keeps_the_carets_of_its_own_line() {
+        let system = bundled();
+        let latin = "office fix";
+        let (alone, mixed) = (shaped(&system, latin, 0.), shaped(&system, &format!("{latin} שלום"), 0.));
+        assert!(alone.segments[0].bidi.is_none() && mixed.segments[0].bidi.is_some());
+        for index in 0..latin.len() {
+            let (found, wanted) = (mixed.x(index), alone.x(index));
+            assert!((found - wanted).abs() < 0.1, "byte {index}: {found} is not {wanted}");
+        }
+        for letter in graphemes(latin).windows(2) {
+            let (left, right) = (alone.x(letter[0]), alone.x(letter[1]));
+            assert_eq!(mixed.index(left + (right - left) * 0.25), letter[0]);
+            assert_eq!(mixed.index(left + (right - left) * 0.75), letter[1]);
+        }
+    }
+
+    #[test]
+    fn wrapped_right_to_left_lines_start_at_their_own_right_edge() {
+        let system = system();
+        let text = "שלום עולם ירושלים שלום עולם ירושלים";
+        let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
+        let shaper = Shaper { system: &system, text, spans: &spans };
+        let rows = [0..18, 18..33, 33..51, 51..65].map(|range| Row { range, cut: None });
+        let block = shaper.block(&rows, &spans[0].style, None);
+        assert_eq!(block.lines.len(), rows.len());
+        for (line, row) in block.lines.iter().zip(&rows) {
+            assert_eq!(line.row, *row);
+            let shown = shaper.trimmed(row.range.clone());
+            let places: Vec<f32> = graphemes(&text[shown.clone()]).iter().map(|i| line.x(shown.start + i)).collect();
+            assert!(places.windows(2).all(|pair| pair[1] < pair[0]), "{places:?}");
+            assert_eq!(line.index(line.x(shown.start) - 0.1), shown.start);
+            assert_eq!(line.runs().iter().map(|run| run.range.len()).sum::<usize>(), row.range.len());
+        }
+    }
+
+    fn painted(line: &Line, shown: Range<usize>) -> Vec<(usize, f32)> {
+        let mut glyphs: Vec<(usize, f32)> = vec![];
+        for s in &line.segments {
+            let placed = s.layout.as_ref().unwrap().runs.iter().flat_map(|r| r.glyphs.iter());
+            glyphs.extend(placed.map(|g| (s.start + g.index, s.x + f32::from(g.position.x))));
+        }
+        glyphs.retain(|(at, _)| shown.contains(at));
+        glyphs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        glyphs.into_iter().map(|(at, x)| (at - shown.start, x)).collect()
+    }
+
+    fn assert_same_places(found: &[(usize, f32)], expected: &[(usize, f32)], what: &str) {
+        assert!(!expected.is_empty(), "{what}");
+        assert_eq!(found.len(), expected.len(), "{what}");
+        for (a, b) in found.iter().zip(expected) {
+            assert!(a.0 == b.0 && (a.1 - b.1).abs() < 0.5, "{what}: {a:?} is not {b:?}");
+        }
+    }
+
+    #[test]
+    fn wrapped_right_to_left_lines_stand_where_their_words_alone_would() {
+        let system = system();
+        for words in ["שלום עולם טוב מאוד", "مرحبا يا صديقي العزيز", "  שלום עולם", "שלום one עולם two", "abc שלום"] {
+            for (space, kern) in [(" ", 0.), ("   ", 0.), (" ", 1.5)] {
+                let what = format!("{words:?} {space:?} {kern}");
+                let text = [words; 3].join(space);
+                let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
+                let shaper = Shaper { system: &system, text: &text, spans: &spans };
+                let alone = shaped(&system, words, kern);
+                let is_reversed = matches!(alone.runs(), [run] if run.rtl);
+                let shown = graphemes(words).into_iter().filter(|at| is_reversed || *at < words.len());
+                let expected: Vec<_> = shown.map(|at| (at, alone.x(at))).collect();
+                for start in [0, words.len() + space.len()] {
+                    let end = start + words.len();
+                    let line = shaper.line(&Row { range: start..end + space.len(), cut: None }, &spans[0].style);
+                    assert!((line.width - alone.width).abs() < 0.5, "{what}: {} is not {}", line.width, alone.width);
+                    assert_same_places(&painted(&line, start..end), &painted(&alone, 0..words.len()), &what);
+                    let carets: Vec<_> = expected.iter().map(|&(at, _)| (at, line.x(start + at))).collect();
+                    assert_same_places(&carets, &expected, &what);
+                    for x in (0..alone.width as usize).map(|x| x as f32 + 0.3) {
+                        assert_eq!(line.index(x), start + alone.index(x), "{what} at {x}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn whole_line(system: &WindowTextSystem, text: &str, kern: f32) -> Line {
+        let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
+        Shaper { system, text, spans: &spans }.line(&Row { range: 0..text.len(), cut: None }, &spans[0].style)
+    }
+
+    #[test]
+    fn spaces_after_right_to_left_words_end_their_line_wherever_they_are_painted() {
+        let system = system();
+        for text in ["שלום ", "שלום   ", "שלום  עולם ", "مرحبا "] {
+            for kern in [0., 1.5] {
+                let line = whole_line(&system, text, kern);
+                let glyphs = painted(&line, 0..text.len());
+                assert!(glyphs.last().unwrap().1 < glyphs[0].1, "{text:?} {glyphs:?}");
+                assert_eq!(directions(&line), [(0..text.len(), true)], "{text:?}");
+                let places: Vec<f32> = graphemes(text).into_iter().map(|index| line.x(index)).collect();
+                assert!(places.windows(2).all(|pair| pair[1] < pair[0]), "{text:?} {places:?}");
+                for (index, x) in graphemes(text).into_iter().zip(places) {
+                    assert_eq!(line.index(x), index, "{text:?} at {x}");
+                }
+                assert_eq!([line.index(-100.), line.index(line.width + 100.)], [text.len(), 0], "{text:?}");
+            }
+        }
+        let numbered = whole_line(&system, "שלום 12 ", 0.);
+        assert_eq!(directions(&numbered), [(11..12, true), (9..11, false), (0..9, true)]);
+    }
+
+    #[test]
+    fn spaces_after_other_lines_keep_the_place_the_system_paints() {
+        let system = system();
+        let cases = [
+            ("one ", false),
+            ("abc שלום ", false),
+            ("\u{200e}שלום ", false),
+            ("  שלום ", true),
+            ("שלום! ", true),
+            ("(שלום) ", true),
+            ("שלום one ", true),
+            ("שלום one עולם ", true),
+        ];
+        for (text, opens_in_hebrew) in cases {
+            let line = whole_line(&system, text, 0.);
+            assert_eq!(line.runs(), shaped(&system, text, 0.).runs(), "{text:?}");
+            let is_reversed = line.x(0) > line.x(text.len());
+            assert_eq!(is_reversed, opens_in_hebrew, "{text:?} {:?}", line.runs());
+        }
+    }
+
+    #[test]
+    fn a_wrapped_line_of_two_sizes_hangs_only_its_last_space() {
+        let system = system();
+        let text = "שלום עולם טוב";
+        for at in [9, 17] {
+            let large = Style { size: 20., ..style(400., 0.) };
+            let spans = [Span { range: 0..at, style: style(400., 0.) }, Span { range: at..text.len(), style: large }];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let (line, words) = (shaper.line(&Row { range: 0..18, cut: None }, &spans[0].style), shaper.shape(0..17));
+            assert_eq!(line.width, words.width, "{at}");
+            assert_eq!(line.segments[0].x, 0., "{at}");
+            assert_same_places(&painted(&line, 0..17), &painted(&words, 0..17), &format!("{at}"));
+        }
+    }
+
+    #[test]
+    fn lines_that_do_not_wrap_keep_their_spaces_in_place() {
+        let system = system();
+        let cases = [
+            ("שלום עולם  ", 0..19),
+            ("שלום עולם \nטוב", 0..18),
+            ("  שלום", 0..10),
+            ("שלום\n", 9..9),
+            ("   שלום", 0..3),
+            ("one two three", 0..8),
+        ];
+        for (text, range) in cases {
+            let spans = [Span { range: 0..text.len(), style: style(400., 1.5) }];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let line = shaper.line(&Row { range: range.clone(), cut: None }, &spans[0].style);
+            let places = |line: &Line| line.segments.iter().map(|s| (s.start, s.len, s.x, s.width)).collect::<Vec<_>>();
+            assert_eq!(places(&line), places(&shaper.shape(range)), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn left_to_right_lines_keep_the_geometry_of_their_layout() {
+        let system = system();
+        for text in ["Office fi, 12:45", "Résumé e\u{301} жук 日本", "👩‍👩‍👧 done"] {
+            let line = shaped(&system, text, 0.);
+            let segment = &line.segments[0];
+            let layout = segment.layout.as_ref().unwrap();
+            assert!(segment.bidi.is_none());
+            assert_eq!(line.runs(), [Stretch { range: 0..text.len(), left: 0., right: line.width, rtl: false }]);
+            let starts: Vec<usize> = layout.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| g.index).collect();
+            let ligature = |index: usize| {
+                let from = starts.iter().copied().filter(|&at| at <= index).max()?;
+                let to = starts.iter().copied().filter(|&at| at > index).min().unwrap_or(text.len());
+                (graphemes(&text[from..to]).len() > 2).then_some(from..to)
+            };
+            for index in 1..text.len() {
+                match ligature(index).filter(|letters| letters.start < index) {
+                    Some(letters) => assert!(line.x(letters.start) < line.x(index) && line.x(index) < line.x(letters.end), "{text} byte {index}"),
+                    None => assert_eq!(line.x(index), f32::from(layout.x_for_index(index)), "{text} byte {index}"),
+                }
+            }
+            for x in (0..line.width as usize).map(|x| x as f32) {
+                match layout.index_for_x(px(x)).and_then(ligature) {
+                    Some(letters) => assert!((letters.start..=letters.end).contains(&line.index(x)), "{text} at {x}"),
+                    None => assert_eq!(line.index(x), layout.closest_index_for_x(px(x)), "{text} at {x}"),
+                }
+            }
+            assert_eq!([line.x(0), line.x(text.len())], [0., line.width]);
+            assert_eq!([line.index(-10.), line.index(line.width + 10.)], [0, text.len()]);
+        }
+    }
+
+    #[test]
+    fn attachments_and_right_to_left_text_share_a_line() {
+        let system = system();
+        let text = "⭐שלום";
+        let image = Style { attachment: Some(20.), ..style(400., 0.) };
+        let spans = [Span { range: 0..3, style: image }, Span { range: 3..11, style: style(400., 0.) }];
+        let line = Shaper { system: &system, text, spans: &spans }.shape(0..11);
+        assert_eq!(directions(&line), [(0..3, false), (3..11, true)]);
+        assert_near(line.x(0), 0., "image");
+        assert_near(line.x(3), line.width, "first letter");
+        assert_near(line.x(11), 20., "text end");
+        assert_eq!([5., 15., 20.1, line.width + 5.].map(|x| line.index(x)), [0, 3, 11, 3]);
+    }
+
+    #[test]
+    fn cut_lines_list_every_byte_once_and_the_ellipsis_apart() {
+        let system = system();
+        let ellipsis = extent(&system, ELLIPSIS);
+        for text in ["שלום one עולם (12:45) ירושלים", "one שלום  ", "  مرحبا one  ", "one two  "] {
+            let spans = [Span { range: 0..text.len(), style: style(400., 0.) }];
+            let shaper = Shaper { system: &system, text, spans: &spans };
+            let places = graphemes(text);
+            for cut in places.iter().flat_map(|&from| places.iter().filter(move |&&to| to >= from).map(move |&to| from..to)) {
+                let line = shaper.line(&Row { range: 0..text.len(), cut: Some(cut.clone()) }, &spans[0].style);
+                let mut runs = line.runs().to_vec();
+                runs.sort_by_key(|run| (run.range.start, run.range.end));
+                let ends: Vec<usize> = [0].into_iter().chain(runs.iter().map(|run| run.range.end)).collect();
+                assert!(runs.iter().zip(&ends).all(|(run, end)| run.range.start == *end), "{text} {cut:?} {runs:?}");
+                assert_eq!(ends.last(), Some(&text.len()), "{text} {cut:?}");
+                assert_near(runs[runs.len() - 1].edge(true), line.x(text.len()), &format!("{text} {cut:?}"));
+                let dots = runs.iter().find(|run| run.range.start == cut.start).unwrap();
+                let head = shaper.shape(0..cut.start).width;
+                assert_near(dots.left, head, &format!("{text} {cut:?}"));
+                assert_near(dots.right, head + ellipsis, &format!("{text} {cut:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn runs_are_read_through_the_c_interface() {
+        install(system());
+        loom_text_begin();
+        loom_text_span(c"abcשלום".into(), c".SystemUIFont".into(), 13., 400., 0, 0xff, 0, 0.);
+        loom_text_line(0, u32::MAX, false, 0, 0);
+        let id = loom_text_end();
+        assert_eq!(loom_text_runs(id, 0), 2);
+        let (latin, hebrew) = (loom_text_run(id, 0, 0), loom_text_run(id, 0, 1));
+        assert_eq!((latin.start, latin.end, latin.rtl), (0, 3, false));
+        assert_eq!((hebrew.start, hebrew.end, hebrew.rtl), (3, 11, true));
+        assert_near(latin.right, hebrew.left, "seam");
+        assert_near(hebrew.right, loom_text_line_width(id, 0), "line end");
+        assert_near(loom_text_x(id, 0, 3), hebrew.right, "first letter");
+        assert_near(loom_text_x(id, 0, 11), hebrew.left, "text end");
+        assert_eq!(loom_text_byte(id, 0, hebrew.left + 1.), 11);
+        assert_eq!(loom_text_run(id, 0, 2), LoomTextRun::default());
+        assert_eq!(loom_text_runs(id, 1), 0);
+        loom_text_free(id);
+        assert_eq!(loom_text_runs(id, 0), 0);
     }
 }
 
