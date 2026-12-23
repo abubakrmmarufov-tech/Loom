@@ -1,102 +1,20 @@
-import AppKit
+import Foundation
 
 extension LoomTextKitEditor {
-    static let serviceTypes: [NSPasteboard.PasteboardType] = [.rtf, .string]
-
-    static func registerServiceTypes() {
-        NSApp?.registerServicesMenuSendTypes(serviceTypes, returnTypes: serviceTypes)
+    var textServices: LoomTextServicePolicy {
+        LoomTextServicePolicy(isEnabled: acceptsTextServices, isEditable: isEditable, hasSelection: selection.length > 0)
     }
 
-    public func acceptsService(sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Bool {
-        guard acceptsTextServices, sendType != nil || returnType != nil else { return false }
-        if let sendType, !(Self.serviceTypes.contains(sendType) && selection.length > 0) { return false }
-        if let returnType, !(Self.serviceTypes.contains(returnType) && isEditable) { return false }
-        return true
+    func serviceSelection(for types: [String]) -> (text: NSAttributedString, formats: [LoomTextServiceFormat])? {
+        let formats = textServices.formats(toSend: types)
+        return formats.isEmpty ? nil : (exportedText(in: selection), formats)
     }
 
-    public func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
-        let range = selection
-        guard range.length > 0 else { return false }
-        let text = exportedText(in: range)
-        let wanted = Self.serviceTypes.filter(types.contains)
-        guard !wanted.isEmpty else { return false }
-        pasteboard.declareTypes(wanted, owner: nil)
-        var wrote = false
-        for type in wanted {
-            switch type {
-            case .rtf:
-                if let data = text.rtf(from: NSRange(location: 0, length: text.length), documentAttributes: [:]) {
-                    wrote = pasteboard.setData(data, forType: .rtf) || wrote
-                }
-            default:
-                wrote = pasteboard.setString(text.string, forType: .string) || wrote
-            }
-        }
-        return wrote
-    }
-
-    public func readSelection(from pasteboard: NSPasteboard) -> Bool {
-        guard isEditable else { return false }
-        if let pasteboardHandler, pasteboardHandler(pasteboard) { return true }
-        guard let text = readText(from: pasteboard, rich: allowsRichPaste) else { return false }
-        unmark()
+    func replaceSelection(withServiceReply text: NSAttributedString) -> Bool {
+        guard textServices.canReturn else { return false }
+        guard commitMarkedText(forDeletion: false) else { return false }
+        guard textServices.canReturn else { return false }
         return edit(.other, replacing: selection, with: text, checks: true)
-    }
-}
-
-extension LoomTextKitEditor: NSDraggingSource {
-    public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        switch context {
-        case .withinApplication: return isEditable ? [.copy, .move] : .copy
-        default: return isEditable ? [.copy, .delete] : .copy
-        }
-    }
-
-    public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        finishTextDrag(operation: operation)
-    }
-
-    func finishTextDrag(operation: NSDragOperation) {
-        defer { draggedRange = nil }
-        let movedAway = operation.contains(.move) || operation.contains(.delete)
-        guard let range = LoomTextDrop.removedAtTheEnd(draggedRange, movedAway: movedAway, length: textStorage.length) else { return }
-        _ = edit(.other, replacing: range, with: NSAttributedString(), checks: true)
-    }
-}
-
-extension LoomTextKitEditor {
-    public var draggedTypes: [NSPasteboard.PasteboardType] {
-        isEditable ? [.rtf, .string] : []
-    }
-
-    func pointInSelection(_ point: CGPoint) -> Bool {
-        guard selection.length > 0 else { return false }
-        layoutManager.ensureLayout(for: textContainer)
-        return selectionRects().contains { $0.contains(point) }
-    }
-
-    func beginTextDrag(range: NSRange, event: NSEvent) {
-        guard let view else { return }
-        draggedRange = range
-        let text = exportedText(in: range)
-        let frame = accessibilityRect(for: range)
-        let item = NSDraggingItem(pasteboardWriter: text)
-        let image = NSImage(size: frame.size, flipped: true) { bounds in
-            text.draw(in: bounds)
-            return true
-        }
-        item.setDraggingFrame(frame, contents: image)
-        view.beginDraggingSession(with: [item], event: event, source: self)
-    }
-
-    public func dragOperation(_ info: NSDraggingInfo, at point: NSPoint) -> NSDragOperation? {
-        dropOperation(pasteboard: info.draggingPasteboard, at: point, fromSelf: (info.draggingSource as AnyObject?) === self,
-                      allowed: info.draggingSourceOperationMask)
-    }
-
-    public func performDrop(_ info: NSDraggingInfo, at point: NSPoint) -> Bool? {
-        performDrop(pasteboard: info.draggingPasteboard, at: point, fromSelf: (info.draggingSource as AnyObject?) === self,
-                    allowed: info.draggingSourceOperationMask)
     }
 
     public func endDrag() {
@@ -105,35 +23,23 @@ extension LoomTextKitEditor {
         refreshSelection()
     }
 
-    public func dropOperation(pasteboard: NSPasteboard, at point: NSPoint, fromSelf: Bool, allowed: NSDragOperation) -> NSDragOperation? {
-        guard isEditable, pasteboard.availableType(from: [.rtf, .string]) != nil else { return nil }
-        let index = self.index(at: point)
+    func dropAction(at index: Int, offer: LoomTextDropOffer, fromSelf: Bool) -> LoomTextDropAction {
         if fromSelf, LoomTextDrop.isInside(index, dragged: draggedRange) {
             endDrag()
-            return []
+            return .none
         }
         if dropCaretIndex != index {
             dropCaretIndex = index
             refreshSelection()
         }
-        let offer = LoomTextDropOffer(copy: allowed.contains(.copy), move: allowed.contains(.move), generic: allowed.contains(.generic))
-        switch LoomTextDrop.action(offer: offer, fromSelf: fromSelf) {
-        case .none: return []
-        case .copy: return .copy
-        case .move: return .move
-        case .generic: return .generic
-        }
+        return LoomTextDrop.action(offer: offer, fromSelf: fromSelf)
     }
 
-    public func performDrop(pasteboard: NSPasteboard, at point: NSPoint, fromSelf: Bool, allowed: NSDragOperation) -> Bool? {
-        guard let operation = dropOperation(pasteboard: pasteboard, at: point, fromSelf: fromSelf, allowed: allowed) else { return nil }
-        endDrag()
-        guard !operation.isEmpty else { return false }
-        unmark()
-        var index = self.index(at: point)
+    func insertDrop(at target: Int, action: LoomTextDropAction, in textStorage: NSAttributedString, read: () -> NSAttributedString?) -> Bool {
+        var index = target
         let inserted: NSAttributedString
         let succeeded: Bool
-        if let dragged = LoomTextDrop.movable(draggedRange, action: operation == .move ? .move : .copy, length: textStorage.length) {
+        if let dragged = LoomTextDrop.movable(draggedRange, action: action, length: textStorage.length) {
             inserted = textStorage.attributedSubstring(from: dragged)
             draggedRange = nil
             succeeded = editAsOneStep {
@@ -145,13 +51,12 @@ extension LoomTextKitEditor {
                 return false
             }
         } else {
-            guard let text = readText(from: pasteboard, rich: allowsRichPaste) else { return false }
+            guard let text = read() else { return false }
             inserted = text
             succeeded = edit(.other, replacing: NSRange(location: index, length: 0), with: text, checks: true)
         }
         guard succeeded else { return false }
         setSelection(NSRange(location: index, length: inserted.length), user: true)
-        if let view, view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
         return true
     }
 }
