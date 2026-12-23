@@ -57,7 +57,8 @@ if sys.platform == "win32":
         "document end": (ROWS, ["START", "ctrl-end"], 14, 14),
     })
 
-CHOOSE = ["--menu", "54,175", "--key", "down"]
+AFTER_HELLO = "60,175"
+CHOOSE = ["--menu", AFTER_HELLO, "--key", "down"]
 MENU = {
     "menu undo": ([*CHOOSE, "--key", "enter"], '""', 0, 0),
     "menu select all": ([*CHOOSE, "--key", "up", "--key", "enter"], '"hello world"', 0, 11),
@@ -65,8 +66,8 @@ MENU = {
     "menu copy and paste": (["--key", "shift-home", *CHOOSE, *["--key", "down"] * 2, "--key", "enter", "--key", "end", *CHOOSE,
                              "--key", "down", "--key", "enter"], '"hellohello world world"', 16, 16),
     "menu escape": ([*CHOOSE, "--key", "escape", "--key", "end"], '"hello world"', 11, 11),
-    "menu click": (["--menu", "54,175", "--click", "100,367"], '"hello world"', 0, 11),
-    "menu click outside": (["--menu", "54,175", "--click", "350,500", "--commit", "!"], '"hello! world"', 6, 6),
+    "menu click": (["--menu", AFTER_HELLO, "--click", "100,367"], '"hello world"', 0, 11),
+    "menu click outside": (["--menu", AFTER_HELLO, "--click", "350,500", "--commit", "!"], '"hello! world"', 6, 6),
 }
 
 
