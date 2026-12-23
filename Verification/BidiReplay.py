@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 WIDTH, HEIGHT = 420, 560
 SEARCH, NOTE, BLANK = ("--click", "200,133"), ("--click", "200,175"), ("--click", "350,500")
-FIELD_MARGIN, BUTTON_ROOM, CONTROL = 24, 30, "a"
+FIELD_MARGIN, BUTTON_ROOM, CONTROL, SETTLE = 24, 30, "a", ("--wait", "1")
 BUTTON = WIDTH - FIELD_MARGIN - BUTTON_ROOM
 COARSE, FINE = 1, 2
 WORKERS, TIMEOUT, BLINK_RETRIES = 4, 180, 3
@@ -348,7 +348,7 @@ class Host:
 
     def launch(self, steps, scale, focus):
         image = self.work / f"{next(self.numbers)}.png"
-        options = itertools.chain.from_iterable((focus, *steps))
+        options = itertools.chain.from_iterable((focus, *steps, SETTLE))
         command = [self.program, self.screen, "--verbose", "--size", f"{WIDTH}x{HEIGHT}", "--scale", str(scale), *options, "--shot", image]
         done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
         log = tuple(line.rstrip("\r") for line in done.stderr.decode("utf-8", "replace").split("\n"))

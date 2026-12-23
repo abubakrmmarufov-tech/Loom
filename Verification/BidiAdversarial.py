@@ -71,9 +71,21 @@ def band(replay, state):
     return Strip(math.floor(origin.x), COARSE, origin.x, tuple(zip(*rows)))
 
 
-def letters(replay, state):
+def lines_above(host, text, line):
+    start = line.home.caret
+    if not start:
+        return None
+    replay = posed(host, commit(cut(text, 0, start) + "\n") + key("tab"), NOTE)
+    typed = replay.states[1]
+    if typed.caret != start + 1 or abs(typed.y - line.home.y) > SAME:
+        raise Fault(f"the lines above unit {start} end at {typed.caret} and height {typed.y:.1f} on their own, not at {start + 1} and {line.home.y:.1f}")
+    return replay
+
+
+def letters(replay, state, above=None):
     found = ink(band(replay, state))
-    places = [found.strip.at(index) + 0.5 for index, value in enumerate(found.dark) if value > INKED]
+    tails = ink(band(above, state)).dark if above else (0.0,) * len(found.dark)
+    places = [found.strip.at(index) + 0.5 for index, (value, tail) in enumerate(zip(found.dark, tails)) if value - tail > INKED]
     if not places:
         raise Fault(f"no letters painted at height {state.y:.1f}")
     return places
@@ -250,7 +262,7 @@ def wrapped(host, name, unit, flow):
     picked, second = single.states[-1], lines[1]
     rows = [Row("line 2 selected", (picked.anchor, picked.caret) == (second.home.caret, second.stop.caret),
                 f"{second.home.caret}..{second.stop.caret}", f"{picked.anchor}..{picked.caret}")]
-    painted = [letters(plain, line.home) for line in lines]
+    painted = [letters(plain, line.home, lines_above(host, text, line)) for line in lines]
     for number, (line, places) in enumerate(zip(lines, painted), 1):
         rows.append(covered(f"line {number}, all selected", places, highlighted(band(whole, line.home))))
         spans = highlighted(band(single, line.home))
