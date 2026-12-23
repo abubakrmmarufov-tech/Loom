@@ -55,6 +55,7 @@ final class FieldDirectionTests: XCTestCase {
     private func drive(_ field: String, _ text: String, height: CGFloat = 100, rightToLeft: Bool = false, _ work: @escaping (Driver) -> Void) throws {
         let document = try LoomCompiler.compile("""
         state note = "\(text)"
+        on rewrite(v) { note = v }
         VStack { \(field).fillWidth() }
         """)
         let size = CGSize(width: Self.width, height: height)
@@ -354,7 +355,10 @@ final class FieldDirectionTests: XCTestCase {
             }),
             ("rewritten by the document", { field in
                 field.screen.type("X")
-                XCTAssertTrue(field.field.sync(text: text))
+                XCTAssertEqual(field.field.edit.text, "abcXשלוםdef")
+                XCTAssertTrue(field.screen.send("rewrite", [.string(text)]))
+                XCTAssertEqual(field.press("home"), [0])
+                XCTAssertEqual(field.field.edit.text, text)
                 field.field.edit.place(3)
                 _ = field.press("z")
             }),
@@ -427,8 +431,19 @@ final class FieldDirectionTests: XCTestCase {
             XCTAssertEqual(field.press("left", modifiers: 4) + field.press("right", modifiers: 4), [0, 4])
         }
         try drive("CodeField(count: 4, code: $note)", "1234") { field in
-            XCTAssertEqual(field.press("left", times: 2) + field.press("right", times: 3), [3, 2, 3, 4, 4])
-            XCTAssertEqual(field.press("left", modifiers: 4) + field.press("right", modifiers: 4), [0, 4])
+            XCTAssertEqual(field.caret, 1)
+            let cells = (0..<4).map { field.rect($0..<$0) }
+            for (cell, frame) in cells.enumerated() {
+                field.click(frame.midX)
+                XCTAssertEqual(field.caret, cell)
+                XCTAssertEqual(field.place, frame)
+            }
+            XCTAssertEqual(field.press("left", times: 4), [2, 1, 0, 0])
+            XCTAssertEqual(field.press("right", times: 5), [1, 2, 3, 4, 4])
+            XCTAssertEqual(field.place, cells[3])
+            XCTAssertEqual(field.press("left"), [2])
+            XCTAssertEqual(field.press("left", modifiers: 4) + field.press("right", modifiers: 4), [1, 2])
+            XCTAssertEqual(field.press("home") + field.press("end"), [0, 4])
         }
         try drive("TextField(\"חיפוש\", text: $note)", "") { field in
             XCTAssertEqual(field.layout.caret(0).minX, CGFloat(field.layout.left), accuracy: 0.5)
