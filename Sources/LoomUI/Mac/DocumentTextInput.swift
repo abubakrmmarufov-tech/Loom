@@ -62,6 +62,41 @@ extension LoomView: NSServicesMenuRequestor {
     }
 }
 
+extension LoomTextKitEditor {
+    static func registerServiceTypes() {
+        let types = LoomTextServiceFormat.allCases.map { NSPasteboard.PasteboardType($0.rawValue) }
+        NSApp?.registerServicesMenuSendTypes(types, returnTypes: types)
+    }
+
+    public func acceptsService(sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Bool {
+        textServices.accepts(sendType: sendType?.rawValue, returnType: returnType?.rawValue)
+    }
+
+    public func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard let (text, formats) = serviceSelection(for: types.map(\.rawValue)) else { return false }
+        pasteboard.declareTypes(formats.map { NSPasteboard.PasteboardType($0.rawValue) }, owner: nil)
+        var wrote = false
+        for format in formats {
+            switch format {
+            case .richText:
+                if let data = text.rtf(from: NSRange(location: 0, length: text.length), documentAttributes: [:]) {
+                    wrote = pasteboard.setData(data, forType: .rtf) || wrote
+                }
+            case .plainText:
+                wrote = pasteboard.setString(text.string, forType: .string) || wrote
+            }
+        }
+        return wrote
+    }
+
+    public func readSelection(from pasteboard: NSPasteboard) -> Bool {
+        guard textServices.canReturn else { return false }
+        if let pasteboardHandler, pasteboardHandler(pasteboard) { return true }
+        guard let text = readText(from: pasteboard, rich: allowsRichPaste) else { return false }
+        return replaceSelection(withServiceReply: text)
+    }
+}
+
 extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
     public override var inputContext: NSTextInputContext? {
         guard documentTextInput != nil else { return nil }
