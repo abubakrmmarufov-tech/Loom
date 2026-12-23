@@ -96,7 +96,10 @@ final class LoomTransformAction: NSObject, CAAction {
 
 extension Renderer {
     func visualFrameInRoot(_ layer: CALayer) -> CGRect {
-        guard let shown = layer.presentation() else { return modelFrameInRoot(layer) }
+        guard let shown = layer.presentation() else {
+            let frame = modelFrameInRoot(layer)
+            return zoomGroup?.beforeMove(frame) ?? frame
+        }
         return shown.convert(shown.bounds, to: root.presentation() ?? root)
     }
 
@@ -614,16 +617,6 @@ final class LoomPixelStepAction: NSObject, CAAction {
         return (Double(p1[0]), Double(p1[1]), Double(p2[0]), Double(p2[1]))
     }
 
-    static func time(forProgress y: Double, _ c: (Double, Double, Double, Double)) -> Double {
-        func bez(_ u: Double, _ a: Double, _ b: Double) -> Double { 3 * a * u * (1 - u) * (1 - u) + 3 * b * u * u * (1 - u) + u * u * u }
-        var lo = 0.0, hi = 1.0
-        for _ in 0..<40 {
-            let u = (lo + hi) / 2
-            if bez(u, c.1, c.3) < y { lo = u } else { hi = u }
-        }
-        return bez((lo + hi) / 2, c.0, c.2)
-    }
-
     struct TrackKey: Hashable {
         let keyPath: String
         let from: Double
@@ -646,26 +639,11 @@ final class LoomPixelStepAction: NSObject, CAAction {
     }
 
     static func makeTrack(keyPath: String, from: Double, to: Double, scale: CGFloat, curve: LoomCurve) -> CAAnimation? {
-        let s = Double(max(1, scale))
-        let a0 = (from * s).rounded() / s, a1 = (to * s).rounded() / s
-        guard a0 != a1, to != from else { return nil }
-        let c = controlPoints(curve)
-        let step = (a1 > a0 ? 1 : -1) / s
-        let count = Int(((a1 - a0) / step).rounded())
-        guard count > 0, count <= 4096 else { return nil }
-        var values: [NSNumber] = [NSNumber(value: a0)]
-        var times: [NSNumber] = [0]
-        for k in 1...count {
-            let mid = a0 + step * (Double(k) - 0.5)
-            let y = min(1, max(0, (mid - from) / (to - from)))
-            times.append(NSNumber(value: time(forProgress: y, c)))
-            values.append(NSNumber(value: a0 + step * Double(k)))
-        }
-        times.append(1)
+        guard let steps = LoomPixelStepTrack(from: from, to: to, scale: Double(scale), controls: controlPoints(curve)) else { return nil }
         let k = CAKeyframeAnimation(keyPath: keyPath)
         k.calculationMode = .discrete
-        k.values = values
-        k.keyTimes = times
+        k.values = steps.values.map { NSNumber(value: $0) }
+        k.keyTimes = steps.times.map { NSNumber(value: $0) }
         k.duration = curve.duration
         return curve.delay > 0 ? LoomCurve.afterCommit(k, delay: curve.delay) : k
     }

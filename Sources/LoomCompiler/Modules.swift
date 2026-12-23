@@ -174,11 +174,12 @@ struct ModuleGraph {
             var own: [String: String] = [:]
             let singleCalls = id == 0 ? [:] : file.actionFunctions.filter { $0.value.isSingleCall }
             let functionNames = file.functions.map(\.name) + Array(singleCalls.keys)
-            let names = Array(file.components.keys) + functionNames + file.state.map { $0.0 }
-            for name in names.sorted() {
+            let declarations = file.components.values.map { ($0.name, $0.loc) } + file.functions.map { ($0.name, $0.loc) }
+                + singleCalls.values.map { ($0.name, $0.loc) } + file.state.map { ($0.0, $0.2) }
+            for (name, loc) in declarations.sorted(by: { ($0.0, $0.1.offset) < ($1.0, $1.1.offset) }) {
                 let linked = id == 0 ? name : "@\(id).\(name)"
-                guard own.updateValue(linked, forKey: name) == nil else {
-                    throw ModuleFailure("duplicate declaration \(name)")
+                guard own.updateValue(linked, forKey: name) == nil || id == 0 else {
+                    throw CompileError(message: "duplicate declaration \(name)", line: loc.line, column: loc.column, file: sourceID)
                 }
                 graph.origins[linked] = id
             }
@@ -328,7 +329,7 @@ extension ActionFuncAST {
 extension FileAST {
     static func parseModule(_ source: String) throws -> FileAST {
         var lexer = Lexer(source, offsetBase: LoomCompiler.preludeBase)
-        var parser = Parser(try lexer.tokens())
+        var parser = Parser(try lexer.documentTokens())
         let file = try parser.file()
         guard file.isModule else { throw ModuleFailure("modules may declare types, enums, components, functions and let constants") }
         return file

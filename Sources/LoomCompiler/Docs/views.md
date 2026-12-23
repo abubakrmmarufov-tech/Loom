@@ -6,7 +6,7 @@ Every view in one index with the topic that documents it, then text, images, sha
 
 ## Index
 
-Each view takes modifiers (`.padding(12)`, `.background(.card)`) or the same properties as labelled arguments. `loomc docs <View>` prints one entry.
+Each view takes modifiers (`.padding(12)`, `.background(.card)`) or the same properties as labelled arguments. A view takes one value without a label; `loomc check` reports a second one, which would replace the first. A modifier also takes its value under the name its entry shows (`.blur(radius: 8)` is `.blur(8)`). `loomc docs <View>` prints one entry.
 
 | View | Topic | What it is |
 |---|---|---|

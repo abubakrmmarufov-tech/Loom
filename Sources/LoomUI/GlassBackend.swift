@@ -106,8 +106,8 @@ extension LoomMetalGlassPipelines {
             let saved = self.gcOrigin
             self.gcOrigin = [Float(plan.originPixels[0]), Float(plan.originPixels[1]), Float(scale)]
             defer { self.gcOrigin = saved }
-            if progress < 1, !self.vibrant(cb, out, LoomGlassVibrant(matrix: LoomGlassVibrant.offset(pillOffset), opacity: 1 - progress,
-                                                                     shape: (rect, Double(rect.height) / 2)),
+            if progress < 1, !self.vibrant(cb, out, MetalGlassVibrant(matrix: MetalGlassVibrant.offset(pillOffset), opacity: 1 - progress,
+                                                                      shape: (rect, Double(rect.height) / 2)),
                                            canvas: CGSize(width: canvas[0], height: canvas[1]), scale: scale, gamma: 2.2) { return false }
             guard progress > 0.001 else { return true }
             let z = MetalGlassPress.lensSourceSize(lens: local, scale: scale)

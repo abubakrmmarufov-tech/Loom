@@ -128,6 +128,7 @@ extension Codegen {
         var fields: [(String, ExprAST)] = []
         var instanced = false
         for a in args {
+            let loc = a.loc ?? loc
             guard case let .expr(e) = a.value else { throw error("shader takes values, not actions", loc) }
             switch a.label {
             case nil:
@@ -182,6 +183,7 @@ extension Codegen {
     mutating func snapshotSourceValue(_ args: [Arg], scope: Scope, loc: Location) throws -> PropValue {
         var fields: [(String, ExprAST)] = []
         for (i, a) in args.enumerated() {
+            let loc = a.loc ?? loc
             guard case let .expr(e) = a.value else { throw error("snapshotSource takes values, not actions", loc) }
             switch a.label ?? (i == 0 ? "ids" : "") {
             case "ids":

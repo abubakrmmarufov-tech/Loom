@@ -1,6 +1,57 @@
 import AppKit
 import LoomCore
 
+func loomRunFont(_ run: CTRun) -> CTFont? {
+    guard let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName],
+          CFGetTypeID(font as CFTypeRef) == CTFontGetTypeID() else { return nil }
+    return (font as! CTFont)
+}
+
+func loomGlyphInk(_ run: CTRun, _ parts: [Range<Int>]) -> CGRect {
+    let n = CTRunGetGlyphCount(run)
+    var glyphs = [CGGlyph](repeating: 0, count: n)
+    var positions = [CGPoint](repeating: .zero, count: n)
+    CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
+    CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
+    let font = loomRunFont(run)
+    var ink = CGRect.null
+    for g in parts.joined() {
+        var bounds = CGRect.zero
+        if let font {
+            CTFontGetBoundingRectsForGlyphs(font, .default, &glyphs[g], &bounds, 1)
+            bounds = bounds.offsetBy(dx: positions[g].x, dy: positions[g].y)
+        } else {
+            bounds = CTRunGetImageBounds(run, nil, CFRange(location: g, length: 1))
+        }
+        guard !bounds.isEmpty, !bounds.isNull else { continue }
+        ink = ink.union(bounds)
+    }
+    return ink
+}
+
+extension LoomGlyphInk {
+    func bounds(_ line: CTLine, into b: inout Bounds) -> Bool {
+        let runs = CTLineGetGlyphRuns(line) as NSArray
+        for r in 0..<runs.count {
+            let run = runs[r] as! CTRun
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            guard let font = loomRunFont(run), !CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) else { return false }
+            include(font: font, count: count, into: &b, read: { glyphs, positions in
+                let range = CFRange(location: 0, length: count)
+                CTRunGetGlyphs(run, range, &glyphs)
+                CTRunGetPositions(run, range, &positions)
+            }, boundsOf: { glyph in
+                var g = glyph
+                var rect = CGRect.zero
+                CTFontGetBoundingRectsForGlyphs(font, .default, &g, &rect, 1)
+                return rect
+            })
+        }
+        return true
+    }
+}
+
 final class RegisteredHostTextIdentity: HostTextIdentity {
     var raster: (key: TextRasterizer.Key, image: CGImage)?
 }

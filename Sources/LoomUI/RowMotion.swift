@@ -9,12 +9,12 @@ public extension LoomRowMotionPolicy {
 public final class LoomRowMotion {
     public typealias Policy = LoomRowMotionPolicy
 
-    public static let positionKey = "tableRowResize.position"
-    public static let boundsKey = "tableRowResize.bounds"
-    public static let enterKey = "historyRowEnter.position"
-    public static let clipKey = "historyRowClip"
-    public static let innerKey = "tableRowResize.inner"
-    static let fadeKey = "opacity"
+    public static let positionKey = LoomRowMotionRuntimePlan.positionKey
+    public static let boundsKey = LoomRowMotionRuntimePlan.boundsKey
+    public static let enterKey = LoomRowMotionRuntimePlan.enterKey
+    public static let clipKey = LoomRowMotionRuntimePlan.clipKey
+    public static let innerKey = LoomRowMotionRuntimePlan.innerKey
+    static let fadeKey = LoomRowMotionRuntimePlan.fadeKey
 
     public let policy: Policy
     public var isActive: Bool { depth > 0 }
@@ -68,7 +68,7 @@ public final class LoomRowMotion {
         for (id, target) in targets {
             var drawnFrames: [ObjectIdentifier: CGRect] = [:]
             if target.hostedView == nil {
-                for layer in target.layers where target.isLayerless || layer !== target.layers.first {
+                for layer in target.layers where LoomRowMotionRuntimePlan.shouldCaptureDrawnLayer(isLayerless: target.isLayerless, isFirst: layer === target.layers.first) {
                     if let frame = Self.frame(of: layer, presented: true, in: root) {
                         drawnFrames[ObjectIdentifier(layer)] = frame
                     }
@@ -103,7 +103,7 @@ public final class LoomRowMotion {
             pending = LoomRowMotionPlan()
         }
         let motion = pending
-        guard !motion.isEmpty || !fading.isEmpty, let view, !view.renderer.rescaling, let root = view.layer else { return }
+        guard LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: !motion.isEmpty, hasFading: !fading.isEmpty, rescaling: view?.renderer.rescaling == true), let view, let root = view.layer else { return }
         var targets = targets(view, root)
         if !fading.isEmpty {
             for id in targets.keys {
@@ -111,7 +111,7 @@ public final class LoomRowMotion {
             }
             guard !motion.isEmpty else { return }
         }
-        let down: CGFloat = view.isFlipped ? 1 : -1
+        let down = LoomRowMotionRuntimePlan.verticalDirection(isFlipped: view.isFlipped)
         let held = motion.anchor.flatMap { anchor in
             targets[anchor].flatMap { target in
                 captured[anchor]?.heldShift(to: target.frame, drawnBy: target.isLayerless && target.hostedView == nil ? target.layers : nil) {
@@ -122,7 +122,7 @@ public final class LoomRowMotion {
         if held != 0 {
             targets = targets.mapValues { target in
                 var shown = target
-                shown.frame = target.frame.offsetBy(dx: 0, dy: held)
+                shown.frame = LoomRowMotionRuntimePlan.shiftedFrame(target.frame, held: held)
                 return shown
             }
         }
@@ -146,7 +146,7 @@ public final class LoomRowMotion {
                     } else {
                         animate(layer, from: old, to: target.frame, root: root, entering: entering, resizes: motion.resizes)
                     }
-                    if reshaped, !entering, let previous, !previous.inner.isEmpty, let to = settled(layer) {
+                    if let previous, LoomRowMotionRuntimePlan.shouldHoldInner(reshaped: reshaped, entering: entering, hasInner: !previous.inner.isEmpty), let to = settled(layer) {
                         let start = previous.innerStart(of: layer, from: old, to: target.frame, settled: to)
                         holdInner(layer, start: start, end: to.minY, captured: previous.inner, root: root, shift: held)
                     }
@@ -157,7 +157,7 @@ public final class LoomRowMotion {
             }
             if motion.resizes, reshaped, let previous {
                 if policy.clips(id, in: motion, wasClipping: previous.wasClipping, hosted: isHosted) {
-                    let row = target.frame.offsetBy(dx: 0, dy: -held)
+                    let row = LoomRowMotionRuntimePlan.shiftedFrame(target.frame, held: -held)
                     for layer in target.layers {
                         clip(layer, row: row, from: previous.frame.height, down: down, root: root)
                     }

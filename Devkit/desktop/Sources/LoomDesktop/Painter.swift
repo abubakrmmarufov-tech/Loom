@@ -51,6 +51,8 @@ final class Painter {
     var trusted = true
     var wall: () -> Double = { Date().timeIntervalSince1970 }
     var fireTimers: [Element] = []
+
+    var followsPointer = false
     var changingNodes: [Bool] = []
     var nativeControls: Set<NodeKind> = []
     private(set) var turn = 0
@@ -80,7 +82,8 @@ final class Painter {
         (showsGuarded, isGuarded) = (false, false)
         presses.removeSettled(at: time)
         fades.update(pressed: pressLook, at: time)
-        animations.begin(at: time, size: size)
+        animations.begin(at: time, size: size, tracking: followsPointer)
+        followsPointer = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
         animations.reordered = reorder.flatMap { $0.isLifted ? $0.container : nil }
         turn &+= 1
@@ -115,8 +118,8 @@ final class Painter {
 
     func forEachShown(_ e: Element, backwards: Bool = false, _ body: (Element, Look) -> Bool) {
         let children = e.children
-        guard !e.isPager, !children.contains(where: { $0.style.zIndex != 0 }) else {
-            let sorted = Self.children(e)
+        guard !e.isPager, !children.contains(where: raises) else {
+            let sorted = ordered(e)
             for i in sorted.indices {
                 let c = sorted[backwards ? sorted.count - 1 - i : i]
                 if !body(c, look(c)) { return }
@@ -152,10 +155,18 @@ final class Painter {
         return offset == 0 ? Self.pose(e) : Affine.translation(Double(offset), 0).then(Self.pose(e))
     }
 
-    static func children(_ e: Element) -> [Element] {
-        func shown(_ c: Element) -> Bool { !c.style.hidden && !c.style.maskContent && e.hostsChosenAlternative(c) }
-        var children = e.isPager ? e.layoutChildren.filter { e.pageAttached($0) } : e.children
-        if !children.allSatisfy(shown) { children = children.filter(shown) }
+    private func raises(_ e: Element) -> Bool { e.style.zIndex != 0 || e.kind.isTransparent && e.children.contains(where: raises) }
+
+    private func gather(_ e: Element, into siblings: inout [Element]) {
+        let lifted = reorder.flatMap { $0.isLifted ? $0.loop : nil }
+        for c in e.children where !look(c).skipped && e.hostsChosenAlternative(c) {
+            if !c.kind.isTransparent || c.style.zIndex != 0 || c === lifted || e === lifted { siblings.append(c) } else { gather(c, into: &siblings) }
+        }
+    }
+
+    func ordered(_ e: Element) -> [Element] {
+        var children: [Element] = []
+        if e.isPager { children = e.layoutChildren.filter { e.pageAttached($0) && !look($0).skipped } } else { gather(e, into: &children) }
         guard children.contains(where: { $0.style.zIndex != 0 }) else { return children }
         return children.enumerated().sorted { ($0.element.style.zIndex, $0.offset) < ($1.element.style.zIndex, $1.offset) }.map(\.element)
     }
@@ -235,6 +246,8 @@ final class Painter {
         if isGuarded, !showsGuarded { showsGuarded = area.touches(visible) }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
         if let color = tilt?.color { c.fill(bounds, radii, color) }
+        if look.blur > 0 { loom_blur_begin() }
+        defer { if look.blur > 0 { _ = loom_blur_end(Float(look.blur * c.t.magnitude)) } }
         if e.style.mask != .null, let strips = maskStrips(e, c, bounds) {
             if area.touches(visible) { again(1.0 / 60) }
             for strip in strips {
@@ -253,13 +266,15 @@ final class Painter {
     private func paint(_ e: Element, _ look: Look, _ shown: Shown?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
         let area = c.t.area(bounds), leaf = e.children.isEmpty
         let paintBorder: (() -> Void)?
+        var surface = c
+        surface.blend = look.blend
         switch look.surface {
-        case _ where shown != nil: paintBorder = box(e, c, bounds, radii, shown, resting: resting, in: visible)
+        case _ where shown != nil: paintBorder = box(e, surface, bounds, radii, shown, resting: resting, in: visible)
         case .none: paintBorder = nil
         case let .plain(ink, border, line):
-            c.fill(bounds, radii, ink)
+            surface.fill(bounds, radii, ink)
             paintBorder = border > 0 ? { c.fill(bounds, radii, nil, border: border, borderInk: line) } : nil
-        case .custom: paintBorder = box(e, c, bounds, radii, resting: resting, in: visible)
+        case .custom: paintBorder = box(e, surface, bounds, radii, resting: resting, in: visible)
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible) }
         if look.hasParticleOverlay {
@@ -686,17 +701,19 @@ final class Painter {
             let name = particles.names[cell], side = CGSize(width: particles.sides[cell], height: particles.sides[cell])
             let art = name.isEmpty ? nil : images.art(name), base = name.isEmpty ? side : images.size(name) ?? side
             for spark in particles.sparks[range] {
+                let ink = spark.ink.opaque(1), tint = particles.tinted[cell] ? ink : nil
                 let size = CGSize(width: base.width * spark.scale, height: base.height * spark.scale)
                 let rect = CGRect(x: spark.x - size.width / 2, y: spark.y - size.height / 2, width: size.width, height: size.height)
                 switch art {
-                case let .vector(vector, _)?:
+                case let .vector(vector, icon)?:
                     var rotated = c
+                    rotated.alpha *= spark.ink.a
                     rotated.t = Affine.translation(-spark.x, -spark.y).then(.rotation(spark.turn)).then(.translation(spark.x, spark.y)).then(c.t)
-                    rotated.vector(vector, rect, current: spark.ink, tint: spark.ink)
+                    rotated.vector(vector, rect, current: ink, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
                 case let .bitmap(id, _)?:
                     var faded = c
                     faded.alpha *= spark.ink.a
-                    _ = faded.image(id, rect, picture: rect, Radii(), time: time, tint: spark.ink.opaque(1))
+                    _ = faded.image(id, rect, picture: rect, Radii(), time: time, tint: tint)
                 case nil:
                     c.fill(rect, Radii(Double(min(size.width, size.height)) / 2), spark.ink)
                 }
@@ -807,19 +824,27 @@ final class Painter {
         if art?(name, c, rect) == true { return }
         switch images.art(name) {
         case let .vector(vector, icon)?:
-            var c = c
-            var placed = Self.placed(images.size(name) ?? vector.size, in: rect, mode: mode)
-            if let base = icon.base {
-                let k = placed.width / CGFloat(base.side), plate = placed.insetBy(dx: k * CGFloat(base.inset), dy: k * CGFloat(base.inset))
-                let radius = base.shape == "circle" ? Double(plate.width) / 2 : base.shape == "round" ? Double(k) * 5 : 0
-                c.fill(plate, Radii(radius), palette.ink(base.color))
-                placed = CGRect(x: placed.midX - vector.size.width * k / 2, y: placed.midY - vector.size.height * k / 2, width: vector.size.width * k, height: vector.size.height * k)
+            func body(_ c: Canvas) {
+                var c = c
+                let size = images.size(name) ?? vector.size
+                var placed = Self.placed(size, in: rect, mode: mode)
+                if mode == "stretch", size.width > 0, size.height > 0 {
+                    c.t = Affine.scale(Double(rect.width / size.width), Double(rect.height / size.height)).then(.translation(Double(rect.minX), Double(rect.minY))).then(c.t)
+                    placed = CGRect(origin: .zero, size: size)
+                }
+                if let base = icon.base {
+                    let k = placed.width / CGFloat(base.side), plate = placed.insetBy(dx: k * CGFloat(base.inset), dy: k * CGFloat(base.inset))
+                    let radius = base.shape == "circle" ? Double(plate.width) / 2 : base.shape == "round" ? Double(k) * 5 : 0
+                    c.fill(plate, Radii(radius), palette.ink(base.color))
+                    placed = CGRect(x: placed.midX - vector.size.width * k / 2, y: placed.midY - vector.size.height * k / 2, width: vector.size.width * k, height: vector.size.height * k)
+                }
+                if icon.flip == true || icon.mirror == true {
+                    let x = Double(placed.midX), y = Double(placed.midY)
+                    c.t = Affine.translation(-x, -y).then(.scale(icon.mirror == true ? -1 : 1, icon.flip == true ? -1 : 1)).then(.translation(x, y)).then(c.t)
+                }
+                c.vector(vector, placed, current: current, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
             }
-            if icon.flip == true || icon.mirror == true {
-                let x = Double(placed.midX), y = Double(placed.midY)
-                c.t = Affine.translation(-x, -y).then(.scale(icon.mirror == true ? -1 : 1, icon.flip == true ? -1 : 1)).then(.translation(x, y)).then(c.t)
-            }
-            c.vector(vector, placed, current: current, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
+            if mode == "fill" || mode == "center" { c.clipping(rect, radii, body) } else { body(c) }
         case let .bitmap(id, scale)?:
             let size = CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale)
             let soft = blur > 0 && !mode.hasPrefix("slice") && !mode.hasPrefix("nine") && c.blurred(id, rect, picture: Self.placed(size, in: rect, mode: mode), radius: blur, time: time, tint: tint)

@@ -36,34 +36,20 @@ enum DrawOp {
 struct FlatPlan {
     var ops: [DrawOp] = []
     var overlays: [[DrawOp]] = []
-    private var lifted: [CGRect] = []
-    private var raised: [(CGRect, Int)] = []
-
-    static func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
-        let i = a.intersection(b)
-        return !i.isNull && i.width > 0 && i.height > 0
-    }
+    private var levels = FlatLevels()
 
     mutating func lift(_ r: CGRect) {
-        lifted.append(r)
+        levels.lift(r)
     }
 
     mutating func append(_ op: DrawOp) {
-        if lifted.isEmpty {
-            ops.append(op)
-            return
-        }
-        let r = op.rect
-        var level = 0
-        for (i, l) in lifted.enumerated() where i + 1 > level && FlatPlan.overlaps(l, r) { level = i + 1 }
-        for (q, l) in raised where l > level && FlatPlan.overlaps(q, r) { level = l }
+        let level = levels.level(of: op.rect)
         if level == 0 {
             ops.append(op)
             return
         }
         while overlays.count < level { overlays.append([]) }
         overlays[level - 1].append(op)
-        raised.append((r, level))
     }
 }
 
@@ -194,7 +180,7 @@ final class FlatLayer: LoomLayer {
     }
 }
 
-enum Flattener {
+extension Flattener {
     private enum Scope {
         case row
         case drawnRoot
@@ -205,49 +191,22 @@ enum Flattener {
         hasFlatStyles(e, scope: .row)
     }
 
-    private static func hasFlatKinds(_ e: Element) -> Bool {
-        switch e.kind {
-        case .forEach where e.style.onMove != nil: return false
-        case .storyRing, .glassWave: return false
-        case .toggle, .slider, .stepSlider, .segments, .media, .textField, .spinner, .scroll, .hscroll, .list, .hlist, .progress, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .waveform, .colorPicker, .codeField, .keyEntry, .chart, .chartPreview, .chartLegend: return false
-        default: break
-        }
-        for c in e.children where !hasFlatKinds(c) { return false }
-        return true
-    }
-
     static func isDrawnTextBox(_ e: Element) -> Bool {
         let s = e.style
-        guard !e.children.isEmpty, s.background != nil, case .record = s.corners, e.kind != .text, e.kind != .circle, e.kind != .image, e.kind != .svg, !e.kind.isTransparent else { return false }
-        guard s.opacity == 1, s.borderWidth == 0, s.borderSides == .null, s.pathData.isEmpty, let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius), radii.drawn, radii.uniform != nil else { return false }
-        return onlyText(e) && hasFlatStyles(e, scope: .drawnRoot)
-    }
-
-    private static func onlyText(_ e: Element) -> Bool {
-        for c in e.children {
-            if c.style.opacity != 1 { return false }
-            if c.kind == .text { continue }
-            guard c.kind.isTransparent, onlyText(c) else { return false }
-        }
-        return true
+        guard isTextBox(e), let radii = LoomCornerRadii(s.corners, fallback: s.cornerRadius), radii.drawn, radii.uniform != nil else { return false }
+        return hasFlatStyles(e, scope: .drawnRoot)
     }
 
     private static func hasFlatStyles(_ e: Element, scope: Scope) -> Bool {
         let s = e.style
-        if s.needsLayer {
-            if scope == .drawnRoot ? s.hasNonShapeEffects : s.hasEffects { return false }
-            if s.animation > 0 || s.glassGroup >= 0 || (!s.transition.isEmpty && s.transition != "none") || s.shadow > 0 || s.pressScale != 1 || s.hoverColor != nil || s.ripple != nil { return false }
-            if s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.colorCurve != nil || !s.contentTransition.isEmpty || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.zIndex != 0 || s.keyframes != nil || s.flightTargetId != nil { return false }
-        }
+        if needsOwnLayer(s, isDrawnShape: scope == .drawnRoot) { return false }
         if s.flipsForRightToLeft { return false }
         if e.kind == .text && (!s.secretText.isEmpty || s.selectable || TextSystem.hasSpoilers(s) || TextSystem.hasEmoji(s) || !s.counter.isEmpty || s.roll != .null || (e.textLayout as? TextBox).map({ $0.rastersOnMain || !$0.spoilers.isEmpty || !$0.emojis.isEmpty }) == true) { return false }
         if s.hasStateContent || s.crossfade > 0 || s.hardEdges || s.aboveNatives || s.belowNatives { return false }
         if e.kind == .image && (!s.checkmark.isEmpty || LoomImageNames.isWatched(LoomSymbolStyle.fallback(e, name: s.image) ?? s.image) || Renderer.viewportRect(s.contentMode) != nil) { return false }
         if scope != .child && !hasFlatKinds(e) { return false }
         for c in e.children {
-            if !c.children.isEmpty && (c.style.opacity != 1 || c.style.clip) { return false }
-            if c.kind == .image && c.style.opacity != 1 && (c.style.background != nil || c.style.borderWidth > 0) { return false }
-            if !hasFlatStyles(c, scope: .child) { return false }
+            if blendsAsGroup(c) || !hasFlatStyles(c, scope: .child) { return false }
         }
         return true
     }

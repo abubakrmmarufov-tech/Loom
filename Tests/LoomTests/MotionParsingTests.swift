@@ -147,6 +147,29 @@ final class MotionParsingTests: XCTestCase {
         XCTAssertEqual(delayed.1, LoomCurve(kind: .timing("default"), duration: 0.4, delay: 0.1))
     }
 
+    func testACurveWrittenAsACallKeepsItsNameAndArguments() throws {
+        func style(_ modifier: String) throws -> ElementStyle {
+            let runtime = LoomRuntime(document: try LoomCompiler.compile("state on = true\nRect().\(modifier)"))
+            _ = runtime.flush()
+            return runtime.root.style
+        }
+        func assertSame(_ call: String, _ labels: String, line: UInt = #line) throws {
+            let written = try style("animation(\(call))"), expected = try style("animation(\(labels))")
+            XCTAssertEqual(written.animationCurve, expected.animationCurve, call, line: line)
+            XCTAssertEqual(written.animation, expected.animation, call, line: line)
+            XCTAssertEqual(try style("colorAnimation(\(call))").colorCurve, expected.animationCurve, call, line: line)
+        }
+        try assertSame(".linear(duration: 0.4)", "duration: 0.4, curve: .linear")
+        try assertSame(".easeOut(0.4)", "duration: 0.4, curve: .easeOut")
+        try assertSame(".bouncy(duration: 0.4)", "duration: 0.4, curve: .bouncy")
+        try assertSame(".easeOut(duration: 0.4), delay: 0.1", "duration: 0.4, curve: .easeOut, delay: 0.1")
+        try assertSame("on ? .linear(duration: 0.4) : .spring, delay: 0.1", "duration: 0.4, curve: .linear, delay: 0.1")
+        try assertSame(".spring(response: 0.4, bounce: 0.2)", "spring: 0.4, bounce: 0.2")
+        try assertSame(".spring(response: 0.4, bounce: 0.2), delay: 0.1", "spring: 0.4, bounce: 0.2, delay: 0.1")
+        try assertSame("curve: .spring(response: 0.4), delay: 0.1", "spring: 0.4, delay: 0.1")
+        try assertSame(".spring(bounce: 0.3)", "spring: 0.5, bounce: 0.3")
+    }
+
     func testKeyframesParseTracksAliasesCurvesAndBounds() {
         XCTAssertNil(LoomKeyframes.parse(.int(1)))
         XCTAssertNil(LoomKeyframes.parse(.record(["opacity": .list([.double(1)])])))

@@ -14,7 +14,7 @@ public final class HostStatusBus: StatusNotifierBus {
     private var numbers: [String: Int32] = [:]
     private var names: [Int32: String] = [:]
 
-    private init() {}
+    init() {}
 
     public static func connect() -> HostStatusBus? {
         lock.withLock {
@@ -39,7 +39,7 @@ public final class HostStatusBus: StatusNotifierBus {
         calls.async {
             self.publish(item)
             let accepted = loom_tray_register()
-            DispatchQueue.main.async { reply(accepted) }
+            HostMainQueue.async { reply(accepted) }
         }
     }
 
@@ -80,7 +80,7 @@ public final class HostStatusBus: StatusNotifierBus {
         }
     }
 
-    private func receive(_ kind: UInt32, id: Int32) {
+    func receive(_ kind: UInt32, id: Int32) {
         if kind == 5 { Self.lock.withLock { Self.connected = nil } }
         let event: StatusNotifierEvent? = switch kind {
         case 0: .watcherAvailable
@@ -90,7 +90,7 @@ public final class HostStatusBus: StatusNotifierBus {
         default: lock.withLock { names[id] }.map { .menuItem($0) }
         }
         guard let event else { return }
-        DispatchQueue.main.async {
+        HostMainQueue.async {
             self.lock.withLock { Array(self.handlers.values) }.forEach { $0(event) }
         }
     }

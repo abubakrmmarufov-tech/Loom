@@ -173,6 +173,7 @@ public final class LoomLayoutSession {
         let distance: CGFloat
         let position: CGFloat
         let offset: CGFloat
+        var mirroredWidth: CGFloat = 0
     }
 
     private static let anchorCandidateLimit = 160
@@ -270,7 +271,7 @@ public final class LoomLayoutSession {
             guard let element = anchor.element, let index = anchor.rows.index(ofRealizedRow: element),
                   RowWindow(anchor.rows, in: viewport)?.scroll === anchor.scroll else { continue }
             anchors.append(RowAnchor(rows: anchor.rows, scroll: anchor.scroll, element: element, row: index, distance: -.infinity,
-                                     position: anchor.position, offset: anchor.offset))
+                                     position: anchor.position, offset: anchor.offset, mirroredWidth: anchor.mirroredWidth))
         }
         for rows in runtime.lazyForEaches where !rows.isConcealed {
             guard let window = RowWindow(rows, in: viewport), let scroll = window.scroll, !scroll.sticksToBottom,
@@ -278,7 +279,7 @@ public final class LoomLayoutSession {
             let row = window.firstBuiltRow(from: window.top)
             let distance = window.top - window.start(of: row)
             guard distance >= 0 else { continue }
-            let anchor = RowAnchor(rows: rows, scroll: scroll, element: nil, row: row, distance: distance, position: window.position(of: row), offset: window.scrollOffset)
+            let anchor = RowAnchor(rows: rows, scroll: scroll, element: nil, row: row, distance: distance, position: window.position(of: row), offset: window.scrollOffset, mirroredWidth: window.mirroredWidth)
             if let known = anchors.firstIndex(where: { $0.scroll === scroll }) {
                 if distance < anchors[known].distance { anchors[known] = anchor }
             } else {
@@ -293,7 +294,7 @@ public final class LoomLayoutSession {
         let moved = window.position(of: anchor.row) - anchor.position
         let clamped = window.scrollOffset <= anchor.offset && window.scrollOffset >= anchor.scroll.maxScrollOffset - 0.5
         if keepsNewOffset, window.scrollOffset != anchor.offset, !clamped, !anchor.scroll.sticksToBottom { return false }
-        let target = anchor.offset + moved
+        let target = anchor.offset + moved + anchor.mirroredWidth - window.mirroredWidth
         if window.horizontal {
             anchor.scroll.scrollOffset.x = min(max(0, target), max(0, anchor.scroll.contentSize.width - anchor.scroll.frame.width))
         } else {
@@ -365,6 +366,8 @@ private struct RowWindow {
         length = distorted ? .infinity : horizontal ? frame.width : frame.height
         if distorted { top = 0 } else if let mirroredExtent { top = mirroredExtent - offset + origin + translation - length } else { top = offset - origin - translation }
     }
+
+    var mirroredWidth: CGFloat { mirroredExtent == nil ? 0 : scroll?.frame.width ?? 0 }
 
     var scrollOffset: CGFloat { (horizontal ? scroll?.scrollOffset.x : scroll?.scrollOffset.y) ?? 0 }
 

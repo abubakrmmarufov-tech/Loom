@@ -137,4 +137,10 @@ final class TextRunsTests: XCTestCase {
         let large = String(repeating: "😀", count: VM.stringLimit / 4)
         XCTAssertNil(LoomTextEdits("a", marks: [(NSRange(location: 0, length: 0), large)]))
     }
+
+    func testAClearSpanIsTransparentAndAColourThatCannotBeReadIsNone() {
+        let rich = LoomSpans.parse(.list(["clear", "none", "red", "", "nope@"].map { .record(["text": .string("a"), "color": .string($0)]) }))
+        XCTAssertEqual(rich.runs.map(\.color), [.rgba(0), .rgba(0), .token("red"), nil, nil])
+        XCTAssertEqual(LoomSpans.parse(LoomParsedSpans(rich).asValueList()).runs.map(\.color), rich.runs.map(\.color))
+    }
 }

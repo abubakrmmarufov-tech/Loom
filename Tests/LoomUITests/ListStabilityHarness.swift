@@ -3,6 +3,7 @@ import Metal
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
+import LoomCoreAnimation
 @testable import LoomUI
 
 final class ListTestRenderer {

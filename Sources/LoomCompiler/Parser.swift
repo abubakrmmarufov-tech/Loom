@@ -1,10 +1,43 @@
 import LoomCore
 
+extension Lexer {
+    mutating func documentTokens() throws -> [Token] {
+        do {
+            let document = try tokens()
+            if let unclosedComment { try checkDocument(document, before: unclosedComment) }
+            return document
+        } catch let error as CompileError where unclosedComment == nil {
+            let end = Location(line: line, column: col, offset: u16)
+            var parser = Parser(produced + [Token(kind: .eof, loc: end)])
+            guard !spanningStrings.isEmpty, let failure = parser.fileFailure(), !parser.foundUnclosedBrace, (failure.line, failure.column) < (end.line, end.column) else { throw error }
+            guard let unclosed = spanningStrings.last(where: { ($0.line, $0.column) <= (failure.line, failure.column) }) else { throw failure }
+            throw CompileError(message: "unterminated string", line: unclosed.line, column: unclosed.column)
+        }
+    }
+
+    private mutating func checkDocument(_ document: [Token], before comment: Location) throws {
+        var parser = Parser(document)
+        let isHidden: Bool
+        do {
+            let file = try parser.file()
+            isHidden = file.roots.isEmpty && !file.isModule
+        } catch let failure as CompileError {
+            isHidden = parser.foundUnclosedBrace || (failure.line, failure.column) >= (comment.line, comment.column)
+        }
+        guard !isHidden else { throw CompileError(message: "unterminated comment", line: comment.line, column: comment.column) }
+        var warning = CompileError(message: "this /* has no */, so the rest of the document is a comment", line: comment.line, column: comment.column)
+        warning.strict = true
+        warnings.append(warning)
+    }
+}
+
 struct Parser {
     var tokens: [Token]
     var p = 0
     let recordsViewSpans: Bool
     var spans: [Int: Int] = [:]
+    var nameOffsets: [Int] = []
+    var valueOffsets: [Int] = []
     var imports: Set<String> = []
     var moduleAliases: Set<String> = []
     var enumNames: Set<String> = []
@@ -17,6 +50,7 @@ struct Parser {
     static let maxReturnChain = 1024
     var returnChain = 0
     var returnChainTooLong = false
+    var foundUnclosedBrace = false
     static let gameAssetKeywords: Set<String> = ["pixels", "tilemap", "spritesheet"]
     static let maxConditionalChain = 1024
     var conditionalChain = 0
@@ -50,6 +84,11 @@ struct Parser {
 
     mutating func next() { if p < tokens.count - 1 { p += 1 } }
 
+    mutating func nextName() {
+        if recordsViewSpans { nameOffsets.append(loc.offset) }
+        next()
+    }
+
     mutating func expect(_ s: String) throws {
         guard isSymbol(s) else { throw error("expected '\(s)'") }
         next()
@@ -57,8 +96,17 @@ struct Parser {
 
     mutating func ident() throws -> String {
         guard case let .ident(s) = tok.kind else { throw error("expected identifier") }
-        next()
+        nextName()
         return s
+    }
+
+    mutating func fileFailure() -> CompileError? {
+        do {
+            _ = try file()
+            return nil
+        } catch {
+            return error as? CompileError
+        }
     }
 
     mutating func file(allowingComponentOverrides: Bool = false) throws -> FileAST {
@@ -111,30 +159,14 @@ struct Parser {
                 next()
                 let l = loc
                 let name = try ident()
-                try expect("(")
-                var args: [(String?, ExprAST)] = []
-                while !isSymbol(")") {
-                    var label: String? = nil
-                    if case let .ident(n) = tok.kind, isSymbol(":", at: 1) { label = n; next(); next() }
-                    args.append((label, try expr()))
-                    if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
-                }
-                next()
+                let args = try argList()
                 guard !f.voxels.contains(where: { $0.name == name }) else { throw CompileError(message: "voxels \(name) is declared twice", line: l.line, column: l.column) }
                 f.voxels.append((name, args, l))
             } else if case let .ident(keyword) = tok.kind, Parser.gameAssetKeywords.contains(keyword), case .ident = tokens[min(p + 1, tokens.count - 1)].kind, isSymbol("(", at: 2) {
                 next()
                 let l = loc
                 let name = try ident()
-                try expect("(")
-                var args: [(String?, ExprAST)] = []
-                while !isSymbol(")") {
-                    var label: String? = nil
-                    if case let .ident(n) = tok.kind, isSymbol(":", at: 1) { label = n; next(); next() }
-                    args.append((label, try expr()))
-                    if isSymbol(",") { next() } else if !isSymbol(")") { throw error("expected ',' or ')'") }
-                }
-                next()
+                let args = try argList()
                 guard !f.gameAssets.contains(where: { $0.keyword == keyword && $0.name == name }) else { throw CompileError(message: "\(keyword) \(name) is declared twice", line: l.line, column: l.column) }
                 f.gameAssets.append((keyword, name, args, l))
             } else if isIdent("import") {
@@ -216,6 +248,7 @@ struct Parser {
                 }
                 f.components[name] = ComponentAST(name: name, params: params, body: try viewBlock(), paramTypes: annotations, loc: declaration)
             } else {
+                guard !isSymbol("}") else { throw surplusBrace() }
                 f.roots.append(try view())
             }
         }
@@ -283,10 +316,14 @@ struct Parser {
             let savedP = p
             let savedDepth = depth
             let savedWarningCount = warnings.count
+            let savedNameCount = nameOffsets.count
             var pureFailure: CompileError? = nil
             var actionFailure: CompileError? = nil
             do {
                 let pureBlock = try parsePureFunctionBlock()
+                guard !pureBlock.body.containsAwait, !pureBlock.bindings.contains(where: { $0.value.containsAwait }) else {
+                    throw CompileError(message: "await is only allowed inside actions", line: l.line, column: l.column)
+                }
                 if !pureBlock.bindings.isEmpty { f.funcBindings[name] = pureBlock.bindings }
                 f.functions.append((name, params, pureBlock.body, l))
                 if !pureBlock.bindings.isEmpty, generics.isEmpty, let stmts = actionReading(endingIn: pureBlock.body, from: savedP) {
@@ -300,10 +337,12 @@ struct Parser {
             p = savedP
             depth = savedDepth
             warnings.removeLast(warnings.count - savedWarningCount)
+            nameOffsets.removeLast(nameOffsets.count - savedNameCount)
             var actionBody: [StmtAST]? = nil
             do {
                 actionBody = try actionBlock()
             } catch let failure as CompileError {
+                if foundUnclosedBrace { throw failure }
                 actionFailure = failure
             }
             if let stmts = actionBody {
@@ -322,6 +361,7 @@ struct Parser {
             p = savedP
             depth = savedDepth
             warnings.removeLast(warnings.count - savedWarningCount)
+            nameOffsets.removeLast(nameOffsets.count - savedNameCount)
             next()
             do {
                 let body = try expr()
@@ -450,7 +490,7 @@ struct Parser {
         try expect("{")
         var out: [ViewAST] = []
         while !isSymbol("}") {
-            guard tok.kind != .eof else { throw error("unexpected end of file, expected '}'") }
+            try checkBlockContinues()
             out.append(try view())
         }
         next()
@@ -579,16 +619,17 @@ struct Parser {
     }
 
     private mutating func argument() throws -> Arg {
+        let l = loc
         let label = consumeArgumentLabel()
         let value: ArgValue = isSymbol("{") && !isSymbol("...", at: 1) ? .action(try actionBlock()) : .expr(try expr())
-        return Arg(label: label, value: value)
+        return Arg(label: label, value: value, loc: l)
     }
 
     mutating func actionBlock() throws -> [StmtAST] {
         try expect("{")
         var out: [StmtAST] = []
         while !isSymbol("}") {
-            guard tok.kind != .eof else { throw error("unexpected end of file in action") }
+            try checkBlockContinues()
             out.append(try statement())
         }
         next()
@@ -635,7 +676,7 @@ struct Parser {
             guard isIdent("catch") else { throw error("expected 'catch' after try block") }
             next()
             var errName: String? = nil
-            if case let .ident(n) = tok.kind, !isSymbol("{") { errName = n; next() }
+            if case let .ident(n) = tok.kind, !isSymbol("{") { errName = n; nextName() }
             let catchBody = try actionBlock()
             return .tryCatch(body: body, error: errName, catchBody: catchBody, loc: l)
         }
@@ -670,7 +711,7 @@ struct Parser {
             }
             next()
             var args: [ExprAST] = []
-            while isSymbol(",") { next(); args.append(try expr()) }
+            while consume(","), !isSymbol(")") { args.append(try expr()) }
             try expect(")")
             return .emit(name, args)
         }
@@ -743,6 +784,7 @@ struct Parser {
             case "append":
                 try expect("(")
                 let e = try index == nil && field == nil ? expr() : operand("$value", awaited: &awaited)
+                _ = consume(",")
                 try expect(")")
                 guard index != nil || field != nil else { return .append(name, e, l) }
                 let current = Parser.read(name, index, field, l, fieldLocation)
@@ -752,6 +794,7 @@ struct Parser {
                 try expect("(")
                 if isIdent("at"), isSymbol(":", at: 1) { next(); next() }
                 let e = try index == nil && field == nil ? expr() : operand("$value", awaited: &awaited)
+                _ = consume(",")
                 try expect(")")
                 guard index != nil || field != nil else { return .remove(name, e, l) }
                 return Parser.after(awaited, Parser.store(name, index, field, .call("$removeAt", [Parser.read(name, index, field, l, fieldLocation), e], l), l))
@@ -775,8 +818,14 @@ struct Parser {
         }
         if let op = compound {
             next()
-            let e = try expr()
+            var value: [StmtAST] = []
+            let e = try index == nil && field == nil ? expr() : operand("$value", awaited: &value)
             guard index != nil || field != nil else { return .compound(name, op, e, l) }
+            if let i = index, !value.isEmpty, awaited.isEmpty {
+                awaited.append(.local("$index", i, mutable: false, l, nil))
+                index = .ident("$index", l)
+            }
+            awaited += value
             return Parser.after(awaited, Parser.store(name, index, field, .binary(op, Parser.read(name, index, field, l, fieldLocation), e), l))
         }
         if index == nil && field == nil { throw error("expected an assignment") }
@@ -872,7 +921,12 @@ struct Parser {
         try enter()
         defer { depth -= 1 }
         if consume("!") { return .unary(.not, try unary()) }
-        if consume("-") { return .unary(.neg, try unary()) }
+        if consume("-") {
+            let isMinimumMagnitude = tok.integerMagnitude == Int.min.magnitude
+            let operand = try unary()
+            if isMinimumMagnitude, case .literal(.double) = operand { return .literal(.int(.min)) }
+            return .unary(.neg, operand)
+        }
         if let l = consumeIdentifier("await") { return try awaitExpression(l) }
         return try postfix(try primary())
     }
@@ -915,6 +969,9 @@ struct Parser {
                     next()
                     let fieldLocation = loc
                     next()
+                    guard !isSymbol("(") else {
+                        throw CompileError(message: "unknown function \(f): a value takes only functions of the standard library, as in name.upper()", line: fieldLocation.line, column: fieldLocation.column)
+                    }
                     if Parser.environmentFields.contains(f), case let .ident("env", identLocation) = e {
                         let slot = "env." + f
                         if !environmentSlots.contains(where: { $0.0 == slot }) { environmentSlots.append((slot, identLocation)) }
@@ -985,9 +1042,9 @@ struct Parser {
         let (form, l) = primaryForm()
         switch form {
         case let .number(v, isInt):
-            let exact = tok.integer
+            let magnitude = tok.integerMagnitude
             next()
-            if isInt, let exact { return .literal(.int(exact)) }
+            if let magnitude, let exact = Int(exactly: magnitude) { return .literal(.int(exact)) }
             return .literal(isInt && v < 9e15 ? .int(Int(v)) : .double(v))
         case let .string(s): return try stringLiteral(s, l)
         case .qualifiedCall: return try qualifiedCallExpression(l)
@@ -1045,7 +1102,7 @@ struct Parser {
     }
 
     private mutating func singleParameterLambda(_ name: String, _ l: Location) throws -> ExprAST {
-        next(); next()
+        nextName(); next()
         return .lambda([name], try expr(), l)
     }
 
@@ -1061,7 +1118,8 @@ struct Parser {
     }
 
     private mutating func identifierExpression(_ name: String, _ l: Location) throws -> ExprAST {
-        next()
+        if recordsViewSpans { valueOffsets.append(l.offset) }
+        nextName()
         switch name {
         case "true": return .literal(.bool(true))
         case "false": return .literal(.bool(false))

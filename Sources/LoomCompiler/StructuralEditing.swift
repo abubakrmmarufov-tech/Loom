@@ -21,14 +21,17 @@ extension LoomElementSource {
         return String(text(start..<position).prefix { $0 == " " || $0 == "\t" })
     }
 
-    private func reindent(_ node: Node, to prefix: String) -> String {
-        let original = indent(node.range.lowerBound)
+    func indent(_ node: Node) -> String { indent(node.range.lowerBound) }
+
+    func reindent(_ node: Node, range: Range<Int>? = nil, to prefix: String) -> String {
+        let original = indent(node), range = range ?? node.range
+        guard prefix != original else { return text(range) }
         let strings = tokens.filter {
             guard case .string = $0.kind else { return false }
-            return node.range.contains($0.loc.offset)
+            return range.contains($0.loc.offset)
         }
-        var offset = node.range.lowerBound
-        return text(node.range).unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).enumerated().map { i, line in
+        var offset = range.lowerBound
+        return text(range).unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).enumerated().map { i, line in
             let start = offset
             offset += line.utf16.count + 1
             if i == 0 || line.isEmpty || line == "\r" || strings.contains(where: { $0.loc.offset < start && start < $0.end }) { return line }
@@ -49,6 +52,29 @@ extension LoomElementSource {
         return bounds + [isOnItsOwnLine ? lineEnd(node.range.upperBound) : node.range.upperBound]
     }
 
+    func modifierTexts(_ node: Node, indentedBy prefix: String) throws -> [String] {
+        let bounds = try modifierBounds(node)
+        return zip(bounds, bounds.dropFirst()).map { reindent(node, range: $0..<$1, to: prefix) }
+    }
+
+    func replacingModifier(at index: Int, of target: Node, with item: String) throws -> String {
+        var modifiers = try modifierTexts(target, indentedBy: indent(target))
+        modifiers[index] = item
+        return try joining(modifiers, of: target, bounds: modifierBounds(target))
+    }
+
+    private func joining(_ modifiers: [String], of target: Node, bounds: [Int]) throws -> String {
+        let range = target.range, padding = indent(range.lowerBound)
+        let head = range.lowerBound..<(bounds.first ?? range.upperBound), tail = bounds.last ?? range.upperBound
+        let view = modifiers.reduce(text(head)) { separating($0, from: $1, indent: padding + "    ") + $1 }
+        let line = source.lineRange(for: NSRange(location: tail, length: 0))
+        let closed = separating(view, from: text(tail..<(line.location + line.length)), indent: padding)
+        let result = try replace([(range.lowerBound..<tail, closed)])
+        let end = LoomSyntax.lexed(view).tokens.last { $0.kind != .eof }?.end ?? 0
+        guard try LoomElementSource(result).spans[range.lowerBound] == range.lowerBound + end else { throw problem("Expected a modifier") }
+        return result
+    }
+
     func insertingModifier(at index: Int, of prior: Node, from old: LoomElementSource, into target: Node) throws -> String {
         var following = Dictionary(grouping: prior.modifiers.dropFirst(index + 1), by: \.name).mapValues(\.count)
         var position = target.modifiers.count
@@ -58,8 +84,7 @@ extension LoomElementSource {
             following[name] = count - 1
             position = i
         }
-        let previous = try old.modifierBounds(prior)
-        let item = old.text(previous[index]..<previous[index + 1])
+        let item = try old.modifierTexts(prior, indentedBy: indent(target))[index]
         let point = try modifierBounds(target)[position]
         let prefix = target.range.lowerBound..<point
         let line = source.lineRange(for: NSRange(location: point, length: 0))
@@ -135,14 +160,7 @@ extension LoomElementSource {
                 } ?? modifiers.count
                 modifiers.insert(item, at: index)
             }
-            let head = range.lowerBound..<(bounds.first ?? range.upperBound), tail = bounds.last ?? range.upperBound
-            let view = modifiers.reduce(text(head)) { separating($0, from: $1, indent: padding + "    ") + $1 }
-            let line = source.lineRange(for: NSRange(location: tail, length: 0))
-            let closed = separating(view, from: text(tail..<(line.location + line.length)), indent: padding)
-            let result = try replace([(range.lowerBound..<tail, closed)])
-            let end = LoomSyntax.lexed(view).tokens.last { $0.kind != .eof }?.end ?? 0
-            guard try LoomElementSource(result).spans[range.lowerBound] == range.lowerBound + end else { throw problem("Expected a modifier") }
-            return result
+            return try joining(modifiers, of: target, bounds: bounds)
         case "replace":
             let value = try field("value")
             let fragment = try LoomElementSource(value)
@@ -154,10 +172,12 @@ extension LoomElementSource {
             let replacement = container + " {" + newline + padding + "    " + reindent(target, to: padding + "    ") + newline + padding + "}"
             return try replace([(range, replacement)])
         case "unwrap":
-            guard target.children.count == 1, case let .call(_, _, _, _, _, loc) = target.children[0],
-                  let end = spans[loc.offset] else { throw problem("Unwrap needs exactly one child call") }
+            guard target.children.count == 1, case let .call(_, _, _, _, _, loc) = target.children[0], let end = spans[loc.offset],
+                  let open = tokens.last(where: { $0.end <= loc.offset }), let close = tokens.first(where: { $0.loc.offset >= end }) else { throw problem("Unwrap needs exactly one child call") }
             let child = Node(name: "", range: loc.offset..<end, modifiers: [], children: [])
-            return try replace([(range, reindent(child, to: padding))])
+            let content = reindent(child, range: open.end..<close.loc.offset, to: padding).trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = source.lineRange(for: NSRange(location: range.upperBound, length: 0))
+            return try replace([(range, separating(content, from: text(range.upperBound..<(line.location + line.length)), indent: padding))])
         case "move":
             let offset: Int, newIndent: String, insertion: String
             if let before = op["before"] {
@@ -183,14 +203,29 @@ extension LoomElementSource {
         case "extract":
             let name = try identifier(field("component"))
             guard file.components[name] == nil else { throw problem("Duplicate component") }
-            let component = ["component " + name + "() {", "    " + reindent(target, to: "    "), "}", "", ""].joined(separator: lineEnding)
-            let result = try replace([(range, name + "()")])
+            guard nodes("@" + name).isEmpty else { throw problem("The document already uses a view named " + name) }
+            let names = try namesRead(in: target)
+            let header = "component " + name + "(" + names.joined(separator: ", ") + ") {"
+            let component = [header, "    " + reindent(target, to: "    "), "}", "", ""].joined(separator: lineEnding)
+            let hasContent = tokens.contains { range.contains($0.loc.offset) && $0.kind == .ident("content") && !nameOffsets.contains($0.loc.offset) }
+            let call = name + "(" + names.map { $0 + ": " + $0 }.joined(separator: ", ") + ")" + (hasContent ? " { content }" : "")
+            let result = try replace([(range, call)])
             guard let start = file.roots.compactMap({ item -> Int? in
                 if case let .call(_, _, _, _, _, location) = item { return location.offset }
                 return nil
             }).first, start <= range.lowerBound else { throw problem("Extract from a root call or its children") }
             return (result as NSString).replacingCharacters(in: NSRange(location: start, length: 0), with: component)
         default: throw problem("Unknown edit operation " + action)
+        }
+    }
+
+    private func namesRead(in target: Node) throws -> [String] {
+        let words = tokens.indices.filter { target.range.contains(tokens[$0].loc.offset) }
+        return try namesAround(target).reduce(into: []) { names, name in
+            let isRead = try words.contains {
+                try nameOffsets.contains(tokens[$0].loc.offset) && refers(to: name, tokens, at: $0) || interpolation(tokens[$0], refersTo: name)
+            }
+            if isRead, !names.contains(name) { names.append(name) }
         }
     }
 
@@ -206,8 +241,10 @@ extension LoomElementSource {
         let positional = Int(label)
         let addition = try positional == nil ? identifier(label) + ": " + (value ?? "") : value ?? ""
         let open = index + 1
+        let isAction = value.map { LoomSyntax.lexed($0).tokens.first?.kind == .symbol("{") } ?? false
         if tokens[open].kind != .symbol("(") {
             guard value != nil, positional == nil || positional == 0 else { throw problem("No arguments") }
+            if isAction, positional == 0, modifier != nil, let block = actionBlock(at: open) { return try replace([(block, addition)]) }
             let point = tokens[index].end
             return try replace([(point..<point, "(" + addition + ")")])
         }
@@ -234,6 +271,10 @@ extension LoomElementSource {
                     return try replace([(offset..<tokens[i].loc.offset, "")])
                 }
                 guard value != nil, positional == nil || positional == arguments.count else { throw problem("Parameter is absent") }
+                let hasTitle = arguments.contains { $0.count < 2 || tokens[$0.lowerBound + 1].kind != .symbol(":") }
+                if isAction, positional != nil, modifier != nil || target.name == "Button" && hasTitle, let block = actionBlock(at: i + 1) {
+                    return try replace([(block, addition)])
+                }
                 let point = arguments.last.map { tokens[$0.upperBound - 1].end } ?? tokens[open].end
                 let divider = arguments.isEmpty ? "" : ", "
                 return try replace([(point..<point, divider + addition)])
@@ -247,20 +288,50 @@ extension LoomElementSource {
         throw problem("Unclosed argument list")
     }
 
+    private func actionBlock(at brace: Int) -> Range<Int>? {
+        guard tokens[brace].kind == .symbol("{") else { return nil }
+        var depth = 0
+        let end = tokens[brace...].first {
+            if $0.kind == .symbol("{") { depth += 1 }
+            if $0.kind == .symbol("}") { depth -= 1 }
+            return depth == 0
+        }
+        return end.map { tokens[brace].loc.offset..<$0.end }
+    }
+
     private func rename(_ old: String, _ new: String) throws -> String {
         let parameters = file.components.values.flatMap { $0.params.map { $0.0 } } + file.handlers.flatMap(\.params) + file.actionFunctions.values.flatMap(\.params)
         let isAnnotatedParameter = file.functionTypes.values.contains { $0.parameters[old] != nil }
-        guard file.state.contains(where: { $0.0 == old }), file.components[old] == nil, !isAnnotatedParameter, !parameters.contains(old), !parameters.contains(new),
+        guard let declaration = file.state.first(where: { $0.0 == old })?.2.offset, file.components[old] == nil, !isAnnotatedParameter, !parameters.contains(old), !parameters.contains(new),
               !tokens.contains(where: { $0.kind == .ident(new) }) else { throw problem("Unknown state, shadowing or name conflict") }
         let declared = declaredNameOffsets()
         var changes = [(Range<Int>, String)]()
+        var events = [Set<String>()]
         for (index, token) in tokens.enumerated() {
+            if token.kind == .symbol("{") { events.append(events[events.count - 1].union(eventValues(at: index))) }
+            if token.kind == .symbol("}") { events.removeLast() }
             if try interpolation(token, refersTo: old) { throw problem("Rename would leave an interpolation unresolved") }
-            guard index > 0, index + 1 < tokens.count, !declared.contains(token.loc.offset), refers(to: old, tokens, at: index) else { continue }
-            guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let") else { throw problem("Shadowed binding") }
+            guard index > 0, index + 1 < tokens.count, nameOffsets.contains(token.loc.offset), !declared.contains(token.loc.offset), refers(to: old, tokens, at: index) else { continue }
+            let passed = events[events.count - 1], isValue = valueOffsets.contains(token.loc.offset)
+            if isValue, passed.contains(old) { continue }
+            let isRead = isValue || ["+=", "-=", "*=", "["].contains { tokens[index + 1].kind == .symbol($0) }
+            guard tokens[index + 1].kind != .symbol("=>"), tokens[index - 1].kind != .ident("let") || token.loc.offset == declaration,
+                  !isRead || passed.isDisjoint(with: [old, new]) else { throw problem("Shadowed binding") }
             changes.append((token.loc.offset..<token.end, new))
         }
         return try replace(changes)
+    }
+
+    private func eventValues(at brace: Int) -> Set<String> {
+        var head = brace - 1, depth = 0
+        while head > 0, depth > 0 || tokens[head].kind == .symbol(")") || tokens[head].kind == .symbol("(") {
+            if tokens[head].kind == .symbol(")") { depth += 1 } else if tokens[head].kind == .symbol("("), depth > 0 { depth -= 1 }
+            head -= 1
+        }
+        guard head > 0, tokens[head - 1].kind == .symbol("."), case let .ident(event) = tokens[head].kind else { return [] }
+        let watchesValue = event == "onChange" && head + 1 < brace && tokens[head + 2].kind == .ident("of")
+        let scope = Codegen(file: file, includesSourceMap: false).actionScope(watchesValue ? .onChangeOf : Codegen.actionKey(event), Scope(parent: nil))
+        return Set(scope.locals.keys).union(event == "onSwipeDrag" ? Codegen.swipeDragFields : [])
     }
 
     private func declaredNameOffsets() -> Set<Int> {
@@ -273,8 +344,18 @@ extension LoomElementSource {
             if token.kind == .symbol("}") { isInsideType = false }
             let previous = tokens[index - 1].kind
             if isInsideType, previous == .symbol("{") || previous == .symbol(",") { offsets.insert(token.loc.offset) }
+            if previous == .ident("slot") || previous == .ident("shader"), !nameOffsets.contains(tokens[index - 1].loc.offset) { offsets.insert(token.loc.offset) }
+            if namesLibrary(at: index) { offsets.insert(token.loc.offset) }
         }
         return offsets
+    }
+
+    private func namesLibrary(at index: Int) -> Bool {
+        guard case let .ident(name) = tokens[index].kind, file.imports.contains(name) else { return false }
+        if tokens[index - 1].kind == .ident("import") { return true }
+        var end = index
+        while tokens[end + 1].kind == .symbol("."), case .ident = tokens[end + 2].kind { end += 2 }
+        return end > index && tokens[end + 1].kind == .symbol("(")
     }
 
     private func refers(to name: String, _ tokens: [Token], at index: Int) -> Bool {

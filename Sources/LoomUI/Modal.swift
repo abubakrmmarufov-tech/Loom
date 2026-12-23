@@ -44,7 +44,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         public var closable: Bool
         public var shadow: Bool
 
-        public init(dim: CGColor? = CGColor(gray: 0, alpha: 0.6), background: CGColor? = nil, border: CGColor? = nil, cornerRadius: CGFloat = 20, inset: CGFloat = 0, fullScreen: Bool = false, visualEffect: Bool = false, closable: Bool = true, shadow: Bool = true, sheet: SheetEdge? = nil) {
+        public init(dim: CGColor? = CGColor(gray: 0, alpha: 0.6), background: CGColor? = nil, border: CGColor? = nil, cornerRadius: CGFloat = LoomModalViewPlan.defaultCornerRadius, inset: CGFloat = 0, fullScreen: Bool = false, visualEffect: Bool = false, closable: Bool = true, shadow: Bool = true, sheet: SheetEdge? = nil) {
             self.sheet = sheet
             self.dim = dim
             self.background = background
@@ -90,7 +90,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
             border = style.border.map { color in
                 let layer = CALayer()
                 layer.anchorPoint = .zero
-                layer.borderWidth = 1 / scale
+                layer.borderWidth = LoomModalViewPlan.borderWidth(scale: scale)
                 layer.borderColor = color
                 layer.cornerRadius = style.cornerRadius
                 if #available(macOS 10.15, *) { layer.cornerCurve = .continuous }
@@ -109,8 +109,8 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
             layer.rasterizationScale = scale
             if style.shadow {
                 let shadow = NSShadow()
-                shadow.shadowBlurRadius = 20
-                shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
+                shadow.shadowBlurRadius = LoomModalViewPlan.shadowBlurRadius
+                shadow.shadowColor = NSColor.black.withAlphaComponent(LoomModalViewPlan.shadowAlpha)
                 shadow.shadowOffset = .zero
                 view.shadow = shadow
             }
@@ -176,7 +176,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
     private var morphSnapshot: (image: CGImage, screenRect: CGRect)?
     private(set) public var isClosing = false
 
-    public var isPresented: Bool { view.superview != nil && !isClosing }
+    public var isPresented: Bool { LoomModalViewPlan.isPresented(hasSuperview: view.superview != nil, isClosing: isClosing) }
     public var containerFrame: NSRect { containerView.frame }
     public var containerView: NSView { container.view }
 
@@ -195,7 +195,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         contentSize = ModalContainerLayout.contentSize(size)
         let scale = LoomModalView.scale(parent)
         var style = style
-        if style.fullScreen || options.contains(.contentBelowBackground) { style.border = nil }
+        if LoomModalViewPlan.shouldStripBorder(fullScreen: style.fullScreen, contentBelowBackground: options.contains(.contentBelowBackground)) { style.border = nil }
         let bounds = parent.bounds.insetBy(dx: style.inset, dy: style.inset)
         let containerSize = style.fullScreen ? bounds.size : ModalContainerLayout.containerSize(contentSize, bordered: style.border != nil)
         container = Container(frame: NSRect(origin: .zero, size: containerSize), style: style, scale: scale)
@@ -203,7 +203,8 @@ public final class LoomModalView: LoomPresentationSlot, ModalStackMember {
         super.init(frame: bounds)
         route = { [weak self] hit, _ in
             guard let self else { return hit }
-            return self.blocksScroll || !(hit === self.view || hit === self.containerView || hit === self.container.clip) ? hit : nil
+            let hitIsChrome = hit === self.view || hit === self.containerView || hit === self.container.clip
+            return LoomModalViewPlan.shouldPassThroughHit(blocksScroll: self.blocksScroll, hitIsChrome: hitIsChrome) ? hit : nil
         }
         view.layerContentsRedrawPolicy = .never
         view.layer?.masksToBounds = false

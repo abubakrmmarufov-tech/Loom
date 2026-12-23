@@ -601,7 +601,7 @@ final class AsyncCompilerTests: XCTestCase {
         import api
         func bad() { return await api.fetch(1) }
         Text("\\(bad())")
-        """, containing: "await is only allowed inside actions")
+        """, containing: "bad is an action function; call it inside an action")
 
         assertCompileFails("""
         import api

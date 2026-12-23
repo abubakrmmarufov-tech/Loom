@@ -28,12 +28,12 @@ extension LoomColorFilter {
 public typealias FontSize = CGFloat
 
 public extension FontSize {
-    static let small: CGFloat = 11.0
-    static let short: CGFloat = 12.0
-    static let text: CGFloat = 13.0
-    static let title: CGFloat = 14.0
-    static let header: CGFloat = 15.0
-    static let huge: CGFloat = 18.0
+    static let small: CGFloat = LoomThemeFontPlan.small
+    static let short: CGFloat = LoomThemeFontPlan.short
+    static let text: CGFloat = LoomThemeFontPlan.text
+    static let title: CGFloat = LoomThemeFontPlan.title
+    static let header: CGFloat = LoomThemeFontPlan.header
+    static let huge: CGFloat = LoomThemeFontPlan.huge
 }
 
 public extension LoomFont {
@@ -48,7 +48,7 @@ public extension LoomFont {
     static func semiboldMonospace(_ size: FontSize) -> LoomFont { LoomFontFamily.monospaced.font(size, weight: .semibold) }
     static func avatar(_ size: FontSize) -> LoomFont {
         if #available(macOS 10.15, *) { return LoomFontFamily.rounded.font(size, weight: .bold) }
-        return LoomFont.named(".SFCompactRounded-Semibold", size: size) ?? .systemFont(ofSize: size, weight: .heavy)
+        return LoomFont.named(LoomThemeFontPlan.roundedAvatarPostScript, size: size) ?? .systemFont(ofSize: size, weight: .heavy)
     }
     static func digits(_ size: FontSize, weight: LoomFontWeight = .regular) -> LoomFont { LoomFontFamily.current.digits(size, weight: weight) }
     static func serif(_ size: FontSize, weight: LoomFontWeight = .regular, italic: Bool = false) -> LoomFont {
@@ -83,9 +83,9 @@ public struct LoomFontFamily: Hashable {
     private static func designed(_ design: String) -> Self {
         Self(id: design, font: { size, weight, italic in
             let base = LoomFont.systemFont(ofSize: size, weight: weight)
-            if design == "monospaced" { return styled(.loomMonospaced(ofSize: size, weight: weight), italic: italic) }
+            if LoomThemeFontPlan.isMonospacedDesign(design) { return styled(.loomMonospaced(ofSize: size, weight: weight), italic: italic) }
             let face = styled(base.designed(design, size: size), italic: italic)
-            return italic && !face.hasItalicDescriptor ? styled(base, italic: true) : face
+            return LoomThemeFontPlan.shouldFallbackToBaseItalic(italic: italic, hasItalicDescriptor: face.hasItalicDescriptor) ? styled(base, italic: true) : face
         })
     }
 

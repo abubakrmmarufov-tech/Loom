@@ -677,7 +677,7 @@ public enum LoomSpans {
                     case "code": run.code = val.isTruthy
                     case "kern": if let v = val.asDouble, v.isFinite, v != 0 { run.kern = Swift.max(-100, Swift.min(100, v)) }
                     case "size": if let s = val.asDouble, s.isFinite { run.size = Swift.max(1, Swift.min(200, s)) }
-                    case "color": run.color = ColorRef(val)
+                    case "color": run.color = ColorRef.operand(val)
                     case "background": run.background = ColorRef(val)
                     case "backgroundPadding": if let v = val.asDouble, v.isFinite { run.backgroundPadding = Swift.max(0, Swift.min(16, v)) }
                     case "badge": run.badge = val.isTruthy

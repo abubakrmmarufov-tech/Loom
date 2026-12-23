@@ -103,7 +103,7 @@ struct Track<Value: Blended> {
 
     mutating func aim(_ value: Value, _ curve: LoomCurve?, at time: Double) -> Value {
         if let start, time - start.time >= start.curve.delay + start.curve.duration { self.start = nil }
-        if value != target, let curve { start = (self.value(at: time), time, curve) }
+        if value != target { start = curve.map { (value: self.value(at: time), time: time, curve: $0) } }
         target = value
         return self.value(at: time)
     }
@@ -210,6 +210,7 @@ final class Animations {
     private var paint = 0
     private var time = 0.0
     private var still = false
+    private var tracking = false
     private var size = CGSize.zero
     var carried = false
     weak var reordered: Element?
@@ -220,11 +221,12 @@ final class Animations {
 
     func covers(_ e: Element) -> Bool { !nodes.isEmpty && nodes.contains(e.node) }
 
-    func begin(at time: Double, size: CGSize) {
+    func begin(at time: Double, size: CGSize, tracking: Bool) {
         guard !nodes.isEmpty else { return }
         if !motions.isEmpty { motions = motions.filter { $0.value.paint == paint } }
         paint += 1
         still = size != self.size
+        self.tracking = tracking
         self.time = time
         self.size = size
         swap(&offsets, &lastOffsets)
@@ -260,8 +262,9 @@ final class Animations {
             return present(made, look)
         }
         motion.paint = paint
-        let curve = still || s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
-        let recolor = still ? nil : s.colorCurve ?? curve
+        let lands = still || tracking
+        let curve = lands || s.animation <= 0 ? nil : s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
+        let recolor = lands ? nil : s.colorCurve ?? curve
         let center = CGPoint(x: look.frame.midX, y: look.frame.midY)
         let slides = reordered != nil && e.layoutParent === reordered
         if slides || carried && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }

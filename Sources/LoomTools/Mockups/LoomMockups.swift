@@ -228,7 +228,7 @@ public final class LoomMockupImages: LoomImageSource {
             }
             images.removeObject(forKey: key)
         }
-        let image = (try? Data(contentsOf: url)).flatMap(LoomImageFile.decode)
+        let image = (try? Data(contentsOf: url)).flatMap { LoomImage(data: $0)?.cgImage }
         if let image, let stamp {
             let bytes = image.bytesPerRow.multipliedReportingOverflow(by: image.height)
             if !bytes.overflow, bytes.partialValue <= images.totalCostLimit {

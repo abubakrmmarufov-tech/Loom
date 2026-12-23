@@ -316,7 +316,7 @@ final class MetalGlassPipelineTests: XCTestCase {
         for step in 0...1020 {
             let opacity = Double(step) / 1020
             let expected = Double(Float16(Float((opacity * 255).rounded() / 255)))
-            XCTAssertEqual(LoomMetalGlassPipelines.layerOpacity(opacity), expected, "opacity \(opacity)")
+            XCTAssertEqual(MetalGlassVibrant.layerOpacity(opacity), expected, "opacity \(opacity)")
         }
         #else
         throw XCTSkip("Float16 is not available on this architecture")

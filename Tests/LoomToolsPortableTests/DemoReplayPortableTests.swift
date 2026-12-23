@@ -81,6 +81,24 @@ final class DemoReplayPortableTests: XCTestCase {
         XCTAssertNoThrow(try LoomFixtureBlock.parse("test \"t\" { \(code) }", keyword: "test"))
     }
 
+    func testRecordedValuesAreSourceTheCompilerReads() throws {
+        let values: [Value] = [
+            .double(0.3 - 0.1 - 0.1 - 0.1), .double(-0.00005), .double(12.5), .double(1e16), .double(-1.7976931348623157e308), .double(5e-324),
+            .string("\"\u{FE0F}\\(name)\r\n\t😀"), .list([.record([String: Value]()), .int(.max)])
+        ]
+        for value in values {
+            var log = DemoReplayLog()
+            log.start(state: ["value": .null], scrollStarts: [:])
+            log.append(.set("value", value))
+            log.append(.scroll("list", 0.00001))
+            log.stop { ["value": value] }
+            let steps = try LoomFixtureBlock.parse(try XCTUnwrap(log.test), keyword: "test").first?.steps ?? []
+            XCTAssertEqual(steps.map(\.name), ["set", "set", "scroll", "expect"])
+            XCTAssertEqual(try steps[1].arguments[0].expression.constant(), value)
+            XCTAssertEqual(try steps[2].arguments[0].expression.constant(), .double(0.00001))
+        }
+    }
+
     func testRuntimeSnapshotExcludesSecretTaintedSourceAndLargeSlots() throws {
         let feed = LoomLibrary(name: "feed", summary: "", functions: [
             LoomFunction("watch", ["query"], kind: .source, access: .public, summary: "")

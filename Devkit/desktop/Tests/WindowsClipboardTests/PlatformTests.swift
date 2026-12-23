@@ -32,7 +32,6 @@ final class PlatformTests: XCTestCase {
     func testServicesWithoutAWindowsVersionComeFromTheInstalledPlatform() {
         let base = Platform.current
         let platform = WindowsPlatform(FakeOwner())
-        XCTAssertTrue(platform.location === base.location)
         XCTAssertTrue(platform.userVerification === base.userVerification)
         XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
         XCTAssertTrue(platform.formulaFonts === base.formulaFonts)

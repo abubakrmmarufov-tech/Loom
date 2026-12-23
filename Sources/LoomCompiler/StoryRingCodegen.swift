@@ -7,6 +7,7 @@ extension Codegen {
         var fields: [(String, ExprAST)] = []
         var seen: Set<String> = []
         for a in args {
+            let loc = a.loc ?? loc
             guard case let .expr(e) = a.value, let label = a.label else {
                 throw error("StoryRing takes labelled values (\(Codegen.storyRingLabels.sorted().joined(separator: ", ")))", loc)
             }

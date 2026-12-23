@@ -39,6 +39,17 @@ extension Codegen {
         }
     }
 
+    mutating func reportLostInput(_ message: String, at loc: Location, scope: Scope) {
+        guard collectsWarnings else { return }
+        let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
+        guard loc.offset < LoomCompiler.preludeBase || importedFile != nil else { return }
+        var warning = error(message, loc)
+        warning.file = importedFile
+        warning.strict = true
+        guard !warnings.contains(where: { $0.message == message && $0.line == warning.line && $0.column == warning.column && $0.file == importedFile }) else { return }
+        warnings.append(warning)
+    }
+
     static func themeLeaves(_ e: ExprAST) -> [String] {
         switch e {
         case let .enumCase(name, _): return [name]

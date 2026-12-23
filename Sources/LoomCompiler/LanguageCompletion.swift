@@ -117,11 +117,7 @@ struct DocumentSymbols {
     let locals: [LocalInfo]
     let frames: [BraceFrame]
 
-    private static let actionModifiers: Set<String> = [
-        "onTap", "onChange", "onMenu", "onLink", "onTextAction", "onHover", "onDrag", "onLongPress", "onAppear", "onDisappear", "onFlight",
-        "onSwipe", "onMove", "onPage", "onScrub", "onDrop", "onDropHover",
-        "onDoubleTap", "onMagnify", "onRotate", "onPress", "onScroll", "onLook", "onFocus", "onRemove", "onReveal", "accessibilityAction", "action"
-    ]
+    private static let actionModifiers = Set(Codegen.actionModifierNames).union(["onMove", "action"])
 
     static func scan(_ source: String, tokens cachedTokens: [Token]? = nil) -> DocumentSymbols {
         let tokens: [Token]
@@ -202,6 +198,10 @@ struct DocumentSymbols {
             let parentScope = openFrames.last?.scope ?? .topLevel
             if parentScope == .action || functionBodies.contains(braceIndex) { return (.action, []) }
             var j = braceIndex - 1
+            if j >= 0, [.symbol("("), .symbol(","), .symbol(":")].contains(tokens[j].kind) {
+                let spreadsRecord = braceIndex + 1 < tokens.count && tokens[braceIndex + 1].kind == .symbol("...")
+                return (spreadsRecord ? parentScope : .action, [])
+            }
             var pendingParams: [(String, String?, NSRange)] = []
             if j >= 0 && tokens[j].kind == .symbol(")") {
                 var depth = 1
@@ -297,9 +297,60 @@ struct DocumentSymbols {
             return true
         }
 
+        func startsLoopKey(at index: Int) -> Bool {
+            guard tokens[index].kind == .ident("key") || tokens[index].kind == .ident("id") else { return false }
+            switch tokens[index - 1].kind {
+            case .ident, .number, .string, .symbol(")"), .symbol("]"): return true
+            default: return false
+            }
+        }
+
+        func lambdaParameters(before arrow: Int) -> [Int] {
+            guard arrow > 0 else { return [] }
+            if case .ident = tokens[arrow - 1].kind { return [arrow - 1] }
+            guard tokens[arrow - 1].kind == .symbol(")") else { return [] }
+            var parameters: [Int] = []
+            var index = arrow - 2
+            while index >= 0, tokens[index].kind != .symbol("(") {
+                if case .ident = tokens[index].kind { parameters.append(index) } else if tokens[index].kind != .symbol(",") { return [] }
+                index -= 1
+            }
+            return index >= 0 ? parameters.reversed() : []
+        }
+
+        func lambdaEnd(after arrow: Int) -> Int {
+            var depth = 0
+            var index = arrow + 1
+            while index < tokens.count {
+                switch tokens[index].kind {
+                case .symbol("("), .symbol("["), .symbol("{"): depth += 1
+                case .symbol(")"), .symbol("]"), .symbol("}"):
+                    if depth == 0 { return tokens[index].loc.offset }
+                    depth -= 1
+                case .symbol(",") where depth == 0: return tokens[index].loc.offset
+                case .ident where depth == 0 && index > arrow + 1 && tokens[index].loc.line > tokens[index - 1].loc.line:
+                    if case .symbol(let previous) = tokens[index - 1].kind, ![")", "]", "}"].contains(previous) { break }
+                    return tokens[index].loc.offset
+                default: break
+                }
+                index += 1
+            }
+            return ns.length
+        }
+
         var i = 0
         while i < tokens.count {
             let tok = tokens[i]
+            if tok.kind == .symbol("=>") {
+                let end = lambdaEnd(after: i)
+                for parameter in lambdaParameters(before: i) {
+                    guard case let .ident(name) = tokens[parameter].kind else { continue }
+                    locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[parameter]), scopeStart: tok.end, scopeEnd: end))
+                }
+            }
+            if tok.kind == .ident("catch"), i + 2 < tokens.count, case let .ident(name) = tokens[i + 1].kind, tokens[i + 2].kind == .symbol("{") {
+                locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[i + 1]), scopeStart: tokens[i + 2].loc.offset, scopeEnd: ns.length))
+            }
             if tok.kind == .symbol("{") {
                 let (scope, params) = classifyBrace(at: i)
                 openFrames.append(BraceFrame(scope: scope, startOffset: tok.loc.offset, endOffset: ns.length))
@@ -536,12 +587,17 @@ struct DocumentSymbols {
                     }
                 }
                 var braceJ = j
-                while braceJ < tokens.count && tokens[braceJ].kind != .symbol("{") { braceJ += 1 }
-                if braceJ < tokens.count {
-                    let bStart = tokens[braceJ].loc.offset
-                    locals.append(LocalInfo(name: itemName, typeName: elemType, range: tokenRange(tokens[i + 1]), scopeStart: bStart, scopeEnd: ns.length))
+                var keyStart: Int?
+                while braceJ < tokens.count && tokens[braceJ].kind != .symbol("{") {
+                    if keyStart == nil, braceJ > j + 1, startsLoopKey(at: braceJ) { keyStart = tokens[braceJ].end }
+                    braceJ += 1
+                }
+                let bodyStart = braceJ < tokens.count ? tokens[braceJ].loc.offset : nil
+                for (start, end) in [(keyStart, bodyStart ?? ns.length), (bodyStart, ns.length)] {
+                    guard let start else { continue }
+                    locals.append(LocalInfo(name: itemName, typeName: elemType, range: tokenRange(tokens[i + 1]), scopeStart: start, scopeEnd: end))
                     if let idxName {
-                        locals.append(LocalInfo(name: idxName, typeName: "int", range: tokenRange(tokens[i + 3]), scopeStart: bStart, scopeEnd: ns.length))
+                        locals.append(LocalInfo(name: idxName, typeName: "int", range: tokenRange(tokens[i + 3]), scopeStart: start, scopeEnd: end))
                     }
                 }
             }
@@ -704,9 +760,7 @@ struct DocumentSymbols {
     }
 
     func variableType(named name: String, at offset: Int) -> String? {
-        if let local = localsInScope(at: offset).last(where: { $0.name == name }), let t = local.typeName {
-            return t
-        }
+        if let local = localsInScope(at: offset).last(where: { $0.name == name }) { return local.typeName }
         return states.first(where: { $0.name == name })?.typeName
     }
 
@@ -719,7 +773,7 @@ struct DocumentSymbols {
         let ns = source as NSString
         let line = LoomCompletion.lineBefore(ns, dotPos)
         let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("state ") || trimmed.hasPrefix("let ") || trimmed.hasPrefix("var ") {
+        if !isComparison(beforeDotAt: dotPos), trimmed.hasPrefix("state ") || trimmed.hasPrefix("let ") || trimmed.hasPrefix("var ") {
             if let colon = trimmed.firstIndex(of: ":"), let eq = trimmed.firstIndex(of: "="), colon < eq {
                 let candidate = trimmed[trimmed.index(after: colon)..<eq].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "?"))
                 if enums[candidate] != nil { return candidate }
@@ -736,17 +790,20 @@ struct DocumentSymbols {
                 }
             }
         }
-        for op in ["==", "!="] {
-            if let range = trimmed.range(of: op, options: .backwards) {
-                let lhs = trimmed[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-                let ident = String(lhs.reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
-                if let type = variableType(named: ident, at: dotPos) {
-                    let clean = type.hasSuffix("?") ? String(type.dropLast()) : type
-                    if enums[clean] != nil { return clean }
-                }
+        for op in ["==", "!="] where trimmed.hasSuffix(op) {
+            let lhs = trimmed.dropLast(op.count).trimmingCharacters(in: .whitespaces)
+            let ident = String(lhs.reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
+            if !lhs.dropLast(ident.count).hasSuffix("."), let type = variableType(named: ident, at: dotPos) {
+                let clean = type.hasSuffix("?") ? String(type.dropLast()) : type
+                if enums[clean] != nil { return clean }
             }
         }
         return nil
+    }
+
+    func isComparison(beforeDotAt dotPos: Int) -> Bool {
+        let line = LoomCompletion.lineBefore(source as NSString, dotPos).trimmingCharacters(in: .whitespaces)
+        return line.hasSuffix("==") || line.hasSuffix("!=")
     }
 
     func stateDoc(_ s: StateInfo) -> LoomDocEntry {
@@ -837,7 +894,10 @@ extension LoomCompletion {
         guard source.contains("type") || source.contains("enum") else { return nil }
         if data.moduleResolver == nil, data.prelude == nil, !mayCheckTypes(tokens) { return nil }
         let ns = source as NSString
-        let probe = ns.replacingCharacters(in: range, with: TypeCompletion.marker)
+        var nameEnd = NSMaxRange(range)
+        while nameEnd < ns.length, let scalar = Unicode.Scalar(ns.character(at: nameEnd)), isIdentScalar(scalar) { nameEnd += 1 }
+        let name = NSRange(location: range.location, length: nameEnd - range.location)
+        let probe = ns.replacingCharacters(in: name, with: TypeCompletion.marker)
         let resolved = data.typedMembers(for: probe, at: range.location) { resources in
             resolveTypedMembers(probe, source: ns, offset: range.location, data: data, resources: resources)
         }
@@ -866,16 +926,37 @@ extension LoomCompletion {
         var lexer = Lexer(prefix)
         guard let tokens = try? lexer.tokens() else { return nil }
         var closers: [String] = []
-        for token in tokens {
+        var openConditionals = [0]
+        for (i, token) in tokens.enumerated() {
             switch token.kind {
-            case .symbol("("): closers.append(")")
-            case .symbol("["): closers.append("]")
-            case .symbol("{"): closers.append("}")
-            case .symbol(")"), .symbol("]"), .symbol("}"): if !closers.isEmpty { closers.removeLast() }
+            case .symbol("("), .symbol("["), .symbol("{"):
+                closers.append(token.kind == .symbol("(") ? ")" : token.kind == .symbol("[") ? "]" : "}")
+                openConditionals.append(0)
+            case .symbol(")"), .symbol("]"), .symbol("}"):
+                if !closers.isEmpty {
+                    closers.removeLast()
+                    openConditionals.removeLast()
+                }
+            case .symbol("?") where i + 1 < tokens.count && startsConditionalValue(tokens[i + 1], after: token):
+                openConditionals[openConditionals.count - 1] += 1
+            case .symbol(":"):
+                openConditionals[openConditionals.count - 1] = max(0, openConditionals[openConditionals.count - 1] - 1)
             default: break
             }
         }
-        return complete(prefix + closers.reversed().joined())
+        let end = closers.reversed().joined()
+        if let typed = complete(prefix + end) { return typed }
+        guard let open = openConditionals.last, open > 0 else { return nil }
+        return complete(prefix + String(repeating: " : nil", count: open) + end)
+    }
+
+    private static func startsConditionalValue(_ token: Token, after question: Token) -> Bool {
+        switch token.kind {
+        case .ident: return token.loc.line == question.loc.line
+        case .number, .string: return true
+        case let .symbol(symbol): return [".", "(", "[", "-", "!"].contains(symbol)
+        case .eof: return false
+        }
     }
 
     private static func importTokens(_ symbols: DocumentSymbols) -> [Token] {

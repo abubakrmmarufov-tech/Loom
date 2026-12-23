@@ -40,7 +40,7 @@ private struct ClipExtent {
 }
 
 extension VectorContent {
-    private func pathBounds(_ n: VectorNode, at transform: Affine) -> CGRect {
+    func pathBounds(_ n: VectorNode, at transform: Affine, moves: Bool = false) -> CGRect {
         var x = ClipExtent(), y = ClipExtent()
         var last = (x: 0.0, y: 0.0), start = last
         steps(n) { verb, coordinates in
@@ -49,6 +49,10 @@ extension VectorContent {
             case .move:
                 start = points[0]
                 last = start
+                if moves {
+                    x.include(start.x)
+                    y.include(start.y)
+                }
                 return
             case .line: break
             case .quad:

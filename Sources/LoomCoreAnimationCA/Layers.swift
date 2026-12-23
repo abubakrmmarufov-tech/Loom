@@ -6,6 +6,49 @@ public enum LoomPlainLayer {
     public static func make() -> CALayer { CALayer() }
 }
 
+public enum LoomColorPickerPart {
+    private static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "opacity": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
+
+    public static func make() -> CALayer {
+        let layer = CALayer()
+        layer.actions = noActions
+        layer.anchorPoint = .zero
+        return layer
+    }
+}
+
+open class LoomActionlessLayer: CALayer {
+    public override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+private final class StoryRingImageLayer: LoomActionlessLayer {
+    override init() {
+        super.init()
+        anchorPoint = .zero
+    }
+
+    override init(layer: Any) {
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+public final class LoomStoryRingLayers {
+    public let ring: CALayer = StoryRingImageLayer()
+    public var progress: CALayer?
+
+    public init() {}
+
+    public func reset() {
+        ring.contents = nil
+        ring.opacity = 1
+        ring.removeAllAnimations()
+        progress?.removeFromSuperlayer()
+        progress = nil
+    }
+}
+
 public struct LoomWallpaperPatternArgs {
     public var size: CGSize?
     public var tiled: Bool

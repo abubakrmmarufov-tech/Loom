@@ -46,6 +46,7 @@ extension Codegen {
         var fields: [(String, ExprAST)] = []
         var ids: [Modifier] = []
         for (i, a) in args.enumerated() {
+            let loc = a.loc ?? loc
             guard case let .expr(e) = a.value else { throw error(Codegen.navGridUsage, loc) }
             let label = a.label ?? (i == 0 ? "id" : "")
             guard Codegen.navGridLabels.contains(label), !fields.contains(where: { $0.0 == label }), label != "id" || ids.isEmpty else {

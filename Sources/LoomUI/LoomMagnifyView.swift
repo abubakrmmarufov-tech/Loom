@@ -20,7 +20,7 @@ public final class LoomMagnifyView: NSView {
 
     public var contentSize: NSSize {
         didSet {
-            if abs(oldValue.width - contentSize.width) > 1 || abs(oldValue.height - contentSize.height) > 1 {
+            if LoomMagnifyViewPlan.shouldRefocus(previous: oldValue, next: contentSize) {
                 contentView.frame = focus(magnifiedSize)
             }
         }
@@ -42,8 +42,7 @@ public final class LoomMagnifyView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     public var contentFrame: NSRect {
-        let f = contentView.frame
-        return NSRect(x: f.minX / magnify, y: f.minY / magnify, width: f.width / magnify, height: f.height / magnify)
+        LoomMagnifyViewPlan.contentFrame(frame: contentView.frame, magnify: magnify)
     }
 
     public var mouseInContent: Bool {
@@ -54,16 +53,15 @@ public final class LoomMagnifyView: NSView {
     private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
     private var magnifiedSize: NSSize {
-        let s = scale
-        return NSSize(width: loomFloorPixels(contentSize.width * magnify, scale: s), height: loomFloorPixels(contentSize.height * magnify, scale: s))
+        LoomMagnifyViewPlan.magnifiedSize(contentSize: contentSize, magnify: magnify, scale: scale)
     }
 
     private func focus(_ size: NSSize) -> NSRect {
-        NSRect(x: round((frame.width - size.width) / 2), y: round((frame.height - size.height) / 2), width: size.width, height: size.height)
+        LoomMagnifyViewPlan.focusedRect(container: frame.size, content: size)
     }
 
     private func centered(_ size: NSSize) -> NSPoint {
-        NSPoint(x: round((frame.width - size.width) / 2), y: round((frame.height - size.height) / 2))
+        LoomMagnifyViewPlan.centeredOrigin(container: frame.size, content: size)
     }
 
     public func swapView(_ newView: NSView) {
@@ -123,13 +121,12 @@ public final class LoomMagnifyView: NSView {
     }
 
     public func addSmart(for location: NSPoint) {
-        var factor = min(max(floor(frame.width / magnifiedSize.width), floor(frame.height / magnifiedSize.height)), 2)
-        if magnify > 1 { factor = 1 - magnify }
+        let factor = LoomMagnifyViewPlan.smartMagnifyDelta(container: frame.size, magnified: magnifiedSize, currentMagnify: magnify)
         add(magnify: factor, for: location, animated: true)
     }
 
     public func add(magnify delta: CGFloat, for location: NSPoint, animated: Bool = false) {
-        let nextMagnify = min(max(minMagnify, magnify + delta), maxMagnify)
+        let nextMagnify = LoomMagnifyViewPlan.clampedMagnify(current: magnify, delta: delta, minMagnify: minMagnify, maxMagnify: maxMagnify)
         guard nextMagnify != magnify else { return }
         layoutSize = frame.size
         magnify = nextMagnify
@@ -140,32 +137,11 @@ public final class LoomMagnifyView: NSView {
     }
 
     private func origin(for location: NSPoint, from past: NSRect) -> NSPoint {
-        let size = magnifiedSize
-        let focused = centered(size)
-        guard past.contains(location) else { return focused }
-        var point = past.origin
-        if size.width < frame.width {
-            point.x = focused.x
-        } else {
-            point.x -= (size.width - past.width) * ((location.x - past.minX) / past.width)
-            point = clamp(point, x: true, y: false)
-        }
-        if size.height < frame.height {
-            point.y = focused.y
-        } else {
-            point.y -= (size.height - past.height) * ((location.y - past.minY) / past.height)
-            point = clamp(point, x: false, y: true)
-        }
-        return point
+        LoomMagnifyViewPlan.zoomedOrigin(location: location, past: past, container: frame.size, nextSize: magnifiedSize, scale: scale)
     }
 
     private func clamp(_ point: NSPoint, x: Bool = true, y: Bool = true) -> NSPoint {
-        var p = point
-        let size = magnifiedSize
-        let s = scale
-        if x { p.x = loomFloorPixels(max(min(0, p.x), p.x + (frame.width - (p.x + size.width))), scale: s) }
-        if y { p.y = loomFloorPixels(max(min(0, p.y), p.y + (frame.height - (p.y + size.height))), scale: s) }
-        return p
+        LoomMagnifyViewPlan.clampedOrigin(point, container: frame.size, content: magnifiedSize, scale: scale, clampX: x, clampY: y)
     }
 
     public override func mouseDown(with event: NSEvent) {
@@ -193,10 +169,13 @@ public final class LoomMagnifyView: NSView {
 
     private func zoom(with event: NSEvent) {
         guard event.momentumPhase.isEmpty else { return }
-        let delta = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
-        let next = magnify * exp(delta * (event.hasPreciseScrollingDeltas ? 0.01 : 0.15))
-        let reachesFitted = (magnify - 1) * (next - 1) < 0 || abs(next - 1) < min(0.01, abs(magnify - 1))
-        add(magnify: (reachesFitted ? 1 : next) - magnify, for: convert(event.locationInWindow, from: nil))
+        let target = LoomMagnifyViewPlan.snappedWheelMagnify(
+            current: magnify,
+            deltaY: event.scrollingDeltaY,
+            inverted: event.isDirectionInvertedFromDevice,
+            precise: event.hasPreciseScrollingDeltas
+        )
+        add(magnify: target - magnify, for: convert(event.locationInWindow, from: nil))
         reportMagnify(after: 0.2)
     }
 

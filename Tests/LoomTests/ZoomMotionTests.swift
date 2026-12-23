@@ -45,6 +45,12 @@ final class ZoomMotionTests: XCTestCase {
                        CGRect(x: 18, y: 28, width: 36, height: 20))
     }
 
+    func testAFrameReadAfterTheParentMovedStartsAtTheOldPlace() {
+        let group = LoomZoomGroup(oldFrame: old, newFrame: new)
+        XCTAssertEqual(group.beforeMove(CGRect(x: 104, y: 54, width: 18, height: 10)), CGRect(x: 14, y: 24, width: 18, height: 10))
+        XCTAssertNil(group.descendantStart(from: group.beforeMove(CGRect(origin: new.origin, size: old.size)), to: new))
+    }
+
     func testDegenerateGeometrySkipsFlipAndFallsBackToUnmappedFrame() {
         XCTAssertNil(LoomZoomMotion(from: old, to: .zero, anchor: .zero, presentedAxis: .zero, presentedRadius: 1, targetRadius: 0))
         let group = LoomZoomGroup(oldFrame: .zero, newFrame: new)

@@ -69,7 +69,12 @@ final class LoomMediaScrollContainer: NSView {
 
         override func didAddSubview(_ subview: NSView) {
             super.didAddSubview(subview)
-            guard !placingMedia, !restacking, overlay != nil || raised != nil, subview !== raised, !(subview is LoomRaisedView) else { return }
+            guard LoomMediaScrollMaskPlan.shouldRestack(
+                placingMedia: placingMedia,
+                restacking: restacking,
+                hasOverlayOrRaised: overlay != nil || raised != nil,
+                isRaisedView: subview === raised || subview is LoomRaisedView
+            ) else { return }
             restacking = true
             defer { restacking = false }
             for (index, move) in LoomScrollPlane.restack(subviews.map(plane)) {
@@ -114,14 +119,15 @@ final class LoomMediaScrollContainer: NSView {
     private var visibleMask: CALayer?
 
     func place(frame: CGRect, content: CALayer) {
-        if self.frame != frame { self.frame = frame }
+        if LoomMediaScrollMaskPlan.shouldUpdateFrame(current: self.frame, next: frame) { self.frame = frame }
         document.follow(content)
         document.raised?.fit(document.bounds)
     }
 
     func clip(to geometry: LoomMediaScrollGeometry) {
         guard let layer else { return }
-        guard let visible = geometry.visibleClipMask(in: layer.bounds) else {
+        let visible = geometry.visibleClipMask(in: layer.bounds)
+        guard LoomMediaScrollMaskPlan.shouldKeepMask(visibleRect: visible), let visible else {
             if layer.mask != nil { layer.mask = nil }
             visibleMask = nil
             return

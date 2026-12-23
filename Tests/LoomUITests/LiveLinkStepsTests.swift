@@ -413,7 +413,7 @@ import XCTest
         LoomMetalGlass.clock = { 42 }
         defer { LoomMetalGlass.clock = nil }
         XCTAssertEqual(c.modelTime(), 42)
-        XCTAssertEqual(c.receiptTime(), 42)
+        XCTAssertEqual(c.input.receiptTime(), 42)
         XCTAssertNil(c.model.frameGrid)
     }
 

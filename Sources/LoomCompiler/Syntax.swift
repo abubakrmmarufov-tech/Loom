@@ -27,7 +27,7 @@ struct Token {
     var end: Int = 0
     var contentLine: Int = 0
     var interpolations: [Location] = []
-    var integer: Int? = nil
+    var integerMagnitude: UInt? = nil
 }
 
 struct Lexer {
@@ -144,6 +144,8 @@ struct Lexer {
     var comments: [(Int, Int)] = []
     var produced: [Token] = []
     var warnings: [CompileError] = []
+    private(set) var spanningStrings: [Location] = []
+    private(set) var unclosedComment: Location?
     private(set) var restartPoints: [RestartPoint]?
     private var lastRestartOffset: Int?
     private let skipsInvalidCharacters: Bool
@@ -328,9 +330,9 @@ struct Lexer {
         return false
     }
 
-    private mutating func shortInteger() -> Int? {
+    private mutating func shortInteger() -> UInt? {
         var end = i
-        var value = 0
+        var value: UInt = 0
         while end < chars.codes.count {
             let byte = chars.codes[end]
             guard Self.isDigit(byte) else {
@@ -338,7 +340,7 @@ struct Lexer {
                 break
             }
             let (times, multiplyOverflow) = value.multipliedReportingOverflow(by: 10)
-            let (sum, addOverflow) = times.addingReportingOverflow(Int(byte - UInt8(ascii: "0")))
+            let (sum, addOverflow) = times.addingReportingOverflow(UInt(byte - UInt8(ascii: "0")))
             guard !multiplyOverflow, !addOverflow else { return nil }
             value = sum
             end += 1
@@ -399,7 +401,7 @@ struct Lexer {
                 produced.append(Token(kind: .ident(s), loc: loc, end: u16))
             } else if byte.map(Lexer.isDigit) ?? chars[i].isNumber {
                 if let value = shortInteger() {
-                    produced.append(Token(kind: .number(Double(value), isInt: true), loc: loc, end: u16, integer: value))
+                    produced.append(Token(kind: .number(Double(value), isInt: true), loc: loc, end: u16, integerMagnitude: value))
                     continue
                 }
                 var s = ""
@@ -418,7 +420,7 @@ struct Lexer {
                     produced.append(Token(kind: .string(s + "%"), loc: loc, end: u16))
                     continue
                 }
-                produced.append(Token(kind: .number(v, isInt: isInt), loc: loc, end: u16, integer: isInt ? Int(s) : nil))
+                produced.append(Token(kind: .number(v, isInt: isInt), loc: loc, end: u16, integerMagnitude: isInt ? UInt(s) : nil))
             } else if byte == UInt8(ascii: "\""), atRawQuote {
                 advance(); advance(); advance()
                 if i < chars.count, chars[i] == "\n" || chars[i] == "\r\n" { advance() }
@@ -469,6 +471,7 @@ struct Lexer {
                     }
                     s.append(ch)
                     advance()
+                    if ch == "\n" || ch == "\r\n", spanningStrings.last?.offset != loc.offset { spanningStrings.append(loc) }
                 }
                 produced.append(Token(kind: .string(s), loc: loc, end: u16, interpolations: interpolations))
             } else {
@@ -523,6 +526,7 @@ struct Lexer {
             }
             if chars[i + 1] == "*" {
                 let start = u16
+                let opening = Location(line: line, column: col, offset: u16)
                 advance(); advance()
                 while i + 1 < chars.count && !(chars[i] == "*" && chars[i + 1] == "/") { advance() }
                 if i + 1 < chars.count {
@@ -530,6 +534,7 @@ struct Lexer {
                 } else {
                     if i < chars.count { advance() }
                     restartPoints = nil
+                    unclosedComment = opening
                 }
                 comments.append((start, u16))
                 continue
@@ -588,6 +593,13 @@ enum ArgValue {
 struct Arg {
     var label: String?
     var value: ArgValue
+    var loc: Location? = nil
+
+    var isUnlabelledValue: Bool {
+        guard label == nil, case let .expr(value) = value else { return false }
+        if case .binding = value { return false }
+        return true
+    }
 }
 
 struct Modifier {
@@ -652,8 +664,8 @@ struct FileAST {
     var functions: [PureFunction] = []
     var actionFunctions: [String: ActionFuncAST] = [:]
     var actionReadings: [String: ActionFuncAST] = [:]
-    var voxels: [(name: String, args: [(String?, ExprAST)], loc: Location)] = []
-    var gameAssets: [(keyword: String, name: String, args: [(String?, ExprAST)], loc: Location)] = []
+    var voxels: [(name: String, args: [Arg], loc: Location)] = []
+    var gameAssets: [(keyword: String, name: String, args: [Arg], loc: Location)] = []
     var roots: [ViewAST] = []
 }
 

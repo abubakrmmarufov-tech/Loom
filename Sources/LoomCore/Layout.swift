@@ -2035,6 +2035,7 @@ public final class LayoutEngine {
             }
             if c.estimatedRowHeight == 0 && h > 0 && i < firstRow.0 { firstRow = (i, h) }
         }
+        if !place, s.placedProposal != proposal { s.rowsPlaced = false }
         if c.estimatedRowHeight == 0 && firstRow.1 > 0 {
             c.estimatedRowHeight = firstRow.1
             if firstRow.1 != estimate {

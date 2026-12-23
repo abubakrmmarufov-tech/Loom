@@ -1,4 +1,5 @@
 import Foundation
+import LoomCoreAnimation
 
 enum GPUIRoundedOutline {
     static func radius(in box: CGRect, end: CGPoint, corner: @autoclosure () -> CGPoint?) -> CGFloat? {

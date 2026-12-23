@@ -57,7 +57,7 @@ extension LoomView {
         updateNow()
         if find(scroll) == nil, runtime.realizeRow(withId: id) != nil { updateNow() }
         guard let row = find(scroll), !row.style.hidden else { return nil }
-        return absoluteFrame(row).minY - absoluteFrame(scroll).minY + scroll.scrollOffset.y
+        return LoomRevealRuntimePlan.revealContentOffset(rowMinY: absoluteFrame(row).minY, scrollMinY: absoluteFrame(scroll).minY, scrollOffsetY: scroll.scrollOffset.y)
     }
 
     @discardableResult
@@ -73,8 +73,8 @@ extension LoomView {
         let layer = scroll.renderObject as? ScrollLayer
         layer?.cancelReveal(keepMotion: true)
         let frame = LoomRevealFlashGeometry.revealRowFrame(row, absoluteFrame: absoluteFrame)
-        let rowY = frame.minY - absoluteFrame(scroll).minY + scroll.scrollOffset.y
-        let geometry = LoomRevealGeometry(viewport: scroll.frame.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: window?.loomRasterScale ?? 2)
+        let rowY = LoomRevealRuntimePlan.revealContentOffset(rowMinY: frame.minY, scrollMinY: absoluteFrame(scroll).minY, scrollOffsetY: scroll.scrollOffset.y)
+        let geometry = LoomRevealGeometry(viewport: scroll.frame.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: window?.loomRasterScale ?? LoomRevealRuntimePlan.defaultRasterScale)
         guard let target = geometry.centeredOffset(rowY: rowY, rowHeight: frame.height), target != scroll.scrollOffset.y else {
             if flash { flashRow(row, in: scroll, delay: 0) }
             return true
@@ -87,7 +87,7 @@ extension LoomView {
         let current = scroll.scrollOffset.y + layer.residualOffsetY()
         guard let (from, near) = LoomMinimalRevealMath.animationStart(presentedOffset: current, target: target, viewportHeight: scroll.frame.height, maxScrollOffset: scroll.maxScrollOffset) else { return false }
         if !near { layer.dropResiduals() }
-        let p0 = near ? layer.content.position.y : -from
+        let p0 = LoomRevealRuntimePlan.startPosition(near: near, currentPositionY: layer.content.position.y, fromOffset: from)
         layer.revealFrom = CGPoint(x: scroll.scrollOffset.x, y: from)
         layer.revealTarget = target
         releaseHeldPositionForNavigation(scroll)
@@ -107,11 +107,18 @@ extension LoomView {
         guard let scroll = LoomRevealFlashGeometry.scrollAncestor(row) else { return }
         let frame = absoluteFrame(row)
         let viewport = absoluteFrame(scroll)
-        let top = viewport.minY + scroll.contentInsetTop + frame.height / 2
-        let bottom = viewport.maxY - scroll.contentInsetBottom - frame.height / 2
-        let offset = scroll.scrollOffset.y + frame.midY - min(max(top, center), bottom)
-        let scale = renderer.scale
-        scroll.scrollOffset.y = min(max(0, (offset * scale).rounded() / scale), scroll.maxScrollOffset)
+        scroll.scrollOffset.y = LoomRevealRuntimePlan.anchoredScrollOffset(
+            frameMidY: frame.midY,
+            viewportMinY: viewport.minY,
+            viewportMaxY: viewport.maxY,
+            frameHeight: frame.height,
+            insetTop: scroll.contentInsetTop,
+            insetBottom: scroll.contentInsetBottom,
+            currentOffset: scroll.scrollOffset.y,
+            center: center,
+            scale: renderer.scale,
+            maxScrollOffset: scroll.maxScrollOffset
+        )
     }
 
     private func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
@@ -136,7 +143,7 @@ extension LoomView {
         navigateScroll(scroll, by: target - scroll.scrollOffset.y, aligning: alignment)
         guard let layer, layer.minimalRevealActive, let start = alignment.animationStart() else { return }
         let settledTarget = scroll.scrollOffset.y
-        animateReveal(row, in: scroll, layer: layer, target: settledTarget, fromPosition: start.near ? startPosition : -start.offset, near: start.near, flash: false)
+        animateReveal(row, in: scroll, layer: layer, target: settledTarget, fromPosition: LoomRevealRuntimePlan.startPosition(near: start.near, currentPositionY: startPosition, fromOffset: start.offset), near: start.near, flash: false)
     }
 
     private func animateReveal(_ row: Element, in scroll: Element, layer: ScrollLayer, target: CGFloat, fromPosition p0: CGFloat, near: Bool, flash: Bool) {
@@ -216,7 +223,7 @@ extension LoomView {
             cardHost: { element in (element.renderObject as? LoomLayer).flatMap { $0 is FlatLayer ? nil : $0 } },
             scrollHost: { ($0.renderObject as? ScrollLayer)?.content }
         )
-        let flash = LoomRevealMotion.flash(frame: frame, color: theme.colorOrNil(.token("focus")) ?? theme.color(nil, default: "accent").copy(alpha: 0.4), delay: delay, in: host)
+        let flash = LoomRevealMotion.flash(frame: frame, color: theme.colorOrNil(.token("focus")) ?? theme.color(nil, default: "accent").copy(alpha: LoomRevealRuntimePlan.fallbackFocusAlpha), delay: delay, in: host)
         (host as? LoomLayer)?.revealFlash = flash
         return flash
     }

@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimation
 import LoomGeometry
 
 final class LoomActionlessDelegate: NSObject, CALayerDelegate {
@@ -246,7 +247,7 @@ class LoomLayer: LoomMotionLayer {
     override func added(_ anim: CAAnimation, forKey key: String?) {
         guard let key else { return }
         animatedImageMask?.follow(anim, forKey: key)
-        noteFollowable(anim, forKey: key)
+        noteFollowable(LoomNativeFollow.role(of: anim, forKey: key), forKey: key)
     }
 
     override func removeAnimation(forKey key: String) {
@@ -3925,7 +3926,7 @@ final class ScrollLayer: LoomLayer {
     var glideReach: CGFloat = 0
     private var appliedOffset = CGPoint.zero
     private var appliedContentSize = CGSize.zero
-    var contentStamp = LoomFollowStamp(serial: 0, at: 0)
+    var contentStamp = LoomFollowStamp.none
     var minimalRevealActive = false
     weak var pendingRevealFlash: LoomHostLayer?
 

@@ -72,6 +72,49 @@ final class SwipeTests: XCTestCase {
 
     private func scrolled(_ screen: Screen) -> CGFloat { screen.hit(CGPoint(x: 150, y: 150)) { $0.kind == .scroll }?.element.scrollOffset.y ?? -1 }
 
+    func testTheWheelFindsTheScrollViewUncoveredWhenASwipeClosesImmediately() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            ScrollView { Rect().frame(height: 600).fillWidth() }
+                .frame(height: 100).fillWidth().opacity(env.reduceMotion ? 1 : 0.9).id("row0")
+                .reveal(\(Self.options)) { emit("swipe", action) }
+            Spacer()
+        }
+        """, state: ["env.reduceMotion": .bool(true)])
+        let point = CGPoint(x: 270, y: 25)
+        let view = try XCTUnwrap(screen.hit(point) { $0.kind == .scroll }?.element)
+        XCTAssertGreaterThan(view.maxScrollOffset, 0)
+        swipe(screen, by: -100)
+        pass(screen, 3)
+        XCTAssertNil(screen.hit(point) { $0.kind == .scroll })
+        XCTAssertEqual(view.scrollOffset.y, 0)
+        screen.scroll(point, dx: 0, dy: -30, precise: false)
+        XCTAssertTrue(screen.hit(point) { $0.kind == .scroll }?.element === view)
+        XCTAssertGreaterThan(view.scrollOffset.y, 0)
+    }
+
+    func testTheWheelSkipsTheScrollViewMovedAwayWhenASwipeClosesImmediately() throws {
+        let screen = try open("""
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Rect().frame(width: 150, height: 100)
+                ScrollView { Rect().frame(height: 600).fillWidth() }.frame(width: 150, height: 100)
+            }.frame(width: 300, height: 100).opacity(env.reduceMotion ? 1 : 0.9)
+                .reveal(\(Self.options)) { emit("swipe", action) }
+            Spacer()
+        }
+        """, state: ["env.reduceMotion": .bool(true)])
+        let point = CGPoint(x: 90, y: 25)
+        XCTAssertNil(screen.hit(point) { $0.kind == .scroll })
+        swipe(screen, by: -100)
+        pass(screen, 3)
+        let view = try XCTUnwrap(screen.hit(point) { $0.kind == .scroll }?.element)
+        XCTAssertGreaterThan(view.maxScrollOffset, 0)
+        screen.scroll(point, dx: 0, dy: -30, precise: false)
+        XCTAssertNil(screen.hit(point) { $0.kind == .scroll })
+        XCTAssertEqual(view.scrollOffset.y, 0)
+    }
+
     func testReducedMotionOpensTheRowAtOnce() throws {
         let source = "VStack(spacing: 0) { Rect().frame(height: 50).fillWidth().opacity(env.reduceMotion ? 1 : 0.9).id(\"row0\").reveal(\(Self.options)) { emit(\"swipe\", action) } Spacer() }"
         for reduced in [false, true] {

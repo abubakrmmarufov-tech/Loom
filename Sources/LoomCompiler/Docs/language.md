@@ -66,7 +66,7 @@ MessagePanel(row: ["text": "Hello"]) {
 
 - Parameters are expressions; a default can use an earlier parameter. A parameter can carry a binding: `component Field(text) { TextField(text: text) }` used as `Field(text: $name)`.
 - Component names must be unique within a document or module.
-- `content` is where the caller's trailing `{ … }` goes. `slot name { fallback }` declares a named slot; a declaration with no block must be supplied by the caller. `slot name(args)` passes arguments to the caller's block, which binds them by position and can read the caller's locals.
+- `content` is where the caller's trailing `{ … }` goes. A component without it shows none of these views, and `loomc check` reports the call. `slot name { fallback }` declares a named slot; a declaration with no block must be supplied by the caller. `slot name(args)` passes arguments to the caller's block, which binds them by position and can read the caller's locals.
 - Modifiers at the call site apply to the component's root view after its own, so a call-site `.id("a")` replaces the `.id` the component gives its root. Give each call its own id at the call site.
 - Field events are the exception: when a call carries `.onChange` or `.onFocus`, its root is not a field and the component holds exactly one field outside a loop, those two modifiers and the call's `.id` go to that field, and the layout modifiers stay on the root. So a skin can wrap a bare field in its own chrome without breaking the caller's handlers.
 
@@ -228,6 +228,7 @@ VStack { Text(status); Button("Load") { emit("load") }; Button("Cancel") { time.
 ```
 
 - `await lib.fn(…)` suspends an action on an async library function; `await(timeout: 2) lib.fn(…)` fails with `"timeout"`. A failure goes to the nearest `catch err { … }`; an uncaught one ends the action.
+- `total += await …`, `list.append(await …)` and `list.remove(at: await …)` change the value as it is after the wait, so changes made meanwhile stay.
 - `await all(a(), b())` waits for two to eight calls and returns their results in order; `await race(a(), b())` returns the first. An error, a race winner, a timeout or closing the screen cancels the rest; `time.cancelAwaits()` cancels every suspended action.
 - `events.send(topic, payload)` queues data for `on message(topic, payload)` in documents of the same host scope; `journal.print(value)` appends to that scope's journal.
 

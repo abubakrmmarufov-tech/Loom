@@ -1,5 +1,6 @@
 #if (DEBUG || LOOM_BENCH) && os(macOS)
 import AppKit
+import LoomCoreAnimation
 
 struct GPUIMirrorNode {
     let state: GPUILayerState

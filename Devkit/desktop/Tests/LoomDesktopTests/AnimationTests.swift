@@ -159,6 +159,15 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(try stage.paint(2.5).look.opacity, 0.5, accuracy: 1e-9)
     }
 
+    func testAChangeWithoutADurationStopsARunningAnimation() throws {
+        let stage = try box(".offset(x: x).animation(duration: slow ? 1 : 0, curve: \"linear\")", state: "state x = 0\nstate slow = true")
+        try stage.paint(0)
+        try stage.paint(1, ["x": .int(100)])
+        let landed = try stage.paint(1.5, ["x": .int(40), "slow": .bool(false)])
+        XCTAssertEqual(landed.look.turn.x, 40, accuracy: 1e-9)
+        XCTAssertNil(landed.wake)
+    }
+
     func testOnlyColorsUseTheColorAnimation() throws {
         let stage = try Stage("""
         state on = false
@@ -214,6 +223,32 @@ final class AnimationTests: XCTestCase {
         let resized = try stage.paint(1)
         XCTAssertEqual(resized.look.frame.width, 300)
         XCTAssertNil(resized.wake)
+    }
+
+    func testResizingTheWindowStopsARunningAnimation() throws {
+        let stage = try Stage("""
+        state part = 50
+        ZStack(alignment: .leading) {
+            Rect().frame(width: "\\(part)%", height: 20).animation(duration: 1, curve: "linear").id("box")
+        }.fillWidth().fillHeight()
+        """)
+        try stage.paint(0)
+        try stage.paint(1, ["part": .int(100)])
+        stage.size = CGSize(width: 300, height: 200)
+        let resized = try stage.paint(1.5)
+        XCTAssertEqual(resized.look.frame.width, 300)
+        XCTAssertNil(resized.wake)
+    }
+
+    func testAFrameThatFollowsThePointerStillFadesTheHoverColor() throws {
+        let stage = try box(".offset(x: x).hoverColor(\"#0000ff\").animation(duration: 1, curve: \"linear\")", state: "state x = 0")
+        try stage.paint(0)
+        stage.painter.hovered = stage.find("box")
+        stage.painter.followsPointer = true
+        let moved = try stage.paint(1, ["x": .int(100)]).look
+        XCTAssertEqual(moved.turn.x, 100)
+        XCTAssertEqual(moved.fill.ink, Ink(1, 0, 0))
+        XCTAssertEqual(try stage.paint(3).look.fill.ink, Ink(0, 0, 1))
     }
 
     func testARecycledRowStartsWithItsOwnLook() throws {

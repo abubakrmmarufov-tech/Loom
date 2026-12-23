@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomNavigation
 
 public enum LoomModalMorphContext {
     public struct Snapshot {
@@ -260,5 +261,125 @@ public struct InteractionContentAnchor {
         let screenFrame = window.convertToScreen(source.view.convert(rect, to: nil))
         guard Self.isValid(screenFrame) else { return nil }
         return Resolved(screenFrame: screenFrame, view: source.view, region: source.region)
+    }
+}
+
+extension LoomModalMorph {
+    public static var roundedCornerRadius: ((NSView) -> CGFloat?)?
+
+    static func systemReducesMotion() -> Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static func systemScreenHeight() -> CGFloat? { NSScreen.screens.first?.frame.height }
+    static func systemBeep() { NSSound.beep() }
+
+    private static let settings = LoomModalTransition.Settings(
+        reduceMotion: { LoomModalMorph.reduceMotion() },
+        durationScale: { LoomModalMorph.durationScale() },
+        snapshot: snapshotImage,
+        configureMask: { $0.actions = ["position": NSNull(), "bounds": NSNull(), "path": NSNull()] },
+        prepareViews: LoomModalView.prepare,
+        makeDelegate: LoomAnimationCompletion.init
+    )
+
+    @discardableResult
+    public static func open(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalMorph.allCorners, from controlRect: NSRect, to modalRect: NSRect, completion: @escaping () -> Void) -> LoomModalMorph? {
+        LoomModalTransition.open(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent,
+                                 controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor,
+                                 borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius,
+                                 controlCornerRadius: controlCornerRadius, controlCorners: controlCorners,
+                                 from: controlRect, to: modalRect, settings: settings, completion: completion).map(LoomModalMorph.init)
+    }
+
+    @discardableResult
+    public static func close(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalMorph.allCorners, to controlRect: NSRect, from modalRect: NSRect, liveControl: (layer: CALayer, host: NSView)? = nil, startingFrame: NSRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
+        LoomModalTransition.close(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent,
+                                 controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor,
+                                 borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius,
+                                 controlCornerRadius: controlCornerRadius, controlCorners: controlCorners,
+                                 to: controlRect, from: modalRect, liveControl: liveControl, startingFrame: startingFrame, settings: settings, completion: completion).map(LoomModalMorph.init)
+    }
+
+    static func displayedBounds(_ view: NSView) -> NSRect {
+        LoomModalTransition.displayedBounds(view)
+    }
+
+    public static func controlImage(_ view: NSView) -> CGImage? {
+        ModalMorphCapture.controlImage(isAttached: view.window != nil, size: view.bounds.size, hasChildren: !view.subviews.isEmpty, contents: {
+            guard let contents = view.layer?.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { return nil }
+            return (contents as! CGImage)
+        }, capture: { controlImage(view, rect: displayedBounds(view)) })
+    }
+
+    public static func controlImage(_ view: NSView, rect: NSRect) -> CGImage? {
+        ModalMorphCapture.request(rect: rect, windowNumber: view.window?.windowNumber) { rect in
+            view.window?.convertToScreen(view.convert(rect, to: nil)) ?? rect
+        }.flatMap(image)
+    }
+
+    public static func snapshotImage(_ view: NSView) -> CGImage? {
+        ModalMorphCapture.snapshot(size: view.bounds.size, cached: {
+            view.layoutSubtreeIfNeeded()
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            return rep.cgImage
+        }, isBlank: isMostlyBlank, rendered: { renderToImage(view) })
+    }
+
+    private static func renderToImage(_ view: NSView) -> CGImage? {
+        guard let layer = view.layer else {
+            return nil
+        }
+        let scale = view.window?.loomRasterScale ?? 2
+        guard let (width, height) = LoomModalMorphGeometry.snapshotPixelSize(boundsSize: view.bounds.size, scale: scale),
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+        forceLayerDisplay(view)
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: scale, y: -scale)
+        layer.render(in: ctx)
+        return ctx.makeImage()
+    }
+
+    private static func forceLayerDisplay(_ view: NSView) {
+        view.layer?.setNeedsDisplay()
+        view.layer?.displayIfNeeded()
+        for subview in view.subviews {
+            forceLayerDisplay(subview)
+        }
+    }
+
+    public static func controlShape(_ view: NSView, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: CACornerMask) {
+        LoomModalMorphGeometry.controlShape(
+            root: view,
+            allCorners: allCorners,
+            coverageRatio: coverageRatio,
+            boundsSize: { $0.bounds.size },
+            overrideRadius: { roundedCornerRadius?($0) },
+            providedShape: { ($0 as? LoomMorphCornerProviding).map { ($0.morphCornerRadius, $0.morphCorners) } },
+            layerCornerRadius: { $0.layer?.cornerRadius ?? 0 },
+            children: { $0.subviews }
+        )
+    }
+}
+
+extension ModalMorphOrigin.Control where Image == CGImage, Corners == CACornerMask, Live == (layer: CALayer, host: NSView) {
+    init(view: NSView, isHeld: Bool, in target: NSView, shape: @escaping (NSView) -> (radius: CGFloat, corners: CACornerMask)) {
+        let source = view as? LoomMorphLiveLandingSource
+        self.init(isHeld: isHeld, landsLive: source != nil, live: {
+            guard let layer = source?.morphLandingLayer, let host = view.superview else { return nil }
+            return (layer, host)
+        }, shape: {
+            let rect = target.convert(view.bounds, from: view)
+            let outline = shape(view)
+            return .init(rect: rect, radius: outline.radius, corners: outline.corners)
+        })
+    }
+
+    init(region: LoomDocumentModal.Region, isHeld: Bool, in target: NSView) {
+        self.init(isHeld: isHeld, landsLive: region.landingLayer != nil, live: {
+            region.landingLayer?().map { ($0, region.view) }
+        }, shape: {
+            .init(rect: target.convert(region.rect, from: region.view), radius: region.cornerRadius, corners: LoomModalMorph.allCorners)
+        })
     }
 }

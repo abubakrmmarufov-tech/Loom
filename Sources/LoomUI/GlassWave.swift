@@ -65,9 +65,8 @@ final class LoomGlassWaveAtlas {
     let texture: MTLTexture
     let sizes: [(width: Int, height: Int)]
     let space: CGColorSpace
-    private let slots: [[LoomGlassWaveDrawing.Slot]]
-    private var phase = 0
-    private(set) var fresh = true
+    private var cycle: LoomGlassWaveCycle
+    var fresh: Bool { cycle.isFresh }
 
     static func layout(_ sizes: [(width: Int, height: Int)]) -> (width: Int, height: Int, slots: [[LoomGlassWaveDrawing.Slot]]) {
         LoomGlassWaveLayout.atlasLayout(sizes)
@@ -80,19 +79,16 @@ final class LoomGlassWaveAtlas {
         (surface, texture) = made
         self.sizes = sizes
         self.space = space
-        slots = layout.slots
+        cycle = LoomGlassWaveCycle(layout.slots)
     }
 
     func fits(_ sizes: [(width: Int, height: Int)], space: CGColorSpace) -> Bool {
         space === self.space && LoomGlassWaveLayout.sizesMatch(self.sizes, sizes)
     }
 
-    func next() -> [LoomGlassWaveDrawing.Slot] { slots[phase] }
+    func next() -> [LoomGlassWaveDrawing.Slot] { cycle.current }
 
-    func advance() {
-        phase = (phase + 1) % Self.phases
-        fresh = false
-    }
+    func advance() { cycle.advance() }
 
     func show(_ slot: LoomGlassWaveDrawing.Slot, in layer: CALayer) {
         if layer.contents as AnyObject? !== surface { layer.contents = surface }
@@ -105,7 +101,7 @@ final class LoomGlassWaveAtlas {
 }
 
 final class LoomGlassWaveBackdrop {
-    static let sourceName = "loom.glassWave.displacement"
+    static let sourceName = LoomGlassWaveRuntimePlan.sourceName
     let container = LoomShaderSource()
     let backdrop: CALayer
     let mask = LoomShaderSource()
@@ -165,18 +161,17 @@ final class LoomGlassWaveMask {
     }
 
     func layout(_ size: CGSize, spec: LoomGlassWaveSpec) {
+        let mask = LoomGlassWaveMaskLayout(size: size, spec: spec)
         layer.frame = CGRect(origin: .zero, size: size)
         bar.frame = layer.frame
-        let radius = min(spec.rest, size.width) / 2
-        bar.path = CGPath(roundedRect: CGRect(x: 0, y: 0, width: size.width, height: spec.rest), cornerWidth: radius, cornerHeight: radius, transform: nil)
-        overflow.frame = CGRect(x: 0, y: spec.rest, width: size.width, height: max(0, size.height - spec.rest))
-        let edge = Double(spec.edgeInset(width: size.width))
-        overflow.locations = [0, edge * 0.5, edge, 1 - edge, 1 - edge * 0.5, 1].map { NSNumber(value: $0) }
+        bar.path = CGPath(roundedRect: mask.bar, cornerWidth: mask.cornerRadius, cornerHeight: mask.cornerRadius, transform: nil)
+        overflow.frame = mask.overflow
+        overflow.locations = mask.stops.map { NSNumber(value: $0) }
     }
 }
 
 final class GlassWaveLayer: LoomLayer {
-    static let colorDuration = 0.3
+    static let colorDuration = LoomGlassWaveRuntimePlan.colorDuration
     static var isActive: () -> Bool = { NSApp?.isActive ?? false }
     static var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
@@ -239,8 +234,13 @@ final class GlassWaveLayer: LoomLayer {
 
     private var mode: LoomGlassWaveMode { spec.flat ? .flat : backdrop != nil ? .glass : .plain }
     private var animates: Bool {
-        guard !spec.flat, !Self.reducesMotion() else { return false }
-        return disc.map { !$0.settled } ?? (spec.animated && Self.isActive())
+        LoomGlassWaveRuntimePlan.shouldAnimateWave(
+            isFlat: spec.flat,
+            reducesMotion: Self.reducesMotion(),
+            discSettled: disc?.settled,
+            specAnimated: spec.animated,
+            appActive: Self.isActive()
+        )
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
@@ -269,14 +269,20 @@ final class GlassWaveLayer: LoomLayer {
         installGlass(LoomGlassWaveBackdrop.available && LoomGlassWaves.enabled() && !next.flat)
         if resized || changed { place() }
         let colors = (0 ..< 2).map { i -> CGColor in
-            let value = i < next.colors.count ? next.colors[i] : next.colors.first ?? .null
+            let value = next.color(at: i)
             return value == .null ? theme.color(e.effectiveForeground, default: "accent") : theme.color(ColorRef(value), default: "accent")
         }
         let recolored = colors != palette
         if recolored {
-            let animated = !palette.isEmpty && visible && !Self.reducesMotion() && frameDriver != nil
+            let animated = LoomGlassWaveRuntimePlan.shouldFadePalette(
+                hadPalette: !palette.isEmpty,
+                visible: visible,
+                reducesMotion: Self.reducesMotion(),
+                hasDriver: frameDriver != nil,
+                hadShown: !shown.isEmpty
+            )
             palette = colors
-            fade = animated && !shown.isEmpty ? (shown, 0) : nil
+            fade = animated ? (shown, 0) : nil
         }
         refreshFrames()
         if changed || recolored { redraw() }
@@ -380,17 +386,16 @@ final class GlassWaveLayer: LoomLayer {
     }
 
     private func redraw() {
-        let size = bounds.size, scale = contentsScale
-        guard visible, let model, palette.count == 2, size.width > 0, size.height > 0, scale > 0,
+        guard visible, let model, palette.count == 2, let raster = LoomGlassWaveRaster(size: bounds.size, scale: contentsScale, disc: spec.disc != nil),
               let pipelines = LoomShaders.shared.glassWave, let device = LoomShaders.shared.device, let queue = LoomShaders.shared.queue else { return }
-        let width = Int(ceil(size.width * scale)), height = Int(ceil(size.height * scale)), narrow = spec.disc == nil ? Int(ceil(size.width)) : width
-        guard width <= 8192, height <= 8192 else { return }
         if heights == nil { heights = device.makeBuffer(length: 3 * LoomGlassDiscModel.sampleCount * MemoryLayout<Float>.size, options: .storageModePrivate) }
         guard let heights, let buffer = queue.makeCommandBuffer() else { return }
         let space = rasterSpace
-        var passes: [(layer: CALayer, pipeline: MTLRenderPipelineState, width: Int)] = [(content, pipelines.content, width)]
-        if let backdrop, let multiply { passes += [(multiply, pipelines.multiply, width), (backdrop.mask, pipelines.mask, narrow), (backdrop.displacement, pipelines.displacement, narrow)] }
-        let sizes = passes.map { (width: $0.width, height: height) }
+        var passes: [(layer: CALayer, pipeline: MTLRenderPipelineState, width: Int)] = [(content, pipelines.content, raster.width)]
+        if let backdrop, let multiply {
+            passes += [(multiply, pipelines.multiply, raster.width), (backdrop.mask, pipelines.mask, raster.maskWidth), (backdrop.displacement, pipelines.displacement, raster.maskWidth)]
+        }
+        let sizes = passes.map { (width: $0.width, height: raster.height) }
         if atlas?.fits(sizes, space: space) != true { atlas = LoomGlassWaveAtlas(sizes, space: space) }
         guard let atlas else { return }
         let slots = atlas.next()

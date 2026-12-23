@@ -55,6 +55,40 @@ final class ScrubTests: XCTestCase {
         XCTAssertEqual(take(), ["hover 25", "start null", "hover 50", "change 50", "end null", "change 50", "move null"])
     }
 
+    func testControlWidthOptionChangesScrubValuesWithoutChangingProgress() throws {
+        for useControlWidth in [false, true] {
+            for live in [false, true] {
+                let option = useControlWidth ? ", \"scrubUsesControlWidth\": true" : ""
+                let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": \(live)\(option)])")
+                var samples: [[Value]] = []
+                screen.emitted = { name, args in
+                    samples.append(name == "scrub" ? args : [.string(name)] + args)
+                    return true
+                }
+
+                let start = at(46)
+                screen.move(start, held: false)
+                XCTAssertEqual(samples, [[.string("hover"), .double(useControlWidth ? 25 : 23)]])
+                screen.down(start, button: 0, clicks: 1, modifiers: 0)
+                samples.removeAll()
+
+                let point = at(47.25)
+                let progress = 47.25 / 200.0
+                let preview = (useControlWidth ? 55.25 / 216 : progress) * 100
+                screen.move(point, held: true)
+                XCTAssertEqual(samples, [
+                    [.string("hover"), .double(preview)],
+                    live ? [.string("change"), .double(progress * 100)] : [.string("move"), .double(preview)],
+                ])
+                XCTAssertEqual(screen.painter.scrub?.fraction, live ? nil : progress)
+                samples.removeAll()
+
+                screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                XCTAssertEqual(samples, [[.string("end"), .null], [.string("change"), .double(progress * 100)], [.string("move"), .null]])
+            }
+        }
+    }
+
     func testATrackSliderWithoutLinearOptionsEndsBeforeItsLastChange() throws {
         let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3)")
         screen.down(at(50), button: 0, clicks: 1, modifiers: 0)

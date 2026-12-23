@@ -2,6 +2,7 @@ import Foundation
 import LoomAssetClient
 import LoomAssetWire
 import LoomCore
+import LoomUI
 
 public final class LoomDemoCatalog {
     public struct Snapshot {
@@ -340,7 +341,7 @@ public final class LoomDemoCatalog {
         if parsesInServices {
             return decodeImage?(data)
         }
-        return LoomImageFile.decode(data)
+        return LoomImage(data: data)?.cgImage
     }
 
     private static func bytes(_ folder: URL, _ path: String, limit: Int) -> Data? {

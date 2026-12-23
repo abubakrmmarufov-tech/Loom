@@ -75,7 +75,9 @@ final class Clock {
 
     var uptime: () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
     private var advanced = 0.0
-    var frameTime: Double { advanced }
+    private var visibleBeforeResume = 0.0
+    private var visibleSince = 0.0
+    var frameTime: Double { visibleBeforeResume + (advanced - visibleSince) }
     private var advancedAt: Double?
     var now: Double { advanced + (advancedAt.map { uptime() - $0 } ?? 0) }
     private var entries: [Entry] = []
@@ -94,8 +96,13 @@ final class Clock {
         return { [weak entry] in entry?.work = nil }
     }
 
-    func advance(to time: Double) {
-        advanced = max(advanced, time)
+    func advance(to time: Double, resumingFrames: Bool = false) {
+        let time = max(advanced, time)
+        if resumingFrames {
+            visibleBeforeResume = frameTime
+            visibleSince = time
+        }
+        advanced = time
         advancedAt = uptime()
         let due = entries.filter { $0.due <= advanced }.sorted { ($0.due, $0.order) < ($1.due, $1.order) }
         entries.removeAll { $0.due <= advanced }
@@ -146,8 +153,9 @@ final class Clock {
     private func scheduleNext(_ ticks: Ticks) {
         ticks.cancel = schedule(ticks.period) { [weak self] in
             guard let self else { return }
-            let passed = ticks.last.map { self.advanced - $0 } ?? 0
-            ticks.last = self.advanced
+            let time = self.frameTime
+            let passed = ticks.last.map { time - $0 } ?? 0
+            ticks.last = time
             self.scheduleNext(ticks)
             ticks.tick(passed)
         }

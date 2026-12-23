@@ -447,6 +447,23 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(try removals(#"TextField("Add", text: $query)"#, "ab"), 0)
     }
 
+    func testTypingInsideATextInCapitalsKeepsTheCaret() throws {
+        let screen = try open("""
+        state code = "ABCD"
+        TextField("Code", text: $code).id("input").onChange { code = upper(newValue) }.onTap { emit("code", code) }
+        """)
+        var codes: [String] = []
+        screen.emitted = { _, args in codes.append(args.first?.text ?? ""); return true }
+        _ = try focus(screen)
+        screen.key("home", modifiers: 0)
+        screen.key("right", modifiers: 0)
+        screen.type("x")
+        screen.frame(size, scale: 1, time: 1)
+        screen.type("y")
+        screen.key("enter", modifiers: 0)
+        XCTAssertEqual(codes, ["AXYBCD"])
+    }
+
     func testNextCommitUsesTheHandlersReplacementAfterABatch() throws {
         let screen = try open("""
         state name = ""

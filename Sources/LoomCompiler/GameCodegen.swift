@@ -38,6 +38,7 @@ extension Codegen {
         var fields: [(String, ExprAST)] = [("kind", .literal(.string(tilemap ? "tilemap" : "sprite")))]
         var scale = 1.0
         for (i, a) in args.enumerated() {
+            let loc = a.loc ?? loc
             guard case let .expr(e) = a.value else { throw error("\(name) takes values", loc) }
             if a.label == nil && i == 0 {
                 guard case let .literal(.string(id)) = e else { throw error("\(name)(\"name\") names a top-level \(keyword) declaration", loc) }
@@ -73,10 +74,13 @@ extension Codegen {
         let outer = order
         defer { order = outer }
         order = [:]
-        for (label, e) in decl.args {
-            guard let label else { throw error("\(keyword) takes labelled values", decl.loc) }
+        let allowed = keyword == "pixels" ? Codegen.pixelsLabels : keyword == "spritesheet" ? Codegen.spritesheetLabels : Codegen.tilemapLabels
+        for a in decl.args {
+            let loc = a.loc ?? decl.loc
+            guard let label = a.label, case let .expr(e) = a.value else { throw error("\(keyword) takes labelled values", loc) }
+            guard allowed.contains(label) else { throw unknownArgumentError(keyword, label, allowed: allowed, loc) }
             if case let .record(items) = e { order[label] = items.map(\.0) }
-            guard let v = try constant(e, scope) else { throw error("\(keyword) \(label): must be a constant", decl.loc) }
+            guard let v = try constant(e, scope) else { throw error("\(keyword) \(label): must be a constant", loc) }
             values[label] = v
         }
         let value: Value
@@ -104,12 +108,6 @@ extension Codegen {
         error("unknown \(keyword) argument \(name) (\(allowed.sorted().joined(separator: ", ")))", loc)
     }
 
-    func checkLabels(_ values: [String: Value], _ allowed: Set<String>, _ keyword: String, _ loc: Location) throws {
-        for k in values.keys.sorted() where !allowed.contains(k) {
-            throw unknownArgumentError(keyword, k, allowed: allowed, loc)
-        }
-    }
-
     static func atlasGridCount(total: Int, cell: Int, margin: Int, spacing: Int) -> Int {
         max(1, (total - 2 * margin + spacing) / (cell + spacing))
     }
@@ -129,7 +127,6 @@ extension Codegen {
     }
 
     func pixelArt(_ values: [String: Value], _ loc: Location) throws -> LoomPixelArt {
-        try checkLabels(values, Codegen.pixelsLabels, "pixels", loc)
         guard case let .record(p)? = values["palette"] else { throw error("pixels palette: is a record [\"a\": \"#rrggbb\", …]", loc) }
         var palette: [(key: Character, rgba: UInt32)] = []
         for k in p.keys {
@@ -158,7 +155,6 @@ extension Codegen {
     }
 
     mutating func spriteSheet(_ values: [String: Value], _ loc: Location) throws -> Value {
-        try checkLabels(values, Codegen.spritesheetLabels, "spritesheet", loc)
         guard let image = values["image"]?.asString, !image.isEmpty else { throw error("spritesheet image: names a pixels declaration or an image", loc) }
         guard let (fw, fh) = Codegen.size2(values["frame"], 16), fw >= 1, fh >= 1, fw <= 4096, fh <= 4096 else { throw error("spritesheet frame: is a size or [width, height]", loc) }
         let pixels = try pixelsValue(named: image, loc)
@@ -244,7 +240,6 @@ extension Codegen {
     }
 
     mutating func tilemap(_ values: [String: Value], _ loc: Location) throws -> Value {
-        try checkLabels(values, Codegen.tilemapLabels, "tilemap", loc)
         var pixels: [String: Value] = [:]
         if let tiled = values["tiled"] {
             guard values.count == 1, let text = tiled.asString else { throw error("tilemap tiled: takes the map alone (Tiled JSON or a .tmj path)", loc) }

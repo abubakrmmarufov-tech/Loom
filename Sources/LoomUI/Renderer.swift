@@ -1129,14 +1129,6 @@ final class Renderer {
         return nil
     }
 
-    static func motionDuration(_ e: Element) -> Double {
-        LoomSideMotion.duration(e.style.animation)
-    }
-
-    static func motionTiming(_ e: Element) -> CAMediaTimingFunction {
-        LoomCurve.timingFunction(LoomSideMotion.timing(ofView: e.style.animationCurve))
-    }
-
     static func softScaleAnimation(from: CGFloat, to: CGFloat, duration: Double) -> CABasicAnimation {
         let s = CASpringAnimation(keyPath: "transform.scale")
         s.mass = 3
@@ -1148,15 +1140,6 @@ final class Renderer {
         s.fromValue = from
         s.toValue = to
         return s
-    }
-
-    static func softFade(from: Float, to: Float) -> CABasicAnimation {
-        let o = CABasicAnimation(keyPath: "opacity")
-        o.fromValue = from
-        o.toValue = to
-        o.duration = 0.2
-        o.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        return o
     }
 
     static func scaleAnimation(from: CGFloat, to: CGFloat, spring: Bool, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
@@ -1221,7 +1204,7 @@ final class Renderer {
         }
         let soft = LoomSideMotion.isSoft(side.name)
         let from = l.presentation()?.opacity ?? l.opacity
-        let o = soft ? Renderer.softFade(from: from, to: 0) : Renderer.sideOpacity(from: from, to: 0, curve: side.curve, duration: duration, timing: timing)
+        let o = soft ? LoomNativeMotion.softFade(from: from, to: 0) : Renderer.sideOpacity(from: from, to: 0, curve: side.curve, duration: duration, timing: timing)
         CATransaction.begin()
         CATransaction.setCompletionBlock { Renderer.finishRetirementInFrame(l, masks: masks) }
         l.add(o, forKey: "retire")

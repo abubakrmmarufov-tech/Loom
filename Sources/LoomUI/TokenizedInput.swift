@@ -581,6 +581,10 @@ public final class LoomTokenizedView: NSObject, NSTextViewDelegate {
         }
     }
 
+    public static func layout(widths: [CGFloat], width: CGFloat) -> (origins: [NSPoint], end: NSPoint, contentHeight: CGFloat) {
+        LoomTokenFlow.layout(widths: widths, width: width)
+    }
+
     public static func height(titles: [String], width: CGFloat, font: LoomFont = .systemFont(ofSize: 14)) -> CGFloat {
         let widths = titles.lazy.map { line($0, font: font, color: nil, maxWidth: width - 40).width + LoomTokenFlow.tokenChrome }
         return min(LoomTokenFlow.layout(widths: widths, width: width, heightOnly: true).contentHeight, LoomTokenFlow.maximumHeight)

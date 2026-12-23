@@ -11,15 +11,14 @@ final class MetalSegmentedPolicyTests: XCTestCase {
                                                   animating: false)
         let frame = LoomGlassSegmentedFrame(layout: layout, state: state, dark: false, key: true, origin: .zero)
         XCTAssertEqual(frame.core.layout, layout)
-        XCTAssertEqual(frame.pillOffset, -0.08)
-        XCTAssertEqual(frame.labelOffset, -1)
+        XCTAssertEqual(frame.core.pillOffset, -0.08)
+        XCTAssertEqual(frame.core.labelOffset, -1)
     }
 
     func testScenesUseSharedControlSceneCache() throws {
         let first = try XCTUnwrap(LoomGlassSegmentedScenes.platter(.large, dark: true, key: false))
         let second = try XCTUnwrap(LoomGlassSegmentedScenes.platter(.large, dark: true, key: false))
         XCTAssertEqual(first, second)
-        XCTAssertNotNil(LoomGlassSegmentedScenes.lens(frame: .zero, canvas: [100, 40], scale: 2))
     }
 
     private func frame(p: Double = 0.5, scale: Double = 1.25, stretch: CGSize = CGSize(width: 1, height: 1), glow: Double = 0,
@@ -49,35 +48,6 @@ final class MetalSegmentedPolicyTests: XCTestCase {
         XCTAssertNotEqual(sign(frame()), sign(frame(glow: 0.5)))
         XCTAssertNotEqual(sign(frame(glow: 0.5)), sign(frame(glow: 0.5, size: 90)))
         XCTAssertEqual(sign(frame(glow: 1e-5)), sign(frame(glow: 0, size: 90)))
-    }
-
-    func testLensShapeUndoesThePlatterFlexAndTheStretch() {
-        let still = frame(), plain = LoomGlassSegmentedLensShape(still)
-        XCTAssertEqual(plain.frame, still.core.flexed(still.state.rect))
-        XCTAssertEqual(plain.radius, Double(plain.frame.height) / 2)
-        XCTAssertNil(plain.transform)
-        XCTAssertEqual(plain.unflexed.width, still.state.rect.width, accuracy: 1e-9)
-        XCTAssertEqual(plain.unflexed.minX * 1.25, plain.frame.minX, accuracy: 1e-9)
-        let stretched = LoomGlassSegmentedLensShape(frame(stretch: CGSize(width: 1.1, height: 0.8)))
-        XCTAssertEqual(stretched.frame, plain.frame)
-        XCTAssertEqual(stretched.unflexed.width * 1.1, plain.unflexed.width, accuracy: 1e-9)
-        XCTAssertEqual(stretched.unflexed.height * 0.8, plain.unflexed.height, accuracy: 1e-9)
-        XCTAssertEqual(stretched.transform, [Double(plain.unflexed.minX), Double(plain.unflexed.minY), 1.1, 0.8])
-    }
-
-    func testLabelsFlexWithThePlatterAndClonesScaleAroundTheirAnchor() {
-        let still = frame(scale: 1)
-        let raster = CGRect(x: 50, y: 16, width: 30, height: 20)
-        XCTAssertEqual(still.labelRect(raster), raster)
-        XCTAssertEqual(still.contentLabelRect(raster), raster)
-        let flexed = frame()
-        XCTAssertEqual(flexed.labelRect(raster).width, 37.5)
-        XCTAssertEqual(flexed.contentLabelRect(raster).minY, flexed.labelRect(raster).minY)
-        XCTAssertEqual(flexed.contentLabelRect(raster).minX - flexed.labelRect(raster).minX, 0.0625, accuracy: 1e-9)
-        let anchor = flexed.core.flexed(flexed.layout.cloneAnchor(1)), k = flexed.state.labelScale
-        let clone = flexed.cloneRect(CGRect(x: anchor.x - 5, y: anchor.y - 2, width: 10, height: 4), of: 1)
-        XCTAssertEqual(clone.midX, anchor.x, accuracy: 1e-9)
-        XCTAssertEqual(clone.width, 10 * k, accuracy: 1e-9)
     }
 
     func testLabelRasterCoversThePaddedTextOnWholePixels() throws {

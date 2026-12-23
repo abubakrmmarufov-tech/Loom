@@ -47,6 +47,7 @@ extension Codegen {
     func particles3D(_ args: [Arg], _ loc: Location) throws -> ExprAST {
         var fields: [(String, ExprAST)] = []
         for a in args {
+            let loc = a.loc ?? loc
             guard case let .expr(e) = a.value, let label = a.label, Codegen.particleLabels.contains(label), !fields.contains(where: { $0.0 == label }) else {
                 throw error("Particles3D takes \(Codegen.particleLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", loc)
             }
@@ -223,6 +224,7 @@ extension Codegen {
     func glyphGrass(_ args: [Arg], _ loc: Location) throws -> ExprAST {
         var fields: [(String, ExprAST)] = []
         for a in args {
+            let loc = a.loc ?? loc
             guard case let .expr(e) = a.value, let label = a.label, Codegen.glyphGrassLabels.contains(label), !fields.contains(where: { $0.0 == label }) else {
                 throw error("GlyphGrass takes \(Codegen.glyphGrassLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", loc)
             }
@@ -256,6 +258,7 @@ extension Codegen {
     mutating func scene3DProps(_ args: [Arg], scope: Scope, loc: Location) throws -> Prop {
         var fields: [(String, ExprAST)] = []
         for a in args {
+            let loc = a.loc ?? loc
             guard case let .expr(e) = a.value, let label = a.label else { throw error("Scene3D(camera:) takes labelled values (\(Codegen.scene3DLabels.sorted().joined(separator: ", ")))", loc) }
             guard Codegen.scene3DLabels.contains(label) else { throw error("unknown Scene3D argument \(label) (\(Codegen.scene3DLabels.sorted().joined(separator: ", ")))", loc) }
             if label == "camera", case let .record(r) = e, let c = r.first(where: { $0.0 == "case" }), case let .literal(.string(kind)) = c.1, !["perspective", "ortho", "follow"].contains(kind) {
@@ -269,6 +272,7 @@ extension Codegen {
             if label == "camera", case let .enumCase(kind, _) = e, !["perspective", "ortho"].contains(kind) {
                 throw error("camera is .perspective(fov:), .ortho(size:) or .follow(\"id\", offset:, smoothing:)", loc)
             }
+            if label == "camera" { reportUnknownCameraOptions(e, loc: loc, scope: scope) }
             if label == "fields" { try validateFields(e, loc) }
             if label == "tiltShift" { try validateTiltShift(e, loc) }
             fields.append((label, e))
@@ -350,10 +354,10 @@ extension Codegen {
     ) throws -> [(String, ExprAST)] {
         var fields: [(String, ExprAST)] = []
         for (i, a) in m.args.enumerated() {
-            guard case let .expr(e) = a.value else { throw error("\(name) takes values, not actions", m.loc) }
+            guard case let .expr(e) = a.value else { throw error("\(name) takes values, not actions", a.loc ?? m.loc) }
             let label = a.label ?? (i < positional.count ? positional[i] : "")
             guard allowed.contains(label), !rejectDuplicates || !fields.contains(where: { $0.0 == label }) else {
-                throw error("unknown \(name) argument \(label.isEmpty ? "#\(i + 1)" : label) (\(allowed.sorted().joined(separator: ", ")))", m.loc)
+                throw error("unknown \(name) argument \(label.isEmpty ? "#\(i + 1)" : label) (\(allowed.sorted().joined(separator: ", ")))", a.loc ?? m.loc)
             }
             fields.append((label, try transform(label, e)))
         }
@@ -366,6 +370,7 @@ extension Codegen {
         case "Mesh":
             Self.setField("kind", .literal(.string("mesh")), in: &fields)
             for (i, a) in args.enumerated() {
+                let loc = a.loc ?? loc
                 guard case let .expr(e) = a.value else { throw error("Mesh takes values", loc) }
                 if a.label == nil && i == 0 {
                     let shape = try validatedEnumCase(e, allowed: Codegen.meshShapes, subject: "Mesh shape", loc: loc)
@@ -380,6 +385,7 @@ extension Codegen {
         case "Light":
             Self.setField("kind", .literal(.string("light")), in: &fields)
             for (i, a) in args.enumerated() {
+                let loc = a.loc ?? loc
                 guard case let .expr(e) = a.value else { throw error("Light takes values", loc) }
                 if a.label == nil && i == 0 {
                     let kind = try validatedEnumCase(e, allowed: Codegen.lightKinds, subject: "Light", loc: loc)
@@ -400,17 +406,13 @@ extension Codegen {
                 guard case let .literal(.string(model)) = e else { throw error("Voxels(\"name\") names a top-level voxels declaration", loc) }
                 Self.setField("model", .literal(try namedVoxelModel(model, loc)), in: &fields)
             } else {
-                var labelled: [(String?, ExprAST)] = []
-                for a in args {
-                    guard case let .expr(e) = a.value else { throw error("Voxels takes values", loc) }
-                    labelled.append((a.label, e))
-                }
-                Self.setField("model", .literal(try voxelModel(labelled, scope, loc)), in: &fields)
+                Self.setField("model", .literal(try voxelModel(args, scope, loc)), in: &fields)
             }
         case "Model":
             Self.setField("kind", .literal(.string("model")), in: &fields)
             var hasAsset = false
             for (i, a) in args.enumerated() {
+                let loc = a.loc ?? loc
                 guard case let .expr(e) = a.value else { throw error("Model takes values", loc) }
                 if (a.label == nil && i == 0) || a.label == "asset" {
                     Self.setField("asset", e, in: &fields)
@@ -437,6 +439,7 @@ extension Codegen {
             Self.setField("kind", .literal(.string("panel")), in: &fields)
             var panel: [(String, ExprAST)] = [("mode", .literal(.string("layers")))]
             for (i, a) in args.enumerated() {
+                let loc = a.loc ?? loc
                 guard case let .expr(e) = a.value else { throw error("Panel3D takes values", loc) }
                 if a.label == nil && i == 0 {
                     guard case let .enumCase(mode, _) = e, Codegen.panelModes.contains(mode) else { throw error("Panel3D mode is .layers or .texture", loc) }
@@ -713,13 +716,14 @@ extension Codegen {
         return n
     }
 
-    mutating func voxelModel(_ args: [(String?, ExprAST)], _ scope: Scope, _ loc: Location) throws -> Value {
+    mutating func voxelModel(_ args: [Arg], _ scope: Scope, _ loc: Location) throws -> Value {
         var palette: [(String, Int)] = []
         var size: [Int] = []
         var data = ""
         var scale = 1.0 / 16
-        for (label, e) in args {
-            guard let label else { throw error("voxels take palette:, size:, data: and scale:", loc) }
+        for a in args {
+            let loc = a.loc ?? loc
+            guard let label = a.label, case let .expr(e) = a.value else { throw error("voxels take palette:, size:, data: and scale:", loc) }
             guard let v = try constant(e, scope) else { throw error("voxels \(label): must be a constant", loc) }
             switch label {
             case "palette":

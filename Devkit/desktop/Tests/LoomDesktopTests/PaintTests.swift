@@ -114,6 +114,31 @@ final class PaintTests: XCTestCase {
         XCTAssertEqual(click(mirrored, 160, 60), [])
     }
 
+    func testARaisedViewInABlockCoversLaterSiblings() throws {
+        let loop = "for item in [1] key item {"
+        for (opening, closing) in [("if shown {", "}"), (loop, "}"), ("if shown { \(loop)", "} }"), (loop, "}.onMove { emit(\"move\") }")] {
+            let screen = try open("""
+            state shown = true
+            ZStack {
+                \(opening) Media("menu").frame(width: 40, height: 40).zIndex(1).onTap { emit("menu") } \(closing)
+                Media("row").frame(width: 40, height: 40).onTap { emit("row") }
+            }
+            """)
+            let block = opening + closing
+            XCTAssertEqual(painted(screen), ["row at 80 80 width 40 alpha 1.0", "menu at 80 80 width 40 alpha 1.0"], block)
+            XCTAssertEqual(click(screen, 100, 100), ["menu"], block)
+        }
+    }
+
+    func testARaisedRowCoversLaterRowsOfItsLoop() throws {
+        let screen = try open("""
+        ZStack {
+            for name in ["first", "second"] key name { Media(name).frame(width: 40, height: 40).zIndex(name == "first" ? 1 : 0) }
+        }
+        """)
+        XCTAssertEqual(painted(screen), ["second at 80 80 width 40 alpha 1.0", "first at 80 80 width 40 alpha 1.0"])
+    }
+
     func testScrollingMovesPaintAndClicksTogether() throws {
         for horizontal in [false, true] {
             let axis = horizontal ? "horizontal" : "vertical"

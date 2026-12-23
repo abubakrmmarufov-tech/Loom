@@ -3,6 +3,7 @@ import Foundation
 enum LoomUnicode {
     static let zeroWidthJoiner: Unicode.Scalar = "\u{200D}"
     static let emojiPresentationSelector: Unicode.Scalar = "\u{FE0F}"
+    private static let handshake: Unicode.Scalar = "\u{1F91D}"
 
     static func call(_ fn: Builtin, _ args: ValueBuffer) -> Value {
         let first = args.first ?? .null
@@ -63,6 +64,26 @@ enum LoomUnicode {
         return result
     }
 
+    static func glyphCount(_ text: String) -> Int { text.reduce(0) { $0 + glyphCount(of: $1) } }
+
+    private static func glyphCount(of character: Character) -> Int {
+        let parts = character.unicodeScalars.split(separator: zeroWidthJoiner)
+        var people = 0, toned = 0, loose = 0
+        for part in parts {
+            var base: Unicode.Scalar?
+            for scalar in part {
+                let takesTone = base.map { $0.properties.isEmojiModifierBase && (parts.count == 1 || $0 != handshake) } ?? false
+                if scalar.properties.isEmojiModifier, base != nil {
+                    if takesTone { toned += 1 } else { loose += 1 }
+                }
+                base = scalar
+            }
+            if let first = part.first, first != handshake, first.properties.isEmojiModifierBase { people += 1 }
+        }
+        let joins = loose == 0 && (toned == 0 || parts.count == 1 || toned == people && people <= 2)
+        return joins ? 1 : parts.count + loose
+    }
+
     static func normalizedEmoji(_ text: String) -> String {
         var result = ""
         var needsSelector = false
@@ -79,6 +100,14 @@ enum LoomUnicode {
         return result
     }
 }
+
+#if !(canImport(AppKit) && canImport(CoreText))
+extension LoomTextMeasure {
+    public static func glyphCount(_ text: String) -> Int? {
+        text.utf16.count <= glyphCountLimit ? LoomUnicode.glyphCount(text) : nil
+    }
+}
+#endif
 
 private let longMarkRunThreshold = 4
 

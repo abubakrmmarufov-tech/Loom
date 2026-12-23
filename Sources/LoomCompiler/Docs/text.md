@@ -172,7 +172,7 @@ quotes and spoilers take the size the rendered box has and the line height comes
 
 ### text.glyphCount
 
-`text.glyphCount(string)` is the number of glyphs CoreText draws for the string as a plain attributed string (default font, system fallback), as `CTLineGetGlyphCount`. An emoji sequence the emoji font joins into one picture is `1`: `text.glyphCount(emojiWithSkinTone(e, "🏻")) == 1` tells whether `e` takes a skin tone. It is `nil` past 4096 UTF-16 units.
+`text.glyphCount(string)` is the number of glyphs CoreText draws for the plain string (default font, system fallback), as `CTLineGetGlyphCount`. An emoji sequence the emoji font joins into one picture is `1`: `text.glyphCount(emojiWithSkinTone(e, "🏻")) == 1` tells whether `e` takes a skin tone. It is `nil` past 4096 UTF-16 units. On Linux and Windows it is counted from the characters.
 
 ### text.rightToLeft
 

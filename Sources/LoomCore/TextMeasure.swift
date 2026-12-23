@@ -14,6 +14,8 @@ public protocol LoomSpanTextLayout: AnyObject {
 }
 
 public enum LoomTextMeasure {
+    public static let glyphCountLimit = 4096
+
     public static func width(_ value: Value?) -> CGFloat {
         guard let w = value?.asDouble, w.isFinite, w > 0 else { return .greatestFiniteMagnitude }
         return CGFloat(w)
@@ -406,8 +408,6 @@ public enum LoomTextMeasure {
         default: return .regular
         }
     }
-
-    public static let glyphCountLimit = 4096
 
     public static func glyphCount(_ text: String) -> Int? {
         guard text.utf16.count <= glyphCountLimit else { return nil }

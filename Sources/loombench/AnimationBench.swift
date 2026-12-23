@@ -14,11 +14,11 @@ private struct BenchmarkError: Error, CustomStringConvertible {
 
 @available(macOS 10.15, *)
 private final class Scene {
-    let surface: AnimationSurface
-    private let clock = AnimationSurface.makeLayer()
+    let surface: LoomAnimationSurface
+    private let clock = LoomAnimationSurface.makeLayer()
     private let timeline: LoomAnimationTimeline?
 
-    init(_ mode: Mode, layers: Int, surface: AnimationSurface) {
+    init(_ mode: Mode, layers: Int, surface: LoomAnimationSurface) {
         self.surface = surface
         let renderer = mode == .loom ? LoomQuartzRenderer() : nil
         timeline = renderer.map { LoomAnimationTimeline(render: $0.render) }
@@ -33,7 +33,7 @@ private final class Scene {
         for i in 0..<layers {
             let x = Double(8 + 40 * (i % 8))
             let y = Double(8 + 48 * (i / 8))
-            let layer = AnimationSurface.makeLayer()
+            let layer = LoomAnimationSurface.makeLayer()
             layer.anchorPoint = .zero
             layer.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
             layer.backgroundColor = CGColor(srgbRed: 0.2, green: 0.6, blue: 1, alpha: 1)
@@ -85,11 +85,11 @@ private func microseconds(since start: UInt64) -> Double {
 
 @available(macOS 10.15, *)
 private func run(_ mode: Mode, layers: Int, fps: Int) throws -> [String: Any] {
-    let surface = try AnimationSurface(width: 512, height: 512)
+    let surface = try LoomAnimationSurface(width: 512, height: 512)
     var result: [String: Any] = ["mode": mode.rawValue, "layers": layers, "fps": fps, "device": surface.deviceID]
     if mode == .verify {
         let apple = Scene(.apple, layers: layers, surface: surface)
-        let loom = try Scene(.loom, layers: layers, surface: AnimationSurface(width: 512, height: 512))
+        let loom = try Scene(.loom, layers: layers, surface: LoomAnimationSurface(width: 512, height: 512))
         guard apple.surface.deviceID == loom.surface.deviceID else {
             throw BenchmarkError("Metal device changed during verification")
         }

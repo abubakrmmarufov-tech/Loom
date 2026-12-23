@@ -31,6 +31,22 @@ final class LibraryBrowserPortableTests: XCTestCase {
         XCTAssertEqual(browser.insertion(requested: pinned, selectedRow: rightRow)?.entry.qualifiedName, "probeRight")
     }
 
+    func testInsertedModifiersHaveOneDot() throws {
+        var browser = LibraryBrowserState()
+        browser.filter = .modifiers
+        _ = browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
+        let entries = browser.rows.indices.compactMap { browser.selection(at: $0)?.entry }
+        XCTAssertFalse(entries.isEmpty)
+        for entry in entries {
+            for source in ["Text(\"🍓\")", "Text(\"🍓\")."] {
+                let snippet = LibraryBrowserState.snippet(for: entry, in: source, at: source.utf16.count)
+                XCTAssertTrue((source + snippet).hasPrefix("Text(\"🍓\").\(entry.name)"), snippet)
+            }
+        }
+        let text = try XCTUnwrap(LoomDocCatalog.viewEntries.first { $0.name == "Text" })
+        XCTAssertEqual(LibraryBrowserState.snippet(for: text, in: "", at: 0), text.insertTemplate)
+    }
+
     func testPendingSourceRefreshRetainsValidEntryAndRejectsStaleInsertion() throws {
         var browser = LibraryBrowserState()
         browser.source = "state pinned = 1\nstate previous = 2\nText(pinned)"

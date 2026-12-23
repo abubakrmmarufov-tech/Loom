@@ -41,6 +41,59 @@ final class ModifierRestoreTests: XCTestCase {
         XCTAssertEqual(restored, prior.replacingOccurrences(of: "12", with: "20"))
     }
 
+    func testRestoringAModifierKeepsTheCommentOfTheNextOne() throws {
+        let current = """
+        Text("a").id("t")
+            .padding(8)
+            // brand colour
+            .color(.red)
+        """
+        let prior = """
+        Text("a").id("t")
+            .padding(4) // inset
+            .color(.red)
+        """
+        XCTAssertEqual(try restore("padding", in: current, from: prior), """
+        Text("a").id("t")
+            .padding(4) // inset
+            // brand colour
+            .color(.red)
+        """)
+        XCTAssertEqual(try restore("padding", in: current, from: "Text(\"a\").id(\"t\").color(.red)"), """
+        Text("a").id("t")
+            // brand colour
+            .color(.red)
+        """)
+        XCTAssertEqual(try restore("padding", in: "HStack { Text(\"a\").id(\"t\").padding(8) }", from: prior), """
+        HStack { Text("a").id("t")
+            .padding(4) // inset
+         }
+        """)
+    }
+
+    func testRestoredLinesFollowTheViewToItsNewDepth() throws {
+        let prior = """
+        VStack {
+            HStack {
+                Text(\"\"\"
+          raw
+        \"\"\")
+            }
+            .id("t")
+            .onTap {
+                emit("tap")
+            }
+        }
+        """
+        let deeper = try LoomElementSource.edit(prior, ["op": "wrap", "element": "t", "container": "ZStack"])
+        let changed = deeper.replacingOccurrences(of: "raw", with: "new").replacingOccurrences(of: "tap", with: "press")
+        let untapped = try LoomElementSource.edit(deeper, ["op": "removeModifier", "element": "t", "modifier": "onTap"])
+        XCTAssertEqual(try LoomElementSource.edit(changed, ["op": "restore", "element": "t", "prior": prior]), deeper)
+        XCTAssertEqual(try restore("onTap", in: changed, from: prior), deeper.replacingOccurrences(of: "raw", with: "new"))
+        XCTAssertEqual(try restore("content", in: changed, from: prior), deeper.replacingOccurrences(of: "tap", with: "press"))
+        XCTAssertEqual(try restore("onTap", in: untapped, from: prior), deeper)
+    }
+
     func testRestoreKeepsAmbiguousPropertiesAnError() {
         let once = #"Rect().id("t").padding(4)"#
         let twice = once + ".padding(6)"

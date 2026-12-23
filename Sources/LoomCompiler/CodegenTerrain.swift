@@ -11,6 +11,7 @@ extension Codegen {
             return !integer || d == d.rounded()
         }
         for arg in args {
+            let loc = arg.loc ?? loc
             guard let k = arg.label, case let .expr(e) = arg.value,
                   ["size", "cell", "height", "style", "step", "colors", "steep"].contains(k),
                   !fields.contains(where: { $0.0 == k }) else {

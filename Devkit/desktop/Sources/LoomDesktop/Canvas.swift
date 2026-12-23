@@ -70,6 +70,7 @@ struct Canvas {
     var alpha = 1.0
     var pressFactor = 1.0
     var clip: RoundedClip?
+    var blend: Blend?
 
     func moved(_ x: Double, _ y: Double, opacity: Double) -> Canvas {
         var canvas = self
@@ -136,6 +137,11 @@ struct Canvas {
 
     func fill(_ rect: CGRect, _ radii: Radii, _ ink: Ink?, gradient g: Gradient? = nil, border: Double = 0, borderInk: Ink = .clear, dash: [Double] = []) {
         guard rect.width > 0, rect.height > 0, alpha > 0, ink != nil || g != nil || border > 0 else { return }
+        guard blend == nil || border == 0 else {
+            var plain = self
+            plain.blend = nil
+            return plain.fill(rect, radii, ink, gradient: g, border: border, borderInk: borderInk, dash: dash)
+        }
         #if !os(Android)
         if let g, let center = g.conic {
             guard let inverse = t.inverse else { return }
@@ -184,6 +190,7 @@ struct Canvas {
 
     private func quad(_ r: Area, _ c: Radii, _ ink: Ink, _ g: Gradient? = nil, _ border: Double = 0, _ borderInk: Ink = .clear) {
         if let g { gradient(g) }
+        blend?.apply()
         loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed, Float(border), borderInk.packed)
     }
 
@@ -337,8 +344,9 @@ struct Canvas {
         let whole = t.area(picture)
         let (r, c) = shaped(rect, radii)
         guard r.width > 0, r.height > 0 else { return true }
+        let ink = tint?.packed ?? 0, unseen = tint != nil && ink & 0xff == 0
         return loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
-                                Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), tint?.packed ?? 0, Float(alpha))
+                                Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha)) || unseen
     }
 
     func pixels(_ bgra: [UInt8], width: Int, _ rect: CGRect, picture: CGRect, _ radii: Radii) {
@@ -351,6 +359,7 @@ struct Canvas {
     }
 
     func blurred(_ id: UInt32, _ rect: CGRect, picture: CGRect, radius: Double, time: Double, tint: Ink?) -> Bool {
+        if let tint, tint.packed & 0xff == 0 { return false }
         let whole = t.area(picture), r = t.area(rect), reach = CGFloat(-3 * radius)
         let (seen, c) = shaped(rect.insetBy(dx: reach, dy: reach), Radii())
         guard seen.width > 0, seen.height > 0 else { return true }

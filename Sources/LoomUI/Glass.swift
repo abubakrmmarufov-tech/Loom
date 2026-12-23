@@ -10,7 +10,7 @@ final class LoomGlassOutlineMask: CAShapeLayer {
 }
 
 enum LoomGlassTemplates {
-    static let side: CGFloat = 64
+    static let side: CGFloat = LoomGlassTemplatePlan.side
     static var cache: [LoomGlassKey: Data] = [:]
 
     static var available: Bool = {
@@ -36,7 +36,7 @@ enum LoomGlassTemplates {
         }
         let adaptive = Selector(("set_adaptiveAppearance:"))
         if glass.responds(to: adaptive) {
-            glass.setValue(key.dark ? 2 : 1, forKey: "_adaptiveAppearance")
+            glass.setValue(LoomGlassTemplatePlan.adaptiveAppearanceValue(dark: key.dark), forKey: "_adaptiveAppearance")
         }
         if key.tint.count == 4 {
             glass.setValue(NSColor(srgbRed: key.tint[0], green: key.tint[1], blue: key.tint[2], alpha: key.tint[3]), forKey: "tintColor")
@@ -48,21 +48,21 @@ enum LoomGlassTemplates {
         guard let layer = glass.layer, let sdf = find(layer), let parts = sdf.sublayers, !parts.isEmpty else { return nil }
         strip(sdf)
         guard let data = try? NSKeyedArchiver.archivedData(withRootObject: Array(sdf.sublayers ?? []), requiringSecureCoding: false) else { return nil }
-        if cache.count >= 32 { cache.removeAll() }
+        if LoomGlassTemplatePlan.shouldEvictCache(count: cache.count) { cache.removeAll() }
         cache[key] = data
         return data
     }
 
     private static func find(_ l: CALayer) -> CALayer? {
         let name = NSStringFromClass(type(of: l))
-        if name.hasSuffix("SDFLayer") && !name.hasPrefix("CA") { return l }
+        if LoomGlassTemplatePlan.isCustomSDFLayer(className: name) { return l }
         for s in l.sublayers ?? [] { if let f = find(s) { return f } }
         return nil
     }
 
     private static func strip(_ l: CALayer) {
         for s in l.sublayers ?? [] {
-            if NSStringFromClass(type(of: s)).hasSuffix("SDFPortalLayer") { s.removeFromSuperlayer() } else { strip(s) }
+            if LoomGlassTemplatePlan.isPortalLayer(className: NSStringFromClass(type(of: s))) { s.removeFromSuperlayer() } else { strip(s) }
         }
     }
 
@@ -106,12 +106,11 @@ final class LoomGlass {
             root.backgroundColor = nil
             root.borderWidth = 0
             root.backgroundFilters = nil
-            let template = CGRect(x: 0, y: 0, width: LoomGlassTemplates.side, height: LoomGlassTemplates.side)
             func walk(_ l: CALayer) {
                 l.delegate = LoomActionlessDelegate.shared
-                if l.frame == template { sized.append(l) }
-                if l.cornerRadius == LoomGlassTemplates.side / 2 { rounded.append(l) }
-                if (l.filters as? [NSObject])?.contains(where: { ($0.value(forKey: "name") as? String) == "glassBackground" }) == true { backdrop = l }
+                if LoomGlassTemplatePlan.matchesTemplateSize(l.frame) { sized.append(l) }
+                if LoomGlassTemplatePlan.matchesTemplateCornerRadius(l.cornerRadius) { rounded.append(l) }
+                if (l.filters as? [NSObject])?.contains(where: { ($0.value(forKey: "name") as? String) == LoomGlassTemplatePlan.backdropFilterName }) == true { backdrop = l }
                 for s in l.sublayers ?? [] { walk(s) }
             }
             for p in parts {

@@ -4,7 +4,10 @@ import XCTest
 
 final class VectorShotTests: XCTestCase {
     private func shot(_ body: String) throws -> Data {
-        let source = "Svg(\"\"\"<svg viewBox=\"0 0 100 100\">\(body)</svg>\"\"\").frame(width: 100, height: 100)"
+        try render("Svg(\"\"\"<svg viewBox=\"0 0 100 100\">\(body)</svg>\"\"\").frame(width: 100, height: 100)")
+    }
+
+    private func render(_ source: String) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 100), state: [:])
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -40,5 +43,12 @@ final class VectorShotTests: XCTestCase {
         let round = try shot(clips + "<g clip-path='url(#r)'>\(filled)</g>")
         XCTAssertEqual(try shot(clips + "<g clip-path='url(#r)'><use href='#e' clip-path='url(#c)'/>\(filled)</g>"), round)
         XCTAssertNotEqual(try shot("<rect x='10' y='10' width='80' height='80' fill='#0000ff'/>"), round)
+    }
+
+    func testACurvedPathFillsItsFrame() throws {
+        func drawn(_ modifier: String) throws -> Data {
+            try render("ZStack { Path(\"M0 0 Q50 100 100 0 Z\").fill(.red)\(modifier).frame(width: 100, height: 50) }")
+        }
+        XCTAssertEqual(try drawn(""), try drawn(".contentMode(\"original\")"))
     }
 }

@@ -13,8 +13,8 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
             sheen.masksToBounds = true
             sheen.startPoint = CGPoint(x: 0.5, y: 0)
             sheen.endPoint = CGPoint(x: 0.5, y: 1)
-            sheen.colors = [LoomTheme.rgb(0xFFFFFF, 0.24), LoomTheme.rgb(0xFFFFFF, 0.0)]
-            sheen.locations = [0, 0.6]
+            sheen.colors = [LoomTheme.rgb(0xFFFFFF, LoomChartLegendLayerPlan.sheenTopAlpha), LoomTheme.rgb(0xFFFFFF, LoomChartLegendLayerPlan.sheenBottomAlpha)]
+            sheen.locations = LoomChartLegendLayerPlan.sheenLocations.map { NSNumber(value: $0) }
             box.addSublayer(sheen)
             box.addSublayer(label)
         }
@@ -50,7 +50,7 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
     }
 
     private static func measureTitle(_ title: String) -> CGFloat {
-        ChartTextCache.measureWidth(title, size: 14, weight: .medium)
+        ChartTextCache.measureWidth(title, size: LoomChartLegendLayerPlan.titleFontSize, weight: .medium)
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
@@ -63,7 +63,7 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
 
     override func layoutSublayers() {
         super.layoutSublayers()
-        if bounds.width > 0 {
+        if LoomChartLegendLayerPlan.shouldRenderOnLayout(boundsWidth: bounds.width) {
             renderLegend()
         }
     }
@@ -82,7 +82,7 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
         }
         for i in looks.count..<chips.count { chips[i].box.isHidden = true }
 
-        let scale = max(1, contentsScale)
+        let scale = LoomChartLegendLayerPlan.resolvedScale(contentsScale: contentsScale)
         for (i, look) in looks.enumerated() {
             let chip = chips[i]
             let color = palette.seriesColor(series[i], index: i, theme: theme)
@@ -121,7 +121,7 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
     func solo(index: Int) -> [String]? { state.change(index, solo: true, display: self) }
 
     func shakeChip(at index: Int) {
-        guard index >= 0 && index < chips.count else { return }
+        guard LoomChartLegendLayerPlan.canShakeChip(index: index, count: chips.count) else { return }
         chips[index].box.shake(ChartLegendChipLayout.shakeValues, duration: ChartLegendChipLayout.shakeDuration, key: ChartLegendChipLayout.shakeKey)
     }
 }

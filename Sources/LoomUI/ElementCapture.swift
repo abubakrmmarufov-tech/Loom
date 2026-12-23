@@ -10,8 +10,10 @@ typealias LoomLayerCopy = LoomCaptureTree<CALayer, LoomCapturedProperties>
 
 extension LoomLayerCopy {
     static func filtersAlpha(_ layer: CALayer) -> Bool {
-        if (layer as? LoomLayer)?.surface?.morphology != nil { return true }
-        return (layer.sublayers ?? []).contains { filtersAlpha($0) }
+        LoomElementCapturePlan.shouldFilterAlpha(
+            hasMorphology: (layer as? LoomLayer)?.surface?.morphology != nil,
+            anySublayerFilters: (layer.sublayers ?? []).contains { filtersAlpha($0) }
+        )
     }
 
     convenience init?(_ layer: CALayer, presentation: Bool, limit: LoomLayerCopyLimit? = nil) {
@@ -71,7 +73,8 @@ struct LoomCapturedProperties {
         guard LoomShaderTextureSpec.valid(width, height), let ctx = LoomShaderState.context(width, height) else { return nil }
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: scale, y: -scale)
-        ctx.translateBy(x: -layer.bounds.minX, y: -layer.bounds.minY)
+        let originOffset = LoomElementCapturePlan.drawOriginOffset(bounds: layer.bounds)
+        ctx.translateBy(x: originOffset.x, y: originOffset.y)
         layer.draw(in: ctx)
         return ctx.makeImage()
     }
@@ -149,7 +152,7 @@ enum LoomElementCapture {
         CATransaction.setDisableActions(true)
         let canvas = LoomShaderSource()
         canvas.anchorPoint = .zero
-        canvas.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        canvas.frame = LoomElementCapturePlan.canvasFrame(pixelWidth: width, pixelHeight: height)
         canvas.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(0, CGFloat(height), 0), scale, -scale, 1)
         let root = copy.make()
         root.anchorPoint = .zero
@@ -173,7 +176,7 @@ enum LoomElementCapture {
         renderer.endFrame()
         renderer.layer = nil
         CATransaction.flush()
-        if mipmapped, texture.mipmapLevelCount > 1 {
+        if LoomElementCapturePlan.shouldGenerateMipmaps(mipmapped: mipmapped, mipmapLevelCount: texture.mipmapLevelCount) {
             guard let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return nil }
             blit.generateMipmaps(for: texture)
             blit.endEncoding()

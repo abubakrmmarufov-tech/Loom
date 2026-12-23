@@ -839,13 +839,7 @@ public enum LoomStandardLibrary {
             return .null
             #endif
         }
-        l.implement("text.glyphCount") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.glyphCount(args.first?.text ?? "").map(Value.int) ?? .null
-            #else
-            return .null
-            #endif
-        }
+        l.implement("text.glyphCount") { args in LoomTextMeasure.glyphCount(args.first?.text ?? "").map(Value.int) ?? .null }
         l.implement("text.rightToLeft") { args in
             #if canImport(AppKit) && canImport(CoreText)
             return .bool(LoomTextMeasure.rightToLeft(args.first?.text ?? ""))
@@ -885,7 +879,11 @@ public enum LoomStandardLibrary {
             guard args.count == 3, case let .string(text) = args[0], case let .string(target) = args[1], case let .string(replacement) = args[2],
                   text.utf16.count <= 65_536, target.utf16.count <= 65_536, replacement.utf16.count <= 65_536 else { return .null }
             guard !target.isEmpty else { return .string(text) }
+            #if os(Linux) || os(Windows)
+            let result = text.replacing(target, with: replacement)
+            #else
             let result = text.replacingOccurrences(of: target, with: replacement)
+            #endif
             return result.utf16.count <= 65_536 ? .string(result) : .null
         }
         l.implement("text.double") { args in

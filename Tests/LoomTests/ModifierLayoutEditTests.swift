@@ -164,6 +164,79 @@ final class ModifierLayoutEditTests: XCTestCase {
         }
     }
 
+    func testExtractingKeepsOtherViewsOfTheDocument() throws {
+        let source = "VStack { Divider(); if true { Text(\"a\").id(\"t\") } }"
+        for name in ["Divider", "Text"] {
+            XCTAssertThrowsError(try LoomElementSource.edit(source, ["op": "extract", "element": "t", "component": name]))
+        }
+        let result = try LoomElementSource.edit(source, ["op": "extract", "element": "t", "component": "Badge"])
+        XCTAssertEqual(try LoomCompiler.compile(result), try LoomCompiler.compile(source))
+    }
+
+    func testExtractedComponentReceivesTheNamesOfItsSurroundings() throws {
+        let documents = [
+            ("VStack { let size = 4 Text(\"a\").frame(width: size, height: size).id(\"t\") }", "Part(size: size)"),
+            ("VStack { inline for item, i in [[\"name\": \"a\"]] { Text(\"\\(i) \\(item.name)\").id(\"t\") } }", "Part(item: item, i: i)"),
+            ("VStack { for item in [\"a\", \"b\"] key item { let size = 4 let gap = 2 Text(item).padding(size).id(\"t\") } }", "Part(item: item, size: size)"),
+            ("component Rows() { VStack { slot row(1) } }\nRows { slot row(value) { Text(str(value)).id(\"t\") } }", "Part(value: value)"),
+            ("Card(title: \"a\")\ncomponent Card(title, note = \"\") { VStack { Text(title).id(\"t\") } }", "Part(title: title)"),
+            ("state size = 1\nVStack { let size = 4 Text(\"a\").padding(size).onTap { emit(\"tap\") }.id(\"t\") }", "Part(size: size)"),
+            ("Card { Text(\"a\") }\ncomponent Card() { ZStack { VStack { content }.id(\"t\") } }", "Part() { content }"),
+        ]
+        for (source, call) in documents {
+            let result = try LoomElementSource.edit(source, ["op": "extract", "element": "t", "component": "Part"])
+            XCTAssertTrue(result.contains(call), result)
+            XCTAssertEqual(try LoomCompiler.compile(result), try LoomCompiler.compile(source), result)
+        }
+    }
+
+    func testSettingAnActionReplacesItsBlock() throws {
+        let block = "{ if ready { emit(\"old\") } }", action = "{ emit(\"new\") }"
+        for (view, parameter, modifier) in [
+            ("Text(\"a\").onTap BLOCK.id(\"t\")", "0", "onTap"),
+            ("Text(\"a\").id(\"t\").onTap(exclusive: true) BLOCK", "1", "onTap"),
+            ("Text(\"a\").id(\"t\").onChange(of: ready) BLOCK", "1", "onChange"),
+            ("Button(\"Go\") BLOCK.id(\"t\")", "1", nil),
+        ] as [(String, String, String?)] {
+            var fields = ["op": "set", "element": "t", "parameter": parameter, "value": action]
+            fields["modifier"] = modifier
+            let header = "state ready = true\n"
+            let result = try LoomElementSource.edit(header + view.replacingOccurrences(of: "BLOCK", with: block), fields)
+            XCTAssertEqual(result, header + view.replacingOccurrences(of: "BLOCK", with: action))
+            _ = try LoomCompiler.compile(result)
+        }
+        XCTAssertEqual(try LoomElementSource.edit("Button { Text(\"Go\") }.id(\"t\")", ["op": "set", "element": "t", "parameter": "exclusive", "value": "true"]),
+                       "Button(exclusive: true) { Text(\"Go\") }.id(\"t\")")
+        XCTAssertEqual(try LoomElementSource.edit("VStack() { Text(\"a\") }.id(\"t\")", ["op": "set", "element": "t", "parameter": "0", "value": "4"]),
+                       "VStack(4) { Text(\"a\") }.id(\"t\")")
+        XCTAssertEqual(try LoomElementSource.edit("Text(\"a\").id(\"t\").onTap { emit(\"tap\") }", ["op": "set", "element": "t", "modifier": "onTap", "parameter": "0", "value": "max(3, 4)"]),
+                       "Text(\"a\").id(\"t\").onTap(max(3, 4)) { emit(\"tap\") }")
+    }
+
+    func testUnwrappingKeepsTheCommentsOfTheContainer() throws {
+        let source = """
+        VStack {
+            HStack { // the header
+                // shown in bold
+                Text("a")
+                    .bold() // for now
+            }.id("t")
+            Divider()
+        }
+        """
+        XCTAssertEqual(try LoomElementSource.edit(source, ["op": "unwrap", "element": "t"]), """
+        VStack {
+            // the header
+            // shown in bold
+            Text("a")
+                .bold() // for now
+            Divider()
+        }
+        """)
+        XCTAssertEqual(try LoomElementSource.edit("HStack { VStack { Text(\"a\") // label\n}.id(\"t\"); Divider() }", ["op": "unwrap", "element": "t"]),
+                       "HStack { Text(\"a\") // label\n; Divider() }")
+    }
+
     func testAddingStaysNextToTheChain() throws {
         XCTAssertEqual(try LoomElementSource.edit("Text(\"a\") // label", ["op": "addModifier", "element": "@Text", "value": "padding(4)"]), "Text(\"a\").padding(4) // label")
         XCTAssertThrowsError(try LoomElementSource.edit(multiline, ["op": "addModifier", "element": "t", "value": "padding(4) Text(\"c\")"]))

@@ -32,6 +32,10 @@ package struct LoomZoomGroup {
         self.newFrame = newFrame.zoomRect
     }
 
+    package func beforeMove(_ frame: CGRect) -> CGRect {
+        frame.offsetBy(dx: oldFrame.minX - newFrame.minX, dy: oldFrame.minY - newFrame.minY)
+    }
+
     package func descendantStart(from old: CGRect, to new: CGRect) -> CGRect? {
         let expected = Self.map(new, from: newFrame, to: oldFrame)
         guard !LoomUniformScale.framesMatch(expected.zoomRect, old.zoomRect) else { return nil }

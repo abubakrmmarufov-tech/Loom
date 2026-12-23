@@ -1,6 +1,6 @@
 # Exact metrics
 
-Sizes, timings, spring constants, formulas and formats of the built-in controls, scroll views, lists, text and images. Not needed to write a screen; read it when a view must match another renderer pixel for pixel or when you need the exact behaviour of a control. Each entry names the reference topic that documents the view or modifier itself.
+Sizes, timings, spring constants, formulas and formats of the built-in controls, scroll views, lists, text and images. Not needed to write a screen; read it to match another renderer pixel for pixel or for the exact behaviour of a control. Each entry names the reference topic that documents the view or modifier itself.
 
 [Controls](#controls) · [Lists and scroll](#lists-and-scroll) · [Text](#text) · [Images and SVG](#images-and-svg) · [Layout](#layout). Animation and surface effects are in the `effect-metrics` topic.
 
@@ -28,7 +28,7 @@ the scroll wheel over it moves it by `scrollingDeltaY`/track. Only vertical slid
 **Progress and seek bars:** `.linear([...])` on a `lineWidth` slider: `align` ("bottom" default, "center", "top"), `round`, `radius` (progress corner;
 the view's own `.cornerRadius` clips it and the hover fill), `minimum` (at least `lineWidth` wide), `fetching` + `fetchingColor` (default `disabledTrack`), `ranges: [[from, to]]` (buffered ranges, shown while they contain the value), `preview` + `previewColor`, `scrubber: "image"`, `live: false` (the bar follows the drag, `onChange` on release),
 `scrubUsesControlWidth: true` (hover and drag previews use the full-precision fraction across the control, while the progress value uses the inset track);
-`.playback(["duration", "begin", "offset", "speed", "seek"])` beside it is one render-server run of the width and scrubber, kept while the new position is within 0.2 s of the running one, and a run that has already ended draws its end state without adding an animation (a separate modifier, so a player tick reads one slot instead of rebuilding the `.linear` record);
+`.playback(["duration", "begin", "offset", "speed", "seek"])` beside it is one render-server run of the width and scrubber, kept while the new position is within 0.2 s of the running one, and a run that has already ended draws its end state without adding an animation;
 `.tint` is the progress, `.background` the container (clear by default), `.padding` the insets, `.hoverColor` the hover fill, `.animation(duration:, curve:)` animates value changes.
 
 ### onScrub phases

@@ -2771,7 +2771,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             caret = codeView.insertLibraryImport(lib, preserving: caret)
         }
         window?.makeFirstResponder(codeView)
-        codeView.insertSnippet(doc.insertTemplate ?? doc.qualifiedName, replacementRange: caret)
+        codeView.insertSnippet(LibraryBrowserState.snippet(for: doc, in: codeView.string, at: caret.location), replacementRange: caret)
         highlight(error: nil)
         compile(immediately: false)
         if libraryBrowserVisible {

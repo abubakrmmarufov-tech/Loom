@@ -28,10 +28,30 @@ final class TextReplacingTests: XCTestCase {
 
     func testReplacingMatchesFoundationWithoutOptions() {
         for (text, target, replacement) in Self.corpus {
+            #if os(Linux) || os(Windows)
+            let expected = target.isEmpty ? text : text.split(separator: target, omittingEmptySubsequences: false).joined(separator: replacement)
+            #else
             let expected = target.isEmpty ? text : text.replacingOccurrences(of: target, with: replacement)
+            #endif
             XCTAssertEqual(libs.callPure("text.replacing", [.string(text), .string(target), .string(replacement)]), .string(expected), "\(text.debugDescription) \(target.debugDescription)")
         }
     }
+
+    #if os(Linux) || os(Windows)
+    func testReplacingKeepsCharactersWhole() {
+        for (text, target, replacement, expected) in [
+            ("🇺🇸🇺🇸", "🇸🇺", "X", "🇺🇸🇺🇸"),
+            ("👨‍👩‍👧 👨", "👨", "M", "👨‍👩‍👧 M"),
+            ("a\r\nb\nc", "\n", " ", "a\r\nb c"),
+            ("a\r\nb", "\r\n", " ", "a b"),
+            ("cafe\u{301} e", "e", "E", "cafe\u{301} E"),
+            ("cafe\u{301} café", "é", "e", "cafe cafe"),
+        ] {
+            let value = libs.callPure("text.replacing", [.string(text), .string(target), .string(replacement)])
+            XCTAssertTrue(value.text.utf8.elementsEqual(expected.utf8), "\(text.debugDescription) \(target.debugDescription) \(value.text.debugDescription)")
+        }
+    }
+    #endif
 
     func testFindMatchesFoundationRangeOf() {
         for (text, target, _) in Self.corpus {

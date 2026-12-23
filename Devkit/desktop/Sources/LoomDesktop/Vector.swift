@@ -39,15 +39,8 @@ extension VectorContent {
     }
 
     func box(_ n: VectorNode) -> CGRect? {
-        var x: (Double, Double)?, y: (Double, Double)?
-        steps(n) { _, points in
-            for p in points {
-                x = x.map { (min($0.0, p.x), max($0.1, p.x)) } ?? (p.x, p.x)
-                y = y.map { (min($0.0, p.y), max($0.1, p.y)) } ?? (p.y, p.y)
-            }
-        }
-        guard let x, let y else { return nil }
-        return CGRect(x: x.0, y: y.0, width: x.1 - x.0, height: y.1 - y.0)
+        let bounds = pathBounds(n, at: Affine(), moves: true)
+        return bounds.isNull ? nil : bounds
     }
 }
 

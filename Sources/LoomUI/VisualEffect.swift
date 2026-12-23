@@ -579,3 +579,22 @@ public extension NSView {
         }
     }
 }
+
+enum VoiceBlobFrame {
+    static func scheduleStart(_ flush: @escaping () -> Void) {
+        if !LoomFrameCommit.inNextFrame(flush) { DispatchQueue.main.async(execute: flush) }
+    }
+}
+
+extension StoryRingLayer {
+    var ringLayer: CALayer { layers.ring }
+}
+
+#if (DEBUG || LOOM_BENCH) && os(macOS)
+extension LoomGPUIOverlay {
+    func showUnsupportedBorder() {
+        borderColor = NSColor.magenta.cgColor
+        borderWidth = 2
+    }
+}
+#endif

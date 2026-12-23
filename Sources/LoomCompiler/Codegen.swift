@@ -138,7 +138,7 @@ public enum LoomCompiler {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
         var lexer = Lexer(source)
-        let tokens = try lexer.tokens()
+        let tokens = try lexer.documentTokens()
         var parser = Parser(tokens, recordsViewSpans: includesSourceMap)
         var file = try parser.file()
         let sourceIsModule = file.isModule
@@ -243,6 +243,7 @@ final class Scope {
     var localTypes: [String: LoomType] = [:]
     var params: [String: (ExprAST, Scope)] = [:]
     var componentSlots: ComponentSlots?
+    var componentCall: (name: String, loc: Location, module: Int)?
     var caller: Scope?
     var localCount: Int32
     var mutables: Set<String> = []
@@ -301,6 +302,8 @@ final class Scope {
     }
 
     var slotsInScope: ComponentSlots? { componentSlots ?? parent?.slotsInScope }
+
+    var callInScope: (name: String, loc: Location, module: Int)? { componentCall ?? parent?.callInScope }
 
     func lookupMutable(_ name: String) -> Int32? {
         if let l = locals[name] { return mutables.contains(name) ? l : nil }
@@ -1162,6 +1165,7 @@ struct Codegen {
                     props.append(Prop(.pager, .constant(true)))
                     plain = []
                     for a in args {
+                        let loc = a.loc ?? loc
                         guard a.label == "selection", case let .expr(e) = a.value else { throw error("Pager takes selection: $page (or a value with .onChange) and its pages as children", loc) }
                         if Codegen.isBinding(e, scope) {
                             props.append(Prop(.binding, try bindingSlot(e, loc, scope)))
@@ -1175,6 +1179,7 @@ struct Codegen {
                     var fields: [(String, ExprAST)] = []
                     var aligned = false
                     for a in args {
+                        let loc = a.loc ?? loc
                         guard case let .expr(e) = a.value, let label = a.label else { throw error("Physics takes labelled values (\(Codegen.physicsLabels.sorted().joined(separator: ", ")))", loc) }
                         if label == "alignment" { aligned = true; props.append(Prop(.align, try propValue(e, scope))); continue }
                         guard Codegen.physicsLabels.contains(label) else { throw error("unknown Physics argument \(label) (\(Codegen.physicsLabels.sorted().joined(separator: ", ")))", loc) }
@@ -1202,6 +1207,7 @@ struct Codegen {
                 props.append(try scene3DProps(args, scope: scope, loc: loc))
                 plain = []
             } else if kind == .particles || kind == .scene3D {
+                if collectsWarnings, kind == .scene3D { reportUnknownOptions(args, of: name, known: Codegen.scene3DLabels.union(["perspective"]), docs: name, loc: loc, scope: scope) }
                 var fields: [(String, ExprAST)] = []
                 plain = []
                 for a in args {
@@ -1217,6 +1223,7 @@ struct Codegen {
                 var explicitOptions: ExprAST? = nil
                 plain = []
                 for (i, a) in args.enumerated() {
+                    let loc = a.loc ?? loc
                     if case let .action(stmts) = a.value {
                         guard let key = Codegen.argumentActionKey(a.label) else { throw error(Codegen.unknownActionArgument(a.label ?? ""), loc) }
                         props.append(Prop(key, .action(try action(stmts, actionScope(key, scope)))))
@@ -1269,14 +1276,17 @@ struct Codegen {
             var buttonExclusive = false
             if kind == .button, let idx = plain.firstIndex(where: { $0.label == "exclusive" }) {
                 guard case let .expr(e) = plain[idx].value, case let .bool(b)? = try constant(e, scope) else {
-                    throw error("exclusive: must be a constant Bool", loc)
+                    throw error("exclusive: must be a constant Bool", plain[idx].loc ?? loc)
                 }
                 buttonExclusive = b
                 plain.remove(at: idx)
             }
+            if collectsWarnings, plain.count > 1, kind != .button, kind != .toggle, let extra = plain.filter(\.isUnlabelledValue).dropFirst().first {
+                reportLostInput("\(name) takes one argument without a label, so this one replaces the one before it" + (kind == .text ? ". Join the parts in one string: Text(\"\\(name): \\(value)\")" : ""), at: extra.loc ?? loc, scope: scope)
+            }
             props.reserveCapacity(props.count + plain.count + modifiers.count)
             for (i, a) in plain.enumerated() {
-                try positional(kind: kind, index: i, arg: a, props: &props, children: &childIdx, scope: scope, loc: loc, exclusive: buttonExclusive)
+                try positional(kind: kind, index: i, arg: a, props: &props, children: &childIdx, scope: scope, loc: a.loc ?? loc, exclusive: buttonExclusive)
             }
             if kind == .waveform, !plain.contains(where: { $0.label == "to" }) { props.append(Prop(.maxValue, .constant(.double(.greatestFiniteMagnitude)))) }
             if let t = trailing { props.append(Prop(.onTap, .action(try action(t, scope, exclusive: buttonExclusive)))) }
@@ -1439,30 +1449,34 @@ struct Codegen {
         defer { expansionDepth -= 1 }
         let inner = Scope(parent: nil, module: module, inComponent: true)
         inner.localCount = scope.localCount
+        inner.componentCall = (comp.name, loc, scope.module)
         var positionalIndex = 0
-        var positional: [ArgValue] = []
-        var named = [ArgValue?](repeating: nil, count: comp.params.count)
+        var positional: [Arg] = []
+        var named = [Arg?](repeating: nil, count: comp.params.count)
         for arg in args {
             guard let label = arg.label else {
-                positional.append(arg.value)
+                positional.append(arg)
                 continue
             }
-            guard let index = comp.params.firstIndex(where: { $0.0 == label }) else { throw error("unknown parameter \(label) for \(comp.name)", loc) }
-            guard named[index] == nil else { throw error("duplicate argument \(label)", loc) }
-            named[index] = arg.value
+            guard let index = comp.params.firstIndex(where: { $0.0 == label }) else { throw error("unknown parameter \(label) for \(comp.name)", arg.loc ?? loc) }
+            guard named[index] == nil else { throw error("duplicate argument \(label)", arg.loc ?? loc) }
+            named[index] = arg
         }
         inner.params.reserveCapacity(comp.params.count)
         for (index, (pname, def)) in comp.params.enumerated() {
             var value: ExprAST?
+            var valueLoc = loc
             if let argument = named[index] {
-                guard case let .expr(e) = argument else { throw error("parameter \(pname) needs a value", loc) }
+                valueLoc = argument.loc ?? loc
+                guard case let .expr(e) = argument.value else { throw error("parameter \(pname) needs a value", valueLoc) }
                 value = e
-            } else if positionalIndex < positional.count, case let .expr(e) = positional[positionalIndex] {
+            } else if positionalIndex < positional.count, case let .expr(e) = positional[positionalIndex].value {
                 value = e
+                valueLoc = positional[positionalIndex].loc ?? loc
                 positionalIndex += 1
             }
             if let v = value {
-                if let type = comp.paramTypes[pname] { try requireType(v, type, scope: scope, loc: loc) }
+                if let type = comp.paramTypes[pname] { try requireType(v, type, scope: scope, loc: valueLoc) }
                 inner.params[pname] = (v, scope)
             } else if let d = def {
                 let defaults = inner.defaultArgumentScope(for: d)
@@ -1474,11 +1488,14 @@ struct Codegen {
             inner.localTypes[pname] = comp.paramTypes[pname] ?? (checksTypes ? value.map { typeOf($0, scope) } : nil)
         }
         if module == 0 { inner.caller = scope }
-        guard positionalIndex == positional.count else { throw error("too many arguments for \(comp.name)", loc) }
+        guard positionalIndex == positional.count else { throw error("too many arguments for \(comp.name)", positional[positionalIndex].loc ?? loc) }
         if let children { inner.componentSlots = try ComponentSlots(children, scope: scope, loc: loc) }
         var out = try views(comp.body, inner)
         if let slots = inner.componentSlots, let name = slots.unused.sorted().first(where: { unrolling == 0 || !Codegen.declaresSlot($0, in: comp.body) }) {
-            throw error("unknown slot \(name) for \(comp.name)", loc)
+            throw error("unknown slot \(name) for \(comp.name)", slots.bindings[name]?.loc ?? loc)
+        }
+        if inner.componentSlots?.losesContent == true, !Codegen.declaresSlot("content", in: comp.body) {
+            reportLostInput("\(comp.name) has no `content`, so the views in this { … } are never shown. Write content in \(comp.name) where they belong, or fill one of its slots with slot name { … }", at: loc, scope: scope)
         }
         if !modifiers.isEmpty {
             if out.count != 1 {
@@ -1544,14 +1561,14 @@ struct Codegen {
             case let .enumCase(v, _): axis = v
             case let .literal(.string(v)) where a.label == "axis": axis = v
             default:
-                if a.label == "axis" { throw error("List axis must be .horizontal or .vertical", loc) }
+                if a.label == "axis" { throw error("List axis must be .horizontal or .vertical", a.loc ?? loc) }
                 kept.append(a)
                 continue
             }
             switch axis {
             case "horizontal": kind = .hlist
             case "vertical": kind = .list
-            default: throw error("List axis must be .horizontal or .vertical", loc)
+            default: throw error("List axis must be .horizontal or .vertical", a.loc ?? loc)
             }
         }
         args = kept
@@ -1568,14 +1585,14 @@ struct Codegen {
             case let .enumCase(v, _): axis = v
             case let .literal(.string(v)) where a.label == "axis": axis = v
             default:
-                if a.label == "axis" { throw error("ScrollView axis must be .horizontal or .vertical", loc) }
+                if a.label == "axis" { throw error("ScrollView axis must be .horizontal or .vertical", a.loc ?? loc) }
                 kept.append(a)
                 continue
             }
             switch axis {
             case "horizontal": kind = .hscroll
             case "vertical": kind = .scroll
-            default: throw error("ScrollView axis must be .horizontal or .vertical", loc)
+            default: throw error("ScrollView axis must be .horizontal or .vertical", a.loc ?? loc)
             }
         }
         if kind == .scroll, kept.contains(where: { $0.label == "reveal" }) { throw error("reveal: needs ScrollView(.horizontal)", loc) }
@@ -1596,6 +1613,7 @@ struct Codegen {
                 props.append(Prop(.binding, try bindingSlot(e, loc, scope, advice: Codegen.bindingAdvice(kind, label))))
                 return
             case (.vstack, "alignment"), (.hstack, "alignment"), (.zstack, "alignment"):
+                lintValue(.align, e, of: "alignment:", scope: scope, loc: loc)
                 props.append(Prop(.align, try propValue(e, scope)))
                 return
             case (.hscroll, "reveal"):
@@ -1654,6 +1672,9 @@ struct Codegen {
             case (.media, "state"):
                 props.append(Prop(.embedState, try propValue(e, scope)))
                 return
+            case (.pieChart, "items"):
+                props.append(Prop(.steps, try propValue(e, scope)))
+                return
             case (.waveform, "from"):
                 props.append(Prop(.minValue, try propValue(e, scope)))
                 return
@@ -1670,6 +1691,7 @@ struct Codegen {
                 guard let key = PropKey.named(label) else { throw error("unknown argument \(label)", loc) }
                 let value = try propValue(e, scope)
                 lintTheme(key, value, e, scope: scope, loc: loc)
+                lintValue(key, e, of: label + ":", scope: scope, loc: loc)
                 props.append(Prop(key, value))
                 return
             }
@@ -1885,7 +1907,7 @@ struct Codegen {
             case "light": light = e
             case "dark": dark = e
             case "opacity", "alpha": opacity = e
-            case "color": color = e
+            case "color", "token": color = e
             case nil where i == 0: color = e
             default: rest.append(a)
             }
@@ -2015,6 +2037,7 @@ struct Codegen {
     }
 
     mutating func modifier(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
+        if collectsWarnings, let known = Codegen.effectOptions[m.name] { reportUnknownOptions(m.args, of: "." + m.name, known: known, docs: m.name, loc: m.loc, scope: scope) }
         switch m.name {
         case "frame", "id", "fillWidth", "fillHeight", "padding", "font", "accessibility", "onTap", "margin",
              "lineLimit", "pixelCenter", "offset", "textAlign", "opacity", "clip", "pressOpacity", "pressScale":
@@ -2042,7 +2065,7 @@ struct Codegen {
                     let prelude: [StmtAST] = Codegen.swipeDragFields.map { .local($0, .field(.ident("action", m.loc), $0, m.loc), mutable: false, Location(line: 0, column: 0)) }
                     args.append(Arg(label: nil, value: .action(prelude + stmts)))
                 case .expr:
-                    guard let label = a.label, Codegen.swipeDragLabels.contains(label) else { throw error("onSwipeDrag takes leading:, trailing:, edge: and an action block", m.loc) }
+                    guard let label = a.label, Codegen.swipeDragLabels.contains(label) else { throw error("onSwipeDrag takes leading:, trailing:, edge: and an action block", a.loc ?? m.loc) }
                     args.append(a)
                 }
             }
@@ -2051,7 +2074,7 @@ struct Codegen {
             var blocks: [String: [StmtAST]] = [:]
             for a in m.args {
                 guard case let .action(stmts) = a.value, let label = a.label, label == "increment" || label == "decrement", blocks[label] == nil else {
-                    throw error("accessibilityAdjustable takes increment: { … } and decrement: { … }", m.loc)
+                    throw error("accessibilityAdjustable takes increment: { … } and decrement: { … }", a.loc ?? m.loc)
                 }
                 blocks[label] = stmts
             }
@@ -2070,11 +2093,11 @@ struct Codegen {
                     revealActions.append(stmts)
                 case let .expr(e):
                     if a.label == "exclusive" {
-                        guard case let .bool(b)? = try constant(e, scope) else { throw error("exclusive: must be a constant Bool", m.loc) }
+                        guard case let .bool(b)? = try constant(e, scope) else { throw error("exclusive: must be a constant Bool", a.loc ?? m.loc) }
                         revealExclusive = b
                         continue
                     }
-                    guard let label = a.label, Codegen.revealLabels.contains(label) else { throw error("reveal takes leading:, trailing:, trailingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, drag: and an action block", m.loc) }
+                    guard let label = a.label, Codegen.revealLabels.contains(label) else { throw error("reveal takes leading:, trailing:, trailingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, drag: and an action block", a.loc ?? m.loc) }
                     fields.append((label, e))
                 }
             }
@@ -2085,12 +2108,12 @@ struct Codegen {
         case "sound":
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
-                guard case let .expr(e) = a.value else { throw error("sound takes values, not actions", m.loc) }
+                guard case let .expr(e) = a.value else { throw error("sound takes values, not actions", a.loc ?? m.loc) }
                 let label = a.label ?? (i == 0 ? "name" : "")
                 guard Codegen.soundLabels.contains(label) else {
-                    throw error("sound takes a name, then \(Codegen.soundLabels.subtracting(["name"]).sorted().map { $0 + ":" }.joined(separator: ", "))", m.loc)
+                    throw error("sound takes a name, then \(Codegen.soundLabels.subtracting(["name"]).sorted().map { $0 + ":" }.joined(separator: ", "))", a.loc ?? m.loc)
                 }
-                guard !fields.contains(where: { $0.0 == label }) else { throw error("sound repeats \(label)", m.loc) }
+                guard !fields.contains(where: { $0.0 == label }) else { throw error("sound repeats \(label)", a.loc ?? m.loc) }
                 fields.append((label, e))
             }
             guard fields.contains(where: { $0.0 == "name" }) else { throw error(".sound(\"name\") needs a sound name", m.loc) }
@@ -2099,9 +2122,9 @@ struct Codegen {
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.symbolLabels.contains(label) else {
-                    throw error("symbol takes \(Codegen.symbolLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", m.loc)
+                    throw error("symbol takes \(Codegen.symbolLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", a.loc ?? m.loc)
                 }
-                guard !fields.contains(where: { $0.0 == label }) else { throw error("symbol repeats \(label)", m.loc) }
+                guard !fields.contains(where: { $0.0 == label }) else { throw error("symbol repeats \(label)", a.loc ?? m.loc) }
                 if label == "weight", case let .enumCase(weight, _) = e {
                     fields.append((label, .literal(.string(weight))))
                 } else {
@@ -2114,12 +2137,12 @@ struct Codegen {
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.audioLabels.contains(label) else {
-                    throw error("audio takes \(Codegen.audioLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", m.loc)
+                    throw error("audio takes \(Codegen.audioLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", a.loc ?? m.loc)
                 }
-                guard !fields.contains(where: { $0.0 == label }) else { throw error("audio repeats \(label)", m.loc) }
+                guard !fields.contains(where: { $0.0 == label }) else { throw error("audio repeats \(label)", a.loc ?? m.loc) }
                 if label == "spatial", case let .enumCase(mode, _) = e {
                     guard Codegen.audioSpatialModes.contains(mode) else {
-                        throw error("audio spatial: is one of \(Codegen.audioSpatialModes.sorted().map { "." + $0 }.joined(separator: ", "))", m.loc)
+                        throw error("audio spatial: is one of \(Codegen.audioSpatialModes.sorted().map { "." + $0 }.joined(separator: ", "))", a.loc ?? m.loc)
                     }
                     fields.append((label, .literal(.string(mode))))
                     continue
@@ -2131,7 +2154,7 @@ struct Codegen {
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.loadMoreLabels.contains(label) else {
-                    throw error("loadMore takes id:, threshold:, hasMore:, loading:, token: and enabled:; handle it in on loadMore(id)", m.loc)
+                    throw error("loadMore takes id:, threshold:, hasMore:, loading:, token: and enabled:; handle it in on loadMore(id)", a.loc ?? m.loc)
                 }
                 fields.append((label, e))
             }
@@ -2139,12 +2162,12 @@ struct Codegen {
         case "body":
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
-                guard case let .expr(e) = a.value else { throw error("body takes values, not actions", m.loc) }
+                guard case let .expr(e) = a.value else { throw error("body takes values, not actions", a.loc ?? m.loc) }
                 let label = a.label ?? (i == 0 ? "type" : "")
-                guard Codegen.bodyLabels.contains(label) else { throw error("unknown body argument \(label.isEmpty ? "#\(i + 1)" : label) (\(Codegen.bodyLabels.sorted().joined(separator: ", ")))", m.loc) }
+                guard Codegen.bodyLabels.contains(label) else { throw error("unknown body argument \(label.isEmpty ? "#\(i + 1)" : label) (\(Codegen.bodyLabels.sorted().joined(separator: ", ")))", a.loc ?? m.loc) }
                 if ["type", "shape", "material"].contains(label), case let .enumCase(c, _) = e {
                     let allowed: Set<String> = label == "type" ? Codegen.bodyTypes : (label == "material" ? Codegen.physicsMaterials : ["box", "circle", "capsule", "rounded"])
-                    guard allowed.contains(c) else { throw error("body \(label) is one of \(allowed.sorted().map { "." + $0 }.joined(separator: ", "))", m.loc) }
+                    guard allowed.contains(c) else { throw error("body \(label) is one of \(allowed.sorted().map { "." + $0 }.joined(separator: ", "))", a.loc ?? m.loc) }
                 }
                 fields.append((label, e))
             }
@@ -2153,19 +2176,19 @@ struct Codegen {
         case "letters":
             var fields: [(String, ExprAST)] = [("type", .literal(.string("dynamic"))), ("letters", .literal(.bool(true)))]
             for a in m.args {
-                guard case let .expr(e) = a.value else { throw error("letters takes values, not actions", m.loc) }
-                guard let label = a.label, Codegen.letterLabels.contains(label) else { throw error("letters takes \(Codegen.letterLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", m.loc) }
+                guard case let .expr(e) = a.value else { throw error("letters takes values, not actions", a.loc ?? m.loc) }
+                guard let label = a.label, Codegen.letterLabels.contains(label) else { throw error("letters takes \(Codegen.letterLabels.sorted().map { $0 + ":" }.joined(separator: ", "))", a.loc ?? m.loc) }
                 fields.append((label, e))
             }
             props.append(Prop(.body, try propValue(.record(fields), scope)))
         case "joint":
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
-                guard case let .expr(e) = a.value else { throw error("joint takes values, not actions", m.loc) }
+                guard case let .expr(e) = a.value else { throw error("joint takes values, not actions", a.loc ?? m.loc) }
                 let label = a.label ?? (i == 0 ? "to" : "")
-                guard Codegen.jointLabels.contains(label) else { throw error("unknown joint argument \(label.isEmpty ? "#\(i + 1)" : label) (\(Codegen.jointLabels.sorted().joined(separator: ", ")))", m.loc) }
+                guard Codegen.jointLabels.contains(label) else { throw error("unknown joint argument \(label.isEmpty ? "#\(i + 1)" : label) (\(Codegen.jointLabels.sorted().joined(separator: ", ")))", a.loc ?? m.loc) }
                 if label == "kind", case let .enumCase(c, _) = e, !Codegen.jointKinds.contains(c) {
-                    throw error("joint kind is one of \(Codegen.jointKinds.sorted().map { "." + $0 }.joined(separator: ", "))", m.loc)
+                    throw error("joint kind is one of \(Codegen.jointKinds.sorted().map { "." + $0 }.joined(separator: ", "))", a.loc ?? m.loc)
                 }
                 fields.append((label, e))
             }
@@ -2187,7 +2210,7 @@ struct Codegen {
         case "glass":
             var fields: [(String, ExprAST)] = [("material", .literal(.string("glass")))]
             for a in m.args {
-                guard case let .expr(e) = a.value else { throw error("glass takes values, not actions", m.loc) }
+                guard case let .expr(e) = a.value else { throw error("glass takes values, not actions", a.loc ?? m.loc) }
                 fields.append((a.label ?? "radius", e))
             }
             props.append(Prop(.backdrop, try propValue(.record(fields), scope)))
@@ -2210,9 +2233,9 @@ struct Codegen {
         case "flightTarget":
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
-                guard case let .expr(e) = a.value else { throw error("flightTarget takes values, not actions", m.loc) }
+                guard case let .expr(e) = a.value else { throw error("flightTarget takes values, not actions", a.loc ?? m.loc) }
                 let label = a.label ?? (i == 0 ? "id" : "")
-                guard ["id", "hold", "content", "standIn"].contains(label) else { throw error("flightTarget takes the flight id, hold: seconds, content: [x, y, w, h] and standIn: bool", m.loc) }
+                guard ["id", "hold", "content", "standIn"].contains(label) else { throw error("flightTarget takes the flight id, hold: seconds, content: [x, y, w, h] and standIn: bool", a.loc ?? m.loc) }
                 fields.append((label, e))
             }
             guard fields.contains(where: { $0.0 == "id" }) else { throw error("flightTarget needs the flight id: flightTarget(\"send\", hold: 0.5)", m.loc) }
@@ -2227,9 +2250,9 @@ struct Codegen {
             if m.args.contains(where: { $0.label != nil }) {
                 var fields: [(String, ExprAST)] = []
                 for a in m.args {
-                    guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
+                    guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", a.loc ?? m.loc) }
                     let label = a.label ?? "all"
-                    guard Codegen.cornerLabels.contains(label) else { throw error("unknown corner \(label) (topLeading, topTrailing, bottomLeading, bottomTrailing, curve, clamp)", m.loc) }
+                    guard Codegen.cornerLabels.contains(label) else { throw error("unknown corner \(label) (topLeading, topTrailing, bottomLeading, bottomTrailing, curve, clamp)", a.loc ?? m.loc) }
                     fields.append((label, e))
                 }
                 props.append(Prop(.corners, try propValue(.record(fields), scope)))
@@ -2239,8 +2262,8 @@ struct Codegen {
         case "contentInsets", "scrollerInsets":
             var fields: [(String, ExprAST)] = []
             for a in m.args {
-                guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", m.loc) }
-                guard let label = a.label, label == "top" || label == "bottom" else { throw error(".\(m.name) takes top: and bottom:", m.loc) }
+                guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", a.loc ?? m.loc) }
+                guard let label = a.label, label == "top" || label == "bottom" else { throw error(".\(m.name) takes top: and bottom:", a.loc ?? m.loc) }
                 fields.append((label, e))
             }
             guard !fields.isEmpty else { throw error(".\(m.name) needs top: or bottom:", m.loc) }
@@ -2268,7 +2291,7 @@ struct Codegen {
                 var rest: [Arg] = []
                 for a in m.args {
                     if let label = a.label, let side = Codegen.sideLabels[label] {
-                        guard case let .expr(e) = a.value else { throw error("border takes values, not actions", m.loc) }
+                        guard case let .expr(e) = a.value else { throw error("border takes values, not actions", a.loc ?? m.loc) }
                         fields.append((side, e))
                     } else {
                         rest.append(a)
@@ -2289,9 +2312,9 @@ struct Codegen {
             if m.args.contains(where: { $0.label != nil }) {
                 var fields: [(String, ExprAST)] = []
                 for a in m.args {
-                    guard case let .expr(e) = a.value else { throw error("aboveNatives takes values, not actions", m.loc) }
+                    guard case let .expr(e) = a.value else { throw error("aboveNatives takes values, not actions", a.loc ?? m.loc) }
                     let label = a.label ?? "value"
-                    guard label == "value" || label == "inScroll" else { throw error("aboveNatives takes a condition and inScroll:", m.loc) }
+                    guard label == "value" || label == "inScroll" else { throw error("aboveNatives takes a condition and inScroll:", a.loc ?? m.loc) }
                     fields.append((label, e))
                 }
                 props.append(Prop(.aboveNatives, try propValue(.record(fields), scope)))
@@ -2302,7 +2325,7 @@ struct Codegen {
             if m.args.contains(where: { $0.label != nil }) {
                 var fields: [(String, ExprAST)] = []
                 for a in m.args {
-                    guard case let .expr(e) = a.value, a.label == nil || a.label == "hosted" else { throw error("crossfade takes seconds and hosted:", m.loc) }
+                    guard case let .expr(e) = a.value, a.label == nil || a.label == "hosted" else { throw error("crossfade takes seconds and hosted:", a.loc ?? m.loc) }
                     fields.append((a.label ?? "value", e))
                 }
                 props.append(Prop(.crossfade, try propValue(.record(fields), scope)))
@@ -2322,11 +2345,18 @@ struct Codegen {
                 props.append(Prop(.shader, try shaderValue(m.args, fill: false, via: m.name, scope: scope, loc: m.loc)))
                 return
             }
-            if let key = Codegen.effectKey(m.name), m.args.contains(where: { $0.label != nil }) {
+            if let key = Codegen.effectKey(m.name), m.args.contains(where: { $0.label != nil }), m.name != "mask" || m.args.count > 1 || m.args[0].label != "shape" {
                 return try recordModifierProp(key, m, props: &props, scope: scope)
             }
             try modifierArguments(try Codegen.colorModifier(m) ?? m, props: &props, scope: scope)
         }
+    }
+
+    static let frameModifiers: Set<String> = ["frame", "fillWidth", "fillHeight"]
+
+    static func namesValue(_ label: String, of modifier: String, at index: Int) -> Bool {
+        guard index == 0, PropKey.named(modifier) != nil else { return false }
+        return label == LoomDocCatalog.valueLabels[modifier] || (label == "color" && colorModifiers.contains(modifier))
     }
 
     private mutating func modifierArguments(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
@@ -2341,6 +2371,7 @@ struct Codegen {
             m.args.remove(at: idx)
         }
         for (i, a) in m.args.enumerated() {
+            let loc = a.loc ?? m.loc
             if case let .action(stmts) = a.value {
                 guard let key = Codegen.modifierActionKey(m.name) else { throw error(Codegen.unknownActionModifier(m.name), m.loc) }
                 try actionProp(key, stmts, scope: scope, exclusive: actionExclusive, props: &props)
@@ -2360,7 +2391,11 @@ struct Codegen {
                 case "accessibility": key = Self.accessibilityLabels[label]
                 case "counter": key = Self.counterLabels[label]
                 case "onLongPress": key = label == "delay" ? .longPressDelay : nil
-                default: key = PropKey.named(label)
+                default:
+                    if PropKey.named(m.name) == nil, !Codegen.frameModifiers.contains(m.name) {
+                        reportLostInput("unknown modifier .\(m.name)\(Codegen.similarModifiers(m.name)); its labels set properties of the view itself", at: m.loc, scope: scope)
+                    }
+                    key = Codegen.namesValue(label, of: m.name, at: i) ? PropKey.named(m.name) : PropKey.named(label)
                 }
             } else if i == 0 {
                 switch m.name {
@@ -2375,17 +2410,18 @@ struct Codegen {
             } else {
                 key = nil
             }
-            guard let k = key else { throw error("unknown modifier argument .\(m.name)(\(a.label ?? "_"):)", m.loc) }
+            guard let k = key else { throw error("unknown modifier argument .\(m.name)(\(a.label ?? "_"):)", loc) }
             if k == .binding {
-                props.append(Prop(.binding, try bindingSlot(e, m.loc, scope)))
+                props.append(Prop(.binding, try bindingSlot(e, loc, scope)))
             } else {
                 let value = try propValue(e, scope)
                 if k == .prefix || k == .suffix, case .constant(.string("")) = value { continue }
-                lintTheme(k, value, e, scope: scope, loc: m.loc)
+                lintTheme(k, value, e, scope: scope, loc: loc)
+                lintValue(k, e, of: "." + m.name, scope: scope, loc: loc)
                 props.append(Prop(k, value))
             }
         }
-        if m.args.isEmpty {
+        if m.args.isEmpty || m.name == "fillWidth" || m.name == "fillHeight" {
             switch m.name {
             case "border": props.append(Prop(.borderWidth, .constant(1))); props.append(Prop(.borderColor, .constant("separator")))
             case "grow", "fill", "flexible":
@@ -3082,6 +3118,13 @@ struct Codegen {
     }
 
     private mutating func emitHostCall(_ name: String, _ args: [ExprAST], _ scope: Scope, _ code: inout [Instr], loc l: Location) throws {
+        let owner = String(name.prefix { $0 != "." })
+        let ownerIsValue = scope.lookupReference(owner) != nil || (scope.module == 0 && slots[owner] != nil)
+        if ownerIsValue, !(modules?.imports[scope.module] ?? file.imports).contains(owner) {
+            let function = String(name.dropFirst(owner.count + 1))
+            let isDeclared = userFunctions[modules?.symbol(function, module: scope.module) ?? function] != nil
+            throw Self.compileError("unknown function \(function) on \(owner)" + (isDeclared ? "; write \(function)(\(owner))" : ": a value takes only functions of the standard library, as in \(owner).upper()"), l)
+        }
         let index = try hostFunction(name, args.count, kind: .pure, l, module: scope.module)
         for a in args { try emitExpression(a, scope, &code) }
         code.append(.host(index, UInt8(clamping: args.count)))

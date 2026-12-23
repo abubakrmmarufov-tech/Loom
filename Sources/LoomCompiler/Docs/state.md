@@ -144,7 +144,6 @@ An `if` whose every path ends in `return` keeps a function pure, so views and im
     }
 
 An assignment, or an `if` with a path that doesn't return, makes it an action function: calling it from a view is `x is an action function; call it inside an action`.
-A syntax error anywhere inside an action function's body is reported as `expected '}'` at the body's first line; when you see it, check every statement of the body against [Assignment targets](#assignment-targets).
 
 `on change(name)` runs after a source writes a new value into a slot, with the slot's name, before the screen redraws; host and handler writes do not run it. To react to any change of a value, whoever wrote it, use `onChange(of:)`.
 

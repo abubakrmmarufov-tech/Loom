@@ -150,6 +150,18 @@ final class LoomDemoCatalogTests: XCTestCase {
         XCTAssertEqual(snapshot.telegram.map(\.title), ["Inbox"])
     }
 
+    func testAPageImageKeepsItsPixelsWhateverItsResolution() throws {
+        let retina = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAECAIAAAAiZtkUAAAACXBIWXMAABYlAAAWJQFJUiTwAAAAEUlEQVR42mP4z8CAhhjIFQIApNEX6Tiq+V8AAAAASUVORK5CYII="))
+        try retina.write(to: folder.appendingPathComponent("engine/hello/icon.png"))
+        try write("broken", "engine/hello/broken.png")
+        try write(#"{"format":1,"pages":[{"id":"hello","section":"S","title":"T","summary":"","path":"engine/hello/hello.loom","images":{"icon":"engine/hello/icon.png","broken":"engine/hello/broken.png"}}]}"#, "engine-manifest.json")
+        try write("Image(\"icon\")\n", "engine/hello/hello.loom")
+
+        let images = try XCTUnwrap(LoomDemoCatalog.read(folder).engine.first?.images)
+
+        XCTAssertEqual(images.mapValues { [$0.width, $0.height] }, ["icon": [6, 4]])
+    }
+
     func testSkipsPagesWhoseFilesAreMissingOrOutsideTheFolder() throws {
         try write(#"{"format":1,"pages":[{"id":"missing","section":"S","title":"T","summary":"","path":"engine/missing/missing.loom"},{"id":"escape","section":"S","title":"T","summary":"","path":"../escape.loom"},{"id":"badmodule","section":"S","title":"T","summary":"","path":"engine/hello/hello.loom","modules":[{"import":"./x.loom","file":"../x.loom"}]}]}"#, "engine-manifest.json")
         try write("Text(\"Hello\")\n", "engine/hello/hello.loom")

@@ -145,7 +145,7 @@ final class NativeCubeFollowTests: XCTestCase {
     }
 
     func testSettleShowsOnlyExactCubePosesOnTheCubeCurveFrameByFrame() throws {
-        let steps = CGFloat(LoomView.cubeFollowSamples)
+        let steps = CGFloat(LoomCubeTurn.samples)
         for framesPerSecond in [60, 120, 240, 97] {
             let (view, clock, pages) = try host(framesPerSecond: framesPerSecond)
             let a = try XCTUnwrap(pages["page:a"]?.layer), b = try XCTUnwrap(pages["page:b"]?.layer)
@@ -153,8 +153,8 @@ final class NativeCubeFollowTests: XCTestCase {
             view.updateNow()
             view.runtime.set("progress", .double(1))
             view.updateNow()
-            XCTAssertNotNil(b.animation(forKey: LoomView.cubeFollowKey))
-            XCTAssertNotNil(a.animation(forKey: LoomView.cubeFadeFollowKey))
+            XCTAssertNotNil(b.animation(forKey: LoomCubeTurn.key))
+            XCTAssertNotNil(a.animation(forKey: LoomCubeTurn.fadeKey))
             let root = try XCTUnwrap(view.layer)
             var worst: CGFloat = 0
             let frames = Int((0.25 * Double(framesPerSecond)).rounded(.down))

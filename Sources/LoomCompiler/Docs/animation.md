@@ -42,6 +42,7 @@ How changes animate: the model, curves and timing, enter and exit transitions, l
 - `animation()` is 0.25 s. Named curves: `.spring`, `.bouncy`, `.smooth`, `.snappy`, `.interactive`, `.easeIn`, `.easeOut`, `.easeInOut`, `.linear`. A named spring keeps its own length; with `duration: s` it plays in `s` seconds.
 - Springs take either `spring: response, bounce:` or the physical `stiffness:, damping:, mass:`. `springDuration: s, duration: d` plays `s` seconds of the spring in `d`; a playback duration of 0 disables the animation for that update.
 - `cubicBezier(x1, y1, x2, y2)` is a custom curve wherever a curve name goes (`curve: cubicBezier(0.3, 1.4, 0.6, 1)` overshoots); `"cubic-bezier(…)"` works too.
+- A curve can take its arguments itself, also before a `delay`: `.animation(.easeOut(duration: 0.3), delay: 0.1)`, `.animation(.spring(response: 0.4, bounce: 0.2))`.
 - `delay` counts from the update, so staggered views keep exact spacing. Every argument can be an expression: `.animation(duration: 0.3, delay: i * 0.05)` staggers rows by index.
 - A shared component takes the curve as a parameter (`component Box(x, m = nil) { … .animation(m) }`) instead of a fixed duration.
 

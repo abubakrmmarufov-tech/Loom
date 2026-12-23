@@ -126,6 +126,37 @@ final class PressTests: XCTestCase {
         XCTAssertEqual(events, ["explain"])
     }
 
+    func testADisabledRowRunsOnlyItsTap() throws {
+        let document = try LoomCompiler.compile("""
+        VStack {
+            HStack { Text("Details") }.frame(width: 100, height: 100).disabled(true)
+                .onTap { emit("explain") }.onPress { emit("press") }.onMenu { emit("menu") }
+                .onDoubleTap { emit("double") }.onLongPress { emit("hold") }
+        }.onMenu { emit("outer") }
+        """)
+        let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        screen.clock.uptime = { 0 }
+        var events: [String] = []
+        screen.emitted = { name, _ in events.append(name); return true }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(point, button: 0, clicks: 2, modifiers: 0)
+        screen.up(point, button: 0, clicks: 2, modifiers: 0)
+        XCTAssertEqual(events, ["explain"])
+        events = []
+        screen.down(point, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 1)
+        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["explain"])
+        events = []
+        XCTAssertEqual(screen.holdDelay(point), 0.5)
+        screen.hold(point)
+        screen.down(point, button: 1, clicks: 1, modifiers: 0)
+        screen.up(point, button: 1, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["outer", "outer"])
+        XCTAssertFalse(screen.accessNodes().contains { $0.allowed.contains(.menu) })
+    }
+
     func testFilterPreservesTypingButAControlAboveItTakesFocus() throws {
         let doc = try LoomCompiler.compile("""
         state query = ""

@@ -6,24 +6,6 @@ typealias LoomPointerControls = LoomPointerTransformControls
 typealias LoomPointerBinding = LoomPointerTransformBinding<LoomLayer>
 typealias LoomPointerTransforms = LoomPointerTransformDriver<LoomViewPointerHost>
 
-public struct LoomPointerState: Equatable {
-    public var x: Double
-    public var y: Double
-    public var hover: Double
-    public var roll: Double
-    public var pitch: Double
-    public var yaw: Double
-
-    public init(x: Double = 0, y: Double = 0, hover: Double = 0, roll: Double = 0, pitch: Double = 0, yaw: Double = 0) {
-        self.x = x
-        self.y = y
-        self.hover = hover
-        self.roll = roll
-        self.pitch = pitch
-        self.yaw = yaw
-    }
-}
-
 final class LoomViewPointerHost: LoomPointerTransformHost {
     private weak var view: LoomView?
 
@@ -37,7 +19,7 @@ final class LoomViewPointerHost: LoomPointerTransformHost {
 
     func startFrames(_ tick: @escaping (Double) -> Void) -> () -> Void {
         guard let view else { return {} }
-        return view.trust == .untrusted ? view.loomFrames(maxFps: 30, tick) : view.loomScrollFrames(tick)
+        return view.trust == .untrusted ? view.loomFrames(maxFps: LoomPointerHostPlan.untrustedMaxFPS, tick) : view.loomScrollFrames(tick)
     }
 
     func commit(disablingActions: Bool, _ changes: () -> Void) {
@@ -83,8 +65,8 @@ extension LoomPointerTransformDriver where Host == LoomViewPointerHost {
     func state(of layer: LoomLayer) -> LoomPointerState? {
         guard let binding = binding(of: layer) else { return nil }
         let state = binding.state, pose = state.pose
-        return LoomPointerState(x: pose.x * pose.z, y: pose.y * pose.z, hover: pose.z, roll: state.roll,
-                                pitch: state.pitchAngle(spec: binding.spec), yaw: state.yawAngle(spec: binding.spec))
+        return LoomPointerState.weighted(x: pose.x, y: pose.y, hover: pose.z, roll: state.roll,
+                                         pitch: state.pitchAngle(spec: binding.spec), yaw: state.yawAngle(spec: binding.spec))
     }
 }
 
@@ -106,7 +88,7 @@ extension Renderer {
         let driver = pointerTransforms ?? LoomPointerTransforms(view: view)
         pointerTransforms = driver
         let binding = LoomPointerBinding(layer: layer, reference: reference, specification: spec, colors: pointerColors(spec))
-        if previous?.hasColors == true, !binding.hasColors { layer.backgroundColor = theme.colorOrNil(element.style.background) }
+        if LoomPointerHostPlan.shouldClearBackground(hadColors: previous?.hasColors == true, hasColors: binding.hasColors) { layer.backgroundColor = theme.colorOrNil(element.style.background) }
         layer.surfaceIfNeeded().pointer = binding
         driver.bind(binding, controls, to: layer)
     }
@@ -115,7 +97,7 @@ extension Renderer {
         guard let driver = pointerTransforms else { return }
         driver.remove(layer)
         layer.surface?.pointer = nil
-        if driver.isEmpty { pointerTransforms = nil }
+        if LoomPointerHostPlan.shouldUnbindDriver(isEmpty: driver.isEmpty) { pointerTransforms = nil }
     }
 
     private func pointerColors(_ spec: Value) -> [LoomColor] {

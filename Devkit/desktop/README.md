@@ -32,6 +32,10 @@ Not drawn: `contentLensing` (the children are drawn as they are), and the rounde
 
 The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a view and its children in strips. A turned or skewed view is drawn without them.
 
+## Blur
+
+`.blur(radius)` softens text, icons, shapes, paths and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains a shadow, an emoji, glass, or a picture that is not the blurred view itself is drawn sharp, and a changed radius is not animated.
+
 ## Telegram screens
 
 `fixtures` has the screens and mock data. The prelude, contracts, icons, theme and strings are private, so they are not in this repository and public packages don't have them. Make them from a Telegram for macOS checkout:
@@ -41,6 +45,10 @@ python3 sync-fixtures.py <telegram checkout>
 ```
 
 This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude, a `TextField` without a background has no plate, like in Telegram (`nativeControls`). To see the Telegram screens in a downloaded package, copy `assets` next to the program.
+
+## Blending
+
+`.blend(...)` mixes the fill of a view, a color or a linear gradient with up to 16 stops, with what is drawn below it. The colors are those of Core Animation, and of Core Image for the names without `BlendMode`. Children, text, images, and radial and conic gradients of the view are drawn as usual. A turned view, and any view on a renderer without effects, isn't mixed. `destinationOut` and `sourceOut` cut a hole in LoomUI. Here the view is not drawn.
 
 ## Build
 

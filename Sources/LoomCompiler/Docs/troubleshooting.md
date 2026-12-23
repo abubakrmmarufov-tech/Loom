@@ -11,7 +11,8 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `expected a $binding` | `$` on a field, a list item, a local or a loop variable, or a value where a control wants `$slot` | Bind a whole slot, or use the plain-value form: `Toggle(value: item.on).onTap { setOn(item.id, !item.on) }` (the `state` topic) |
 | `expected '='` | An assignment target that is not one: `x[i].f += 1`, `x[i].f.toggle()`, `x[i].f.append(e)`, `x[i].f[j].g = e` | Write the whole value: `x[i].f = x[i].f + 1`, `x[i].f = x[i].f + [e]` (the `state` topic, Assignment targets) |
 | `unknown mutation .f` | `x.f.toggle()` or `x.f.append(e)` | `x.f = !x.f`, `x.f = x.f + [e]` |
-| `expected '}'` at the first statement of an action `func` | A syntax error anywhere in that function's body | Check every statement of the body; the same text in an `on` handler or a `Button` block reports the real place |
+| `expected '}': this { is never closed` | A `}` is missing; the indentation decides which block it belongs to | Close the reported block |
+| `state belongs at the top level of the document` (also `func`, `component`, `on`, `type`, `enum`, `meta`) | A declaration inside a view, a component or an action | Move it out; a component gets its state through a parameter |
 | `x is an action function; call it inside an action` | A `func` body holds an `if`, an assignment or an action call, and a view calls it | Keep pure functions to `let`s and `return`, with `c ? a : b` for conditions |
 | `unknown function Double` (or `Int`, `String`) | Numbers need no casts | `/` is real division; use `floor`, `round`, `str`, `parseInt` |
 | `state x needs a constant initial value` | A top-level `let` or `state` reads state or calls a non-constant function | Move the `let` inside the root view to make it a local |

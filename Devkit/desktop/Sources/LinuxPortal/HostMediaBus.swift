@@ -13,7 +13,7 @@ public final class HostMediaBus: MprisBus {
     private var handlers: [UInt64: (MprisEvent) -> Void] = [:]
     private weak var player: MprisMediaControls?
 
-    private init() {}
+    init() {}
 
     public static func connect() -> HostMediaBus? {
         lock.withLock {
@@ -47,7 +47,7 @@ public final class HostMediaBus: MprisBus {
         calls.async {
             Self.publish(player)
             let accepted = loom_player_register()
-            DispatchQueue.main.async { reply(accepted) }
+            HostMainQueue.async { reply(accepted) }
         }
     }
 
@@ -73,7 +73,7 @@ public final class HostMediaBus: MprisBus {
         loom_player_publish(player.status.rawValue, player.rate, metadata.trackID, metadata.length ?? -1, metadata.title, player.canGoNext, player.canGoPrevious, player.canSeek)
     }
 
-    private func receive(_ kind: UInt32, value: Int64, track: String) {
+    func receive(_ kind: UInt32, value: Int64, track: String) {
         let event: MprisEvent = switch kind {
         case 0: .play
         case 1: .pause
@@ -86,7 +86,7 @@ public final class HostMediaBus: MprisBus {
         default: .busLost
         }
         if event == .busLost { Self.lock.withLock { Self.connected = nil } }
-        DispatchQueue.main.async {
+        HostMainQueue.async {
             self.lock.withLock { Array(self.handlers.values) }.forEach { $0(event) }
         }
     }

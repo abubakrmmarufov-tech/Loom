@@ -109,7 +109,7 @@ extension Painter {
     func group(_ container: Element, _ c: Canvas) {
         var members: [GlassMember] = []
         func collect(_ e: Element, _ t: Affine, _ factor: Double) {
-            for child in Self.children(e) {
+            for child in ordered(e) {
                 let s = child.style
                 if s.hidden { continue }
                 var t = t

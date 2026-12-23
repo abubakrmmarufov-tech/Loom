@@ -49,6 +49,7 @@ final class Particles {
     private(set) var ranges: [Range<Int>] = []
     private(set) var names: [String] = []
     private(set) var sides: [Double] = []
+    private(set) var tinted: [Bool] = []
     private var cells: [Cell] = []
     private var runs: [Run] = []
     private var shape = Value.null
@@ -190,6 +191,7 @@ final class Particles {
     func update(_ e: Element, _ palette: Palette, _ time: Double, in size: CGSize) -> Bool {
         sparks.removeAll(keepingCapacity: true)
         ranges.removeAll(keepingCapacity: true)
+        tinted.removeAll(keepingCapacity: true)
         guard !Self.native(e) else {
             Log.note("particles with SpriteKit")
             return false
@@ -225,7 +227,8 @@ final class Particles {
         let w = width * (Self.number(v, "width") ?? 1), h = height * (Self.number(v, "height") ?? 1)
         var alive = false
         for (index, cell) in cells.enumerated() {
-            let baseInk = cell.explicitInk ?? foregroundInk
+            let baseInk = cell.explicitInk ?? foregroundInk, inks = cell.keys.isEmpty ? [baseInk] : cell.keys.map(\.ink)
+            tinted.append(cell.colorRange != 0 || inks.contains { $0.opaque(1) != Ink(1, 1, 1) })
             let first = sparks.count
             for run in runs where cell.rate > 0 {
                 let end = min(run.length, time - run.from), begin = max(0, time - run.from - cell.longest)

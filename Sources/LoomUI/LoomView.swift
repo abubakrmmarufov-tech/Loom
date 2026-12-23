@@ -197,7 +197,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         set { super.nextResponder = newValue }
     }
     private var hitTestDepthContainerID: String?
-    private var hitDepthOrder: (depths: [Double], indices: [Int])?
+    private var hitDepthOrder = LoomHitDepthOrder()
     private var textInteractionOccluderID: String?
     public var aboveNativesInScrolls = false {
         didSet {
@@ -907,8 +907,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var clipOwners: [ObjectIdentifier: [ObjectIdentifier]] = [:]
     var secretFields: [String: LoomSecretField] = [:]
     var fallbackSecrets: [ObjectIdentifier: LoomFieldSecretInput] = [:]
-    let followedOpacity = NSMapTable<NSView, NSNumber>(keyOptions: .weakMemory, valueOptions: .strongMemory)
-    let followedTargets = NSHashTable<CALayer>.weakObjects()
+    let followedOpacity = LoomFollowedOpacity()
+    let followedTargets = LoomFollowTargets()
     let viewportFollowers = NSHashTable<NSView>.weakObjects()
     var followSuppressed: [ObjectIdentifier: CFTimeInterval] = [:]
     var cubeFollowers = Set<ObjectIdentifier>()
@@ -1290,7 +1290,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         runtime = LoomRuntime(document: document ?? retired.document, environment: ContextEnvironment(context), initialState: LoomAccessibilityDisplay.seeded(state, for: document ?? retired.document), lazy: context.virtualizesLists, libraries: context.libraries, trust: trust, maximumElements: context.maximumElements, profiler: context.profiler ?? retired.profiler, imageSizes: { [weak textSystem] name in textSystem?.naturalImageSize(name) })
         (runtime.environment as? ContextEnvironment)?.textSystem = textSystem
         hitTestDepthContainerID = runtime.document.meta["hitTestDepthContainer"]?.asString
-        hitDepthOrder = nil
+        hitDepthOrder = LoomHitDepthOrder()
         textInteractionOccluderID = runtime.document.meta["textInteractionOccluder"]?.asString
         layoutEngine.fractionalFrames = runtime.document.meta["pixelSnap"] != nil
         renderer.fractionalFrames = layoutEngine.fractionalFrames
@@ -2483,8 +2483,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 nativeExits[id] = nil
             }
             if created {
-                if control.followsAncestorOpacity { followStaticOpacity(control, e, container?.view) } else { resetFollowedOpacity(control.view) }
-                if !control.followsAncestorMotion, let layer = control.view.layer { LoomNativeFollow.apply([:], to: layer, tracked: followedTargets) }
+                if control.followsAncestorOpacity { followStaticOpacity(control, e, container?.view) } else { followedOpacity.reset(control.view) }
+                if !control.followsAncestorMotion, let layer = control.view.layer { followedTargets.apply(LoomFollowedAnimations(), to: layer, ownsFilters: layer is LoomLayer) }
             }
             if created, committed, !nativeAppearSuppressed, !renderer.quietAppears, !renderer.suppressesLayoutAnimations, let motion, !adoptedNativeIds.contains(id), container == nil || LoomView.drawsAppear(e), !lastLiveNatives.contains(id),
                !natives.contains(where: { $0.key != id && $0.value.view === control.view }) {
@@ -2517,8 +2517,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 followCube(control, e, id: id)
             } else if followsTransforms {
                 followAncestorTransforms(control, e)
-            } else if nativesFollowAncestorScale, container == nil, raisedSpace == nil, raisedParent == nil, e.kind == .media, let layer = control.view.layer ?? { control.view.wantsLayer = true; return control.view.layer }() {
-                setStaticScale(scalesNative ? staticScale(from: e, target: layer) : CATransform3DIdentity, on: layer)
+            } else if nativesFollowAncestorScale, container == nil, raisedSpace == nil, raisedParent == nil, e.kind == .media {
+                if control.view.layer == nil { control.view.wantsLayer = true }
+                applyStaticScale(scalesNative ? e : nil, to: control.view)
             }
             if !adoptedNativeIds.isEmpty { adoptedNativeIds.remove(id) }
             if let pressedBy {
@@ -2529,7 +2530,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if e.kind == .media {
                 clipToAncestors(control, e, frame, in: presentationHost?.layer ?? container?.content, followsScroll: container != nil, unposed: followsTransforms)
             }
-            if control.followsAncestorMotion, e.kind == .media { syncKeyframeMask(control.view, e, detached: keyframeMask) }
+            if control.followsAncestorMotion, e.kind == .media, (e.renderObject as? LoomLayer)?.keyframes?.lists["maskRect"] != nil {
+                LoomKeyframeGeometry.syncMask(from: e, to: control.view, rootFlipped: isFlipped, detached: keyframeMask)
+            }
             if e.kind == .media, mediaFollowsScroll, raisedView == nil, scrollRaisedViews.isEmpty, let container,
                control.view.superview === container.view.document {
                 var ancestor = e.parent
@@ -2571,13 +2574,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
             n.view.layer?.removeAnimation(forKey: LoomView.pressFollowKey)
             if retainsFollowedMedia, n.view.superview is LoomMediaScrollContainer.Document, retainsFollowedMediaControl?(n) ?? true {
-                resetFollowedOpacity(n.view)
+                followedOpacity.reset(n.view)
                 dropFollowMirrors(n.view, live: liveNative)
                 n.view.isHidden = true
             } else if let exit, committed, !renderer.quietAppears, !renderer.suppressesLayoutAnimations, leavesVisibly(n.view), !natives.contains(where: { liveNative.contains($0.key) && $0.value.view === n.view }) {
                 exit.leave(n.view, live: { [weak self] view in self?.natives.values.contains { $0.view === view } ?? false })
             } else {
-                resetFollowedOpacity(n.view)
+                followedOpacity.reset(n.view)
                 dropFollowMirrors(n.view, live: liveNative)
                 n.view.removeFromSuperview()
             }
@@ -3306,13 +3309,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let layer = view.layer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            LoomNativeFollow.apply([:], to: layer, tracked: followedTargets)
-            followedTargets.remove(layer)
+            followedTargets.release(layer, ownsFilters: layer is LoomLayer)
             layer.removeAnimation(forKey: LoomView.pressFollowKey)
             if layer.mask?.name == LoomNativeFollow.clipMaskName { layer.mask = nil }
             CATransaction.commit()
         }
-        followedOpacity.removeObject(forKey: view)
+        followedOpacity.forget(view)
         for pressed in pressedGlass.values { pressed.views.remove(view) }
         if let playback = control as? LoomNativePlaybackControl { renderer.nativePlayback[ObjectIdentifier(playback)] = nil }
         for (key, list) in reusableMedia where list.contains(where: { $0 === control }) {
@@ -3469,17 +3471,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     package func isInteractive(_ e: Element) -> Bool {
-        if e.style.disabled && e.style.onTap == nil { return false }
-        switch e.kind {
-        case .toggle: return e.style.binding != nil || e.style.onTap != nil || (e.style.onChange != nil && !renderer.nativeKinds.contains(.toggle))
-        case .slider: return e.style.binding != nil || e.style.onChange != nil
-        case .stepSlider: return !e.style.disabled && (e.style.binding != nil || e.style.onChange != nil) && !renderer.nativeKinds.contains(.stepSlider)
-        case .segments: return !e.style.disabled && !renderer.nativeKinds.contains(.segments)
-        case .pieChart: return true
-        case .chart, .chartPreview, .chartLegend: return !e.style.disabled
-        case .button: return !e.style.disabled
-        default: return e.style.onTap != nil || e.style.onLongPress != nil
-        }
+        e.isInteractive(nativeKinds: renderer.nativeKinds)
     }
 
     package func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? {
@@ -3541,47 +3533,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func hitChildrenInDepthOrder(_ children: [Element]) -> [Element] {
-        if let order = hitDepthOrder, order.depths.count == children.count,
-           zip(children, order.depths).allSatisfy({ $0.style.zIndex == $1 }) {
-            return order.indices.map { children[$0] }
-        }
-        guard !zip(children, children.dropFirst()).allSatisfy({ $0.style.zIndex <= $1.style.zIndex }) else {
-            hitDepthOrder = nil
-            return children
-        }
-        let depths = children.map { $0.style.zIndex }
-        let indices = depths.indices.sorted { lhs, rhs in
-            let left = depths[lhs]
-            let right = depths[rhs]
-            return left == right ? lhs < rhs : left < right
-        }
-        hitDepthOrder = (depths, indices)
-        return indices.map { children[$0] }
+        hitDepthOrder.sorted(children)
     }
 
     private var hitPosing: Bool { runtime.root.hitFlags & LoomView.hitPosedBelow != 0 }
 
-    private func activeTextInteractionOccluder() -> String? {
+    func activeTextInteractionOccluder() -> String? {
         guard let id = textInteractionOccluderID, !id.isEmpty, trust == .app else { return nil }
         return id
-    }
-
-    private func hitTextInteraction(at point: CGPoint, occluder id: String, matching match: (Element) -> Bool) -> (Element, CGPoint)? {
-        hit(runtime.root, point) { $0.style.id == id || match($0) }
-    }
-
-    func hitTextInteraction(at point: CGPoint, matching match: (Element) -> Bool,
-                            whenOccluded fallback: ((Element) -> Bool)? = nil) -> (Element, CGPoint)? {
-        guard let occluder = activeTextInteractionOccluder() else { return hit(runtime.root, point, match) }
-        guard let target = hitTextInteraction(at: point, occluder: occluder, matching: match) else { return nil }
-        if match(target.0) { return target }
-        return fallback.flatMap { hit(runtime.root, point, $0) }
-    }
-
-    func isTextInteractionOccluded(at point: CGPoint, matching match: (Element) -> Bool) -> Bool {
-        guard let occluder = activeTextInteractionOccluder(),
-              let target = hitTextInteraction(at: point, occluder: occluder, matching: match) else { return false }
-        return !match(target.0)
     }
 
     private var pointerHitPoint: CGPoint?
@@ -3618,25 +3577,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     var pointerCensus: PointerCensus { runtime.pointerCensus }
-
-    static func lazyHitWindow(_ e: Element, _ p: CGPoint) -> Range<Int>? {
-        let offsets = e.rowOffsets
-        guard e.children.count > 8, offsets.count == e.rowCount, !offsets.isEmpty else { return nil }
-        let horizontal = e.layoutParentKind == .hlist
-        let pad = (horizontal ? e.layoutParent?.style.logicalPadding.leading : e.layoutParent?.style.padding.top) ?? 0
-        let x = e.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width - p.x : nil } ?? p.x
-        let y = (horizontal ? x : p.y) - pad
-        var a = 0, b = offsets.count
-        while a < b {
-            let m = (a + b) / 2
-            if offsets[m] <= y { a = m + 1 } else { b = m }
-        }
-        if e.isLazyGrid {
-            let row = e.gridRowStart(max(0, a - 1))
-            return (row > 0 ? e.gridRowStart(row - 1) : 0)..<min(offsets.count, a + 1)
-        }
-        return max(0, a - 2)..<min(offsets.count, a + 1)
-    }
 
     private func pressTarget(_ e: Element) -> (CALayer, Float)? {
         if let l = e.renderObject as? CALayer { return (l, Float(e.style.opacity)) }
@@ -7088,6 +7028,8 @@ final class LoomControlTimeline {
         core.step(at: now, reduced: reduced)
     }
 }
+
+extension LoomView: LoomTextHitHost {}
 
 extension LoomView {
     var animationLocalTime: CFTimeInterval {

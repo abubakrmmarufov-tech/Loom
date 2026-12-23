@@ -132,4 +132,28 @@ final class WheelTests: XCTestCase {
         XCTAssertEqual(wheel(window), [])
         XCTAssertFalse(try isScrolled(window))
     }
+
+    func testAViewMovedByOnScrollFollowsTheFingersInSpiteOfItsAnimation() throws {
+        let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
+        let document = try LoomCompiler.compile("""
+        state pos = 0
+        ZStack(alignment: .topLeading) {
+            ZStack { Image("face").frame(width: 40, height: 40) }.frame(width: 40, height: 40)
+                .offset(y: pos).animation(duration: 1, curve: "linear")
+        }.frame(width: 100, height: 100).onScroll { pos = pos + dy }
+        """)
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var top: CGFloat?
+        screen.draw { _, canvas, rect in
+            top = canvas.t.bounds(rect).minY
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        screen.scroll(point, dx: 0, dy: 20, precise: true)
+        screen.frame(size, scale: 1, time: 0.1)
+        XCTAssertEqual(try XCTUnwrap(top), 20, accuracy: 0.001)
+        XCTAssertTrue(screen.glide(point, dx: 0, dy: 10))
+        screen.frame(size, scale: 1, time: 0.2)
+        XCTAssertEqual(try XCTUnwrap(top), 30, accuracy: 0.001)
+    }
 }

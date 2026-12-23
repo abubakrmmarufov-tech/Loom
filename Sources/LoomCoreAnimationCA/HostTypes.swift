@@ -10,6 +10,37 @@ extension NSWindow: LoomHostWindow {
 }
 extension CALayer: LoomHostLayer {}
 
+public enum LoomColorPickerPalette {
+    private static func deviceColor(_ value: UInt32, alpha: CGFloat) -> NSColor {
+        NSColor(deviceRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255, blue: CGFloat(value & 0xff) / 255, alpha: alpha)
+    }
+
+    public static func components(_ value: UInt32) -> (hue: CGFloat, saturation: CGFloat, brightness: CGFloat) {
+        let color = deviceColor(value, alpha: 1)
+        var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0
+        color.getHue(&h, saturation: &s, brightness: &v, alpha: nil)
+        return (h, s, v)
+    }
+
+    public static func rgb(_ value: UInt32, alpha: CGFloat) -> CGColor {
+        deviceColor(value, alpha: alpha).cgColor
+    }
+
+    public static func background(_ brightness: CGFloat) -> CGColor {
+        NSColor(white: brightness, alpha: 1).cgColor
+    }
+
+    public static var white: CGColor { NSColor.white.cgColor }
+    public static var black: CGColor { NSColor.black.cgColor }
+    public static var clear: CGColor { NSColor.clear.cgColor }
+}
+
+public enum LoomMotionPreferences {
+    public static var reduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+}
+
 public extension LoomHost {
     var appKitView: NSView? { self as? NSView }
 }

@@ -77,7 +77,6 @@ final class UnicodeBuiltinsTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("state x = emojiWithSkinTone(\"a\")\nText(\"\")"))
     }
 
-    #if canImport(AppKit)
     func testGlyphCountTellsWhichEmojiTakeASkinTone() throws {
         XCTAssertEqual(LoomTextMeasure.glyphCount(""), 0)
         XCTAssertEqual(LoomTextMeasure.glyphCount("👍🏻"), 1)
@@ -90,6 +89,15 @@ final class UnicodeBuiltinsTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "out"), .list([.bool(true), .bool(true), .bool(false), .bool(false), .bool(false)]))
     }
 
+    func testOnlySequencesWithAPictureOfTheirOwnCountAsOneGlyph() {
+        let joined = ["👨‍💻", "👩🏽‍💻", "🏃🏻‍♀️", "👩🏻‍❤️‍👨🏿", "🧑🏻‍🤝‍🧑🏿", "🤝🏽", "🫱🏻‍🫲🏿", "🏴‍☠️", "🇺🇸", "1️⃣", "🏻", "é"]
+        XCTAssertEqual(joined.filter { LoomUnicode.glyphCount($0) != 1 }, [])
+        let loose = ["👨🏻‍👩🏻‍👧", "👩🏻‍👦", "🐻🏻‍❄️", "👁️🏻‍🗨️", "🧑🏻‍🤝🏻‍🧑🏻", "a🏻", "👍👍", "ok"]
+        XCTAssertEqual(loose.filter { LoomUnicode.glyphCount($0) < 2 }, [])
+        XCTAssertEqual(LoomUnicode.glyphCount("Hi 👋🏽 e\u{301}"), 6)
+    }
+
+    #if canImport(AppKit)
     func testRightToLeftReadsTheFirstGlyphRunsDirection() throws {
         XCTAssertTrue(LoomTextMeasure.rightToLeft("عرض المزيد"))
         XCTAssertTrue(LoomTextMeasure.rightToLeft("שלום עולם"))

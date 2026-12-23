@@ -47,6 +47,119 @@ final class FormatterTests: XCTestCase {
         XCTAssertEqual(LoomFormatter.format(source), expected)
     }
 
+    func testBlocksAreIndentedFromTheLineThatOpensThem() {
+        let formatted = """
+        VStack {
+            Text("Save")
+                .color(isDone ?
+                    .green :
+                    .red)
+                .onTap {
+                    count += 1
+                    emit("save", count)
+                    // the host answers later
+                }
+                // as wide as the title
+                .padding(4)
+            Physics(fields: [
+                .gravity(center: [200, 75]),
+                .wind(center: [65, 100])
+            ])
+            Row(title: "One",
+                value: user
+                    ?.name) {
+                Text("Two")
+            }
+            join(["a", "b"], [
+                "c"
+            ])
+        }
+        """
+        let flat = formatted.split(separator: "\n").map { $0.drop { $0 == " " } }.joined(separator: "\n")
+        XCTAssertEqual(LoomFormatter.format(flat), formatted)
+        XCTAssertEqual(LoomFormatter.format(formatted), formatted)
+    }
+
+    func testWrappedExpressionsAreIndentedOnce() {
+        let formatted = """
+        func width(kind) =
+            kind == "wide" ? 320
+            : kind == "narrow" ? 160
+            : 240
+        on add(item) {
+            if isReady &&
+                item.price > 0 {
+                items = items
+                    + [item]
+            }
+            total +=
+                price({
+                    ...item,
+                    count: 1
+                })
+        }
+        VStack {
+            let isReady = count(items) > 1 &&
+                // set by the host
+                isLoaded &&
+                !isBusy
+            let names = map(items, item =>
+                item.name)
+            Text(isReady
+                ? "ready"
+                : "loading")
+        }
+        """
+        let flat = formatted.split(separator: "\n").map { $0.drop { $0 == " " } }.joined(separator: "\n")
+        XCTAssertEqual(LoomFormatter.format(flat), formatted)
+        XCTAssertEqual(LoomFormatter.format(formatted), formatted)
+        XCTAssertEqual(LoomFormatter.format("on a { x =\n1 } on b {\ny = 2\n}"), "on a { x =\n        1 } on b {\n    y = 2\n}")
+    }
+
+    func testBlockCommentsMoveAsAWhole() {
+        let source = """
+        VStack {
+          /*
+          HStack {
+              Text("old")
+                  .bold()
+
+
+              Text("older")
+          }
+          */
+          Text("new") /* first
+                         second */
+          Text("newest") /*
+        Text("outdented")
+              */
+        }
+        """
+        let expected = """
+        VStack {
+            /*
+            HStack {
+                Text("old")
+                    .bold()
+
+
+                Text("older")
+            }
+            */
+            Text("new") /* first
+                           second */
+            Text("newest") /*
+        Text("outdented")
+              */
+        }
+        """
+        for ending in ["\n", "\r\n"] {
+            let formatted = LoomFormatter.format(source.replacingOccurrences(of: "\n", with: ending))
+            XCTAssertEqual(formatted, expected.replacingOccurrences(of: "\n", with: ending))
+            XCTAssertEqual(LoomFormatter.format(formatted), formatted)
+        }
+    }
+
     func testFormattingPreservesOrdinaryMultilineStringValues() throws {
         let source = #"""
         VStack {

@@ -126,7 +126,7 @@ final class LoomMetalLens {
         let start = LoomHostClock.now
         let rect = host.convert(frame, to: root)
         let canvas = [Double(root.bounds.width), Double(root.bounds.height)]
-        guard var lens = LoomGlassSegmentedScenes.lens(frame: rect, canvas: canvas, scale: Double(scale)) else { return }
+        guard var lens = MetalGlassControlScenes.lens(frame: rect, canvas: canvas, scale: Double(scale)) else { return }
         lens.renderOptions.targetGamma = 2.2
         guard let plan = LoomMetalGlassGroup.plan(lens, pad: 4),
               let copy = LoomLayerCopy(root, presentation: !LoomMetalGlass.stills, limit: LoomLayerCopyLimit(stop: output, skipped: [], clip: plan.canvas)),

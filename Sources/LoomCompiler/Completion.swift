@@ -379,7 +379,9 @@ public enum LoomCompletion {
         }
 
         if let prev = previousNonSpace(ns, dotPos), ["(", ":", ",", "=", "?", "[", "{"].contains(prev) {
-            return leadingDotCompletions(ns: ns, dotPos: dotPos, partial: partial, symbols: symbols, index: index)
+            return leadingDotCompletions(ns: ns, dotPos: dotPos, partial: partial, symbols: symbols, index: index) {
+                typedMembers(source, replacing: range, data: data, tokens: symbols.tokens)
+            }
         }
 
         if let typed = typedMembers(source, replacing: range, data: data, tokens: symbols.tokens) {
@@ -495,14 +497,17 @@ public enum LoomCompletion {
         return LoomCompletionIndex.rank(pool, partial: partial)
     }
 
-    private static func leadingDotCompletions(ns: NSString, dotPos: Int, partial: String, symbols: DocumentSymbols, index: LoomCompletionIndex) -> [LoomCompletionItem] {
+    private static func leadingDotCompletions(ns: NSString, dotPos: Int, partial: String, symbols: DocumentSymbols, index: LoomCompletionIndex, typed: () -> [LoomCompletionItem]?) -> [LoomCompletionItem] {
         if let expectedEnum = symbols.expectedEnumName(beforeDotAt: dotPos), let cases = symbols.enums[expectedEnum]?.cases {
-            let pool = cases.map { c -> LoomCompletionIndex.IndexedItem in
+            let bare = typed().map { Set($0.map(\.label)) }
+            let pool = cases.filter { bare?.contains($0) ?? true }.map { c -> LoomCompletionIndex.IndexedItem in
                 let entry = LoomDocEntry(name: c, qualifiedName: "\(expectedEnum).\(c)", category: "Enum · \(expectedEnum)", kind: .enumCase, signature: ".\(c)", summary: "Case .\(c) of enum \(expectedEnum).")
                 return .init(LoomCompletionItem(label: c, insert: c, detail: expectedEnum, kind: .enumCase, signature: ".\(c)", summary: entry.summary, doc: entry))
             }
             return LoomCompletionIndex.rank(pool, partial: partial)
         }
+        let isComparison = symbols.isComparison(beforeDotAt: dotPos)
+        if isComparison, let cases = typed() { return rankLegacy(cases, partial) }
         let context = enclosingCallInfo(ns, dotPos)
         let call = context?.callee
         let fieldCall = call == nil ? enclosingCallInfo(ns, dotPos, throughList: true)?.callee : nil
@@ -529,6 +534,16 @@ public enum LoomCompletion {
                 return .init(LoomCompletionItem(label: w, insert: w, detail: "font weight", kind: .token, signature: ".\(w)", summary: e.summary, doc: e))
             }
             return LoomCompletionIndex.rank(index.fontStyles + weights, partial: partial)
+        } else if call == "weight" || call == "fontWeight" || (call == "symbol" && context?.activeLabel == "weight") {
+            return rankValues(weightValues, detail: "font weight", partial: partial)
+        } else if call == "frame", ["maxWidth", "maxHeight"].contains(context?.activeLabel) {
+            return rankValues(["infinity"], detail: "size", partial: partial)
+        } else if call == "layoutDirection" {
+            return rankValues(["leftToRight", "rightToLeft"], detail: "layout direction", partial: partial)
+        } else if call == "ZStack" {
+            return rankValues(anchorValues, detail: "alignment", partial: partial)
+        } else if call == "ScrollView", context?.activeLabel == "anchor" {
+            return rankValues(["bottom"], detail: "scroll anchor", partial: partial)
         } else if call == "fontDesign" {
             return rankValues(fontDesignValues, detail: "font design", partial: partial)
         } else if call == "justify" {
@@ -572,10 +587,11 @@ public enum LoomCompletion {
             return rankValues(["horizontal", "vertical"], detail: "axis", partial: partial)
         } else if call == "Chart" || call == "ChartPreview" || call == "ChartLegend" {
             return rankValues(["line", "area", "stackedArea", "bars", "stackedBars", "percent", "step", "pie", "glass", "classic", "glassFill", "auto", "day", "hour", "minutes5", "timeOfDay"], detail: "chart", partial: partial)
-        } else if let call, ["align", "alignment", "alignSelf", "textAlign", "VStack", "HStack", "ZStack"].contains(call) {
+        } else if let call, ["align", "alignment", "alignSelf", "textAlign", "VStack", "HStack"].contains(call) {
             let list = alignValues + (call == "textAlign" ? ["natural"] : []) + (call == "HStack" || call == "align" || call == "alignment" ? ["firstBaseline"] : [])
             return rankValues(list, detail: "alignment", partial: partial)
         }
+        if !isComparison, let cases = typed() { return rankLegacy(cases, partial) }
         var fallback = index.colorTokens
         for a in alignValues {
             let e = LoomDocEntry(name: a, qualifiedName: ".\(a)", category: "Alignment", kind: .value, signature: ".\(a)", summary: "Alignment value .\(a).")
@@ -1160,6 +1176,14 @@ extension LoomCompletion {
                 }
             }
 
+            func typedMember() -> LoomDocEntry? {
+                typedMembers(source, replacing: wordRange, data: data, tokens: symbols.tokens)?.first { $0.label == word }?.doc
+            }
+            if readsValue(ns, dotAt: wordStart - 1, chain: prefixChain, symbols: symbols, index: index) {
+                if let field = typedMember() { return (wordRange, field) }
+                if word == "cancel" { return (wordRange, LoomDocCatalog.cancelTimerEntry) }
+                return index.doc(named: word).flatMap { $0.kind == .stdlib ? (wordRange, $0) : nil }
+            }
             if let call = enclosingCallInfo(ns, wordStart - 1)?.callee {
                 if colorModifiers.contains(call), let tok = index.colorTokens.first(where: { $0.item.label == word })?.item.doc {
                     return (wordRange, tok)
@@ -1177,8 +1201,18 @@ extension LoomCompletion {
             if let stdDoc = index.doc(named: word), stdDoc.kind == .stdlib {
                 return (wordRange, stdDoc)
             }
+            return typedMember().map { (wordRange, $0) }
         }
 
+        if let declared = symbols.locals.first(where: { $0.range == wordRange }) {
+            return (wordRange, symbols.localDoc(declared))
+        }
+        if isLabel(ns, wordRange) {
+            guard let call = signatureHelp(source, cursor: wordStart, data: data) else { return nil }
+            guard let parameter = call.parameters.first(where: { $0.name == word }) else { return index.doc(named: word).map { (wordRange, $0) } }
+            let doc = LoomDocEntry(name: word, qualifiedName: word, category: call.name, kind: .field, signature: parameter.displayLabel, returnType: parameter.type, summary: parameter.summary ?? "Parameter \(word) of \(call.name).", sourceLocation: call.doc?.sourceLocation)
+            return (wordRange, doc)
+        }
         if let docComp = symbols.components.first(where: { $0.name == word }) {
             return (wordRange, symbols.componentDoc(docComp))
         }
@@ -1214,6 +1248,25 @@ extension LoomCompletion {
             return (wordRange, doc)
         }
         return nil
+    }
+
+    private static func readsValue(_ ns: NSString, dotAt dotPos: Int, chain: [String], symbols: DocumentSymbols, index: LoomCompletionIndex) -> Bool {
+        if let root = chain.first { return root.first?.isUppercase != true }
+        guard dotPos > 0 else { return false }
+        switch ns.character(at: dotPos - 1) {
+        case 63, 93: return true
+        case 41:
+            guard let call = receiverCallName(ns, closingAt: dotPos - 1), index.modifierDocs[call] == nil else { return false }
+            return Builtin.named(call) != nil || EachOp.named(call) != nil || symbols.functions.contains { $0.name == call }
+        default: return false
+        }
+    }
+
+    private static func isLabel(_ ns: NSString, _ word: NSRange) -> Bool {
+        var next = NSMaxRange(word)
+        while next < ns.length, ns.character(at: next) == 32 { next += 1 }
+        guard next < ns.length, ns.character(at: next) == 58, let previous = previousNonSpace(ns, word.location) else { return false }
+        return ["(", ",", "[", "{"].contains(previous)
     }
 
     public static func browserSections(source: String, data: LoomCompletionData, query: String = "", filter: LoomBrowserFilter = .all) -> [LoomBrowserSection] {
@@ -1311,9 +1364,13 @@ extension LoomCompletionData {
         let range = NSRange(location: prefix.location, length: name.end - prefix.location)
         let next = tail.dropFirst().first
         if item.insert == item.label { return (range, item.insert) }
-        if item.insert.hasPrefix(item.label + "(") {
-            return (range, next?.kind == .symbol("(") ? item.label : item.insert)
+        let block = " {  }", hasBlock = next?.kind == .symbol("{") && [.view, .component, .modifier, .timer, .keyword].contains(item.kind)
+        if hasBlock, identifier == item.label { return (range, item.label) }
+        if item.insert.hasPrefix(item.label + "(") || item.insert.hasPrefix(item.label + block) {
+            if next?.kind == .symbol("(") { return (range, item.label) }
+            return (range, hasBlock && item.insert.hasSuffix(block) ? String(item.insert.dropLast(block.count)) : item.insert)
         }
+        if item.insert == item.label + " " { return (range, ns.substring(from: name.end).hasPrefix(" ") ? item.label : item.insert) }
         if item.insert == item.label + ": ", next?.kind == .symbol(":") { return (range, item.label) }
         if item.retriggerCompletion, item.insert == item.label + ".", identifier == item.label,
            next?.kind == .symbol("."), next?.loc.offset == name.end {

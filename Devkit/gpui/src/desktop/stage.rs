@@ -1,6 +1,11 @@
 mod conic;
+mod soft;
 
-use super::{glass::Glass, media, shader, text};
+use super::{
+    blend::{Blend, MAX_STOPS},
+    glass::{Glass, loom_glass_supported},
+    media, shader, text,
+};
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, CursorStyle, Edges, FillOptions,
     FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, StrokeOptions, Window,
@@ -50,6 +55,7 @@ enum Shape {
     Text(u32, u32, f32, f32, f32, f32, Option<Hsla>),
     Image(media::Draw),
     Glass(Glass),
+    Blend(Blend, Bounds<Pixels>, Corners<Pixels>, Fill),
 }
 
 #[derive(Clone)]
@@ -93,6 +99,7 @@ struct Frame {
 #[derive(Default)]
 struct Stage {
     conics: conic::Cache,
+    layers: soft::Layers,
     scale: f32,
     frame: Frame,
     spares: Vec<Frame>,
@@ -105,6 +112,7 @@ struct Stage {
     dash: Vec<Pixels>,
     paths: Vec<Option<CachedPath>>,
     cursor: u32,
+    blend: Option<Blend>,
 }
 
 #[derive(Clone, Default)]
@@ -156,6 +164,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
     shader::begin();
     STAGE.with_borrow_mut(|s| {
         s.scale = scale;
+        s.layers.begin();
         s.frame.items.clear();
         s.frame.stops.clear();
         if s.frame.items.capacity() == 0
@@ -175,6 +184,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.steps.clear();
         s.dash.clear();
         s.cursor = 0;
+        s.blend = None;
     });
 }
 
@@ -228,7 +238,10 @@ pub fn reset() {
 }
 
 pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
-    stage(|s| s.conics.sweep(|data| cx.drop_image(data, Some(window))));
+    stage(|s| {
+        s.conics.sweep(|data| cx.drop_image(data, Some(window)));
+        s.layers.sweep(|data| cx.drop_image(data, Some(window)));
+    });
 }
 
 impl Scene {
@@ -573,11 +586,22 @@ impl Shape {
             }
             Shape::Image(draw) => draw.paint(window),
             Shape::Glass(glass) => window.paint_backdrop_effect(glass.effect.clone()),
+            Shape::Blend(blend, bounds, radii, fill) => {
+                let bounds = keep_thin(*bounds, window.scale_factor());
+                let radii = radii.clamp_radii_for_quad_size(bounds.size);
+                match *fill {
+                    Fill::Solid(color) => blend.paint(bounds, radii, 0., &[(0., color)], window),
+                    Fill::Gradient { angle, start, len } => {
+                        let stops = &stops[start as usize..start as usize + usize::from(len)];
+                        blend.paint(bounds, radii, angle, stops, window);
+                    }
+                }
+            }
         }
     }
 }
 
-fn snapped(edge: Pixels, scale: f32) -> f32 {
+pub fn snapped(edge: Pixels, scale: f32) -> f32 {
     let edge = f32::from(edge) * scale;
     (edge.abs() - 0.5).ceil().copysign(edge)
 }
@@ -643,16 +667,33 @@ pub fn loom_gradient_stop(at: f32, color: u32) {
 }
 
 #[ffi_export]
+pub fn loom_blend(mode: u32, linear: bool) {
+    stage(|s| s.blend = Blend::new(mode, linear));
+}
+
+#[ffi_export]
 pub fn loom_quad(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f32, color: u32, border: f32, border_color: u32) {
     stage(|s| {
         let bounds = rect(x, y, w, h);
+        let blend = take(&mut s.blend).filter(|_| s.stops.len() <= MAX_STOPS && loom_glass_supported());
         let Some(clip) = s.visible_clip(Some(bounds)) else {
             s.clear_stops(s.stops.len());
             return;
         };
         let fill = s.fill(color);
         let edges = Edges::all(px(finite(border).max(0.)));
-        let shape = Shape::Quad(bounds, corners(a, b, c, d), fill, edges, rgba(border_color).into());
+        let radii = corners(a, b, c, d);
+        let fill = match blend {
+            Some(blend) => {
+                s.frame.items.push(Item { clip, shape: Shape::Blend(blend, bounds, radii, fill) });
+                if edges == Edges::default() {
+                    return;
+                }
+                Fill::Solid(rgba(0).into())
+            }
+            None => fill,
+        };
+        let shape = Shape::Quad(bounds, radii, fill, edges, rgba(border_color).into());
         s.frame.items.push(Item { clip, shape });
     });
 }
@@ -809,11 +850,13 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
             return;
         }
         let fill_rule = if even_odd { FillRule::EvenOdd } else { FillRule::NonZero };
-        let path = build(s, PathStyleKey::Fill(even_odd), |_| {
+        let style = PathStyleKey::Fill(even_odd);
+        let path = build(s, style, |_| {
             PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule }))
         });
         if let Some(path) = path {
             let fill = s.fill(color);
+            s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -841,6 +884,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
         })).flatten();
         if let Some(path) = path {
             let fill = s.fill(color);
+            s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());

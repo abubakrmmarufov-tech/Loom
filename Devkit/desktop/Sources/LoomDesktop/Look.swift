@@ -32,12 +32,12 @@ final class Look {
     let palette: Int
     let hidden: Bool
     let skipped: Bool
-    let raised: Bool
     let groups: Bool
     let draws: Bool
     let clips: Bool
     let guarded: Bool
     let bounded: Bool
+    let blend: Blend?
     let opacity: Double
     let padding: Insets
     let blur: Double
@@ -56,8 +56,9 @@ final class Look {
         stamp = e.styleStamp
         self.palette = generation
         hidden = s.hidden
-        skipped = s.hidden || s.maskContent
-        raised = s.zIndex != 0
+        let blending = s.blend
+        blend = blending.isEmpty ? nil : Blend(blending)
+        skipped = s.hidden || s.maskContent || Blend.cuts(blending)
         groups = s.glassGroup >= 0
         draws = Self.draws(e.kind)
         clips = (s.clip || scrolls) && s.shadow == 0 && s.pathData.isEmpty
@@ -65,7 +66,7 @@ final class Look {
         guarded = s.preventsCapture
         opacity = Double(s.opacity)
         padding = s.padding
-        blur = e.kind == .image ? min(200, max(0, Double(s.blur))) : 0
+        blur = min(200, max(0, Double(s.blur)))
         surface = Self.surface(e, palette)
         posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0
         rounded = s.cornerRadius != 0 || s.corners != .null

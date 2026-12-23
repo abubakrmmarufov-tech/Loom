@@ -122,6 +122,16 @@ extension LoomCurve {
         }
     }
 
+    private static func spread(_ arguments: LoomRecord) -> LoomRecord {
+        for key in ["curve", "value"] {
+            guard case let .record(call)? = arguments[key] else { continue }
+            var rest = arguments
+            rest[key] = nil
+            return spread(call.merging(rest))
+        }
+        return arguments
+    }
+
     public static func parse(_ v: Value) -> (Double, LoomCurve?) {
         switch v {
         case .list:
@@ -138,7 +148,8 @@ extension LoomCurve {
                 if let t = LoomTiming.parseCubicBezier(name) { return (0.25, timed(t, duration: 0.25, delay: 0)) }
                 return (Double(name) ?? 0, nil)
             }
-        case let .record(r):
+        case let .record(given):
+            let r = spread(given)
             let delay = max(0, r["delay"]?.asDouble ?? 0)
             if let response = r["spring"]?.asDouble ?? r["response"]?.asDouble {
                 let c = spring(response: response, bounce: r["bounce"]?.asDouble ?? 0, delay: delay)
@@ -159,14 +170,14 @@ extension LoomCurve {
                 let d = settling(mass: mass, stiffness: k, damping: damping)
                 return (d, LoomCurve(kind: .spring(mass: mass, stiffness: k, damping: damping), duration: d, delay: delay))
             }
-            let first = r["value"]
+            let first = r["value"] ?? r["_0"]
             let durationValue = r["duration"]?.asDouble ?? first?.asDouble
             let duration = durationValue.map { max(0, min(10, $0)) }
-            let curveValue = r["curve"] ?? (first?.asDouble == nil ? first : nil)
+            let curveValue = r["curve"] ?? (first?.asDouble == nil ? first : nil) ?? r["case"]
             if let name = curveValue?.asString {
                 let preset: LoomCurve?
                 switch name {
-                case "spring", "smooth": preset = spring(response: 0.5, bounce: 0, delay: delay)
+                case "spring", "smooth": preset = spring(response: 0.5, bounce: r["bounce"]?.asDouble ?? 0, delay: delay)
                 case "bouncy": preset = spring(response: 0.5, bounce: 0.3, delay: delay)
                 case "snappy": preset = spring(response: 0.3, bounce: 0.15, delay: delay)
                 case "interactive": preset = spring(response: 0.15, bounce: 0, delay: delay)
@@ -333,6 +344,11 @@ public struct LoomKeyframes: Hashable {
     public static let colorTracks = ["background", "foreground"]
     public static let listTracks = ["path", "gradientColors", "gradientStops", "text", "matrix", "maskRect"]
     public static let maxFrames = 512
+    public static let options: Set<String> = {
+        let named = tracks + colorTracks + listTracks + ["dashPhase", "color"]
+        return Set(named + named.map { $0 + "Curve" } + ["maskCurve", "params", "events", "fall", "copies", "timeline", "times", "duration", "delay", "curve", "curves", "repeat", "autoreverse",
+                                                       "restart", "since", "phase", "offset", "settle", "sampled", "maskInvert"])
+    }()
 
     public var values: [String: [Double]]
     public var colors: [String: [Value]] = [:]

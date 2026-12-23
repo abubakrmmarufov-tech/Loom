@@ -7,6 +7,8 @@ public struct LoomElementSource {
     let comments: [(Int, Int)]
     let file: FileAST
     let spans: [Int: Int]
+    let nameOffsets: Set<Int>
+    let valueOffsets: Set<Int>
 
     public init(_ source: String) throws {
         self.source = source as NSString
@@ -16,6 +18,8 @@ public struct LoomElementSource {
         var parser = Parser(tokens, recordsViewSpans: true)
         file = try parser.file()
         spans = parser.spans
+        nameOffsets = Set(parser.nameOffsets)
+        valueOffsets = Set(parser.valueOffsets)
     }
 
     struct Node {
@@ -26,6 +30,12 @@ public struct LoomElementSource {
     }
 
     func node(_ id: String) throws -> Node {
+        let found = nodes(id)
+        guard found.count == 1 else { throw problem("Expected one literal id \(id), found \(found.count)") }
+        return found[0]
+    }
+
+    func nodes(_ id: String) -> [Node] {
         var found = [Node]()
         func walk(_ views: [ViewAST]) {
             for view in views {
@@ -47,8 +57,34 @@ public struct LoomElementSource {
         }
         walk(file.roots)
         for component in file.components.values { walk(component.body) }
-        guard found.count == 1 else { throw problem("Expected one literal id \(id), found \(found.count)") }
-        return found[0]
+        return found
+    }
+
+    func namesAround(_ node: Node) -> [String] {
+        var found = [String]()
+        func walk(_ views: [ViewAST], _ outer: [String]) {
+            var names = outer
+            for view in views {
+                switch view {
+                case let .call(_, _, children, _, modifiers, location):
+                    if location.offset == node.range.lowerBound { found = names }
+                    walk(children ?? [], names)
+                    for case let .slot(_, arguments, body?, _) in children ?? [] {
+                        walk(body, names + arguments.compactMap { if case let .ident(name, _) = $0 { return name }; return nil })
+                    }
+                    for modifier in modifiers { walk(modifier.views ?? [], names) }
+                case let .conditional(_, yes, no): walk(yes, names); walk(no ?? [], names)
+                case let .forEach(item, index, _, _, body, _, _), let .inlineFor(item, index, _, body, _):
+                    walk(body, names + [item, index].compactMap { $0 })
+                case let .slot(_, _, body, _): walk(body ?? [], names)
+                case let .local(name, _, _, _): names.append(name)
+                case .content: break
+                }
+            }
+        }
+        walk(file.roots, [])
+        for component in file.components.values { walk(component.body, component.params.map(\.0)) }
+        return found
     }
 
     func problem(_ message: String) -> CompileError { CompileError(message: message, line: 1, column: 1) }
@@ -77,11 +113,14 @@ public struct LoomElementSource {
         guard a.name == b.name else { throw problem("Element kind changed") }
         let previous = try old.range(a, property: property)
         let current = try range(b, property: property)
-        if current.isEmpty, let index = a.modifiers.firstIndex(where: { $0.name == property }) {
-            return try insertingModifier(at: index, of: a, from: old, into: b)
+        let before = a.modifiers.firstIndex { $0.name == property }, after = b.modifiers.firstIndex { $0.name == property }
+        if after == nil, let before { return try insertingModifier(at: before, of: a, from: old, into: b) }
+        let result: String
+        if let after {
+            result = try replacingModifier(at: after, of: b, with: before.map { try old.modifierTexts(a, indentedBy: indent(b))[$0] } ?? "")
+        } else {
+            result = source.replacingCharacters(in: NSRange(current), with: old.reindent(a, range: previous, to: indent(b)))
         }
-        let replacement = old.source.substring(with: NSRange(previous))
-        let result = source.replacingCharacters(in: NSRange(current), with: replacement)
         guard result != source as String else { throw problem("Nothing to restore") }
         return result
     }

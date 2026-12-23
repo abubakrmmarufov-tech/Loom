@@ -21,6 +21,7 @@ pub(super) fn decode(data: &[u8], demuxer: &str, decoder: &str) -> Option<Media>
         .arg(input.path())
         .args(["-map", "0:v:0", "-map_metadata", "-1", "-threads", "1"])
         .args(["-frames:v", &(MAX_FRAMES + 1).to_string()])
+        .args(["-vf", "scale=round(iw*sar):ih"])
         .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000000"])
         .args(["-pix_fmt", "rgba", "-c:v", "rawvideo"])
         .args(["-f", "tee", "[f=rawvideo]pipe:1|[f=framecrc]pipe:2"]);

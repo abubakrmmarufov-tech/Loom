@@ -311,6 +311,9 @@ extension Codegen {
                 }
                 return
             case let (.enumeration(cases), .enumCase(name, _)):
+                if name == TypeCompletion.marker, case let .named(type) = expected, let declared = file.types[type] {
+                    throw TypeCompletion(fields: declared.bareCases.map { ($0, "\(expected)") }, isEnum: true)
+                }
                 guard cases.contains(name) else { throw error("unknown case \(name) on \(expected)", loc) }
                 if case let .named(type) = expected, file.types[type]?.payloads[name] != nil { throw error("\(expected).\(name) requires a payload", loc) }
                 return

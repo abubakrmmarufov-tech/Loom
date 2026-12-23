@@ -33,7 +33,7 @@ enum RadialRaster {
         let part: Part
     }
 
-    static let cache = LoomImageCache<Key>(byteLimit: 4 << 20, countLimit: 256)
+    static let cache = LoomImageCache<Key>(byteLimit: LoomProgressControlPlan.cacheByteLimit, countLimit: LoomProgressControlPlan.cacheCountLimit)
 
     static func make(_ p: RadialPaint, _ draw: (CGContext) -> Void) -> CGImage? {
         let d = p.diameter
@@ -46,7 +46,7 @@ enum RadialRaster {
     }
 
     static func isEmpty(_ p: RadialPaint, _ part: Part) -> Bool {
-        if case let .ring(r) = part { return !((r.alpha > 0 && !p.cutout) || p.badge != nil) }
+        if case let .ring(r) = part { return LoomProgressControlPlan.isEmptyRingPart(alpha: r.alpha, cutout: p.cutout, hasBadge: p.badge != nil) }
         return false
     }
 
@@ -55,7 +55,7 @@ enum RadialRaster {
         case let .body(k, _, _):
             body(ctx, p, k, icon: icon)
         case let .ring(r):
-            if r.alpha > 0 && !p.cutout { ring(ctx, p, alpha: r.alpha, progress: r.progress) }
+            if LoomProgressControlPlan.shouldDrawRing(alpha: r.alpha, cutout: p.cutout) { ring(ctx, p, alpha: r.alpha, progress: r.progress) }
             clearBadge(ctx, p)
         case let .cut(r):
             ctx.setFillColor(LoomTheme.rgb(0))
@@ -82,14 +82,14 @@ enum RadialRaster {
     }
 
     static func ring(_ ctx: CGContext, _ p: RadialPaint, alpha: CGFloat, progress: CGFloat) {
-        let alpha = min(1, alpha)
+        let alpha = LoomProgressControlPlan.clampedAlpha(alpha)
         let d = p.diameter
         ctx.saveGState()
         ctx.setBlendMode(p.fading(alpha))
         ctx.setAlpha(alpha)
         ctx.setStrokeColor(p.foreground)
         let pathDiameter = RadialProgressGlyphGeometry.ringPathDiameter(diameter: d, lineWidth: p.lineWidth, twist: p.twist)
-        ctx.addArc(center: CGPoint(x: d / 2, y: floor(d / 2 * p.scale) / p.scale), radius: pathDiameter / 2, startAngle: 2 * .pi * progress - .pi / 2, endAngle: -.pi / 2, clockwise: p.clockwise)
+        ctx.addArc(center: CGPoint(x: d / 2, y: LoomProgressControlPlan.ringCenterY(diameter: d, scale: p.scale)), radius: pathDiameter / 2, startAngle: 2 * .pi * progress - .pi / 2, endAngle: -.pi / 2, clockwise: p.clockwise)
         ctx.setLineWidth(p.lineWidth)
         ctx.setLineCap(.round)
         ctx.strokePath()
@@ -122,14 +122,14 @@ enum RadialRaster {
     }
 
     static func around(_ ctx: CGContext, _ d: CGFloat, scale: CGFloat) {
-        guard scale != 1 else { return }
+        guard LoomProgressControlPlan.shouldScaleAroundCenter(scale: scale) else { return }
         ctx.translateBy(x: d / 2, y: d / 2)
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: -d / 2, y: -d / 2)
     }
 
     static func morph(_ ctx: CGContext, _ p: RadialPaint, value: CGFloat, alpha: CGFloat = 1, scale: CGFloat = 1, includeStem: Bool = true) {
-        guard alpha > 0.001 else { return }
+        guard LoomProgressControlPlan.shouldDrawMorph(alpha: alpha) else { return }
         let d = p.diameter
         let g = RadialProgressGlyphGeometry.morph(diameter: d, ringInnerRadius: RadialProgressGlyphGeometry.ringInnerRadius(diameter: d, lineWidth: p.lineWidth, twist: p.twist), value: value)
         ctx.saveGState()
@@ -140,7 +140,7 @@ enum RadialRaster {
         ctx.setLineWidth(g.lineWidth)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-        if includeStem, g.stem.length > 0.5 {
+        if LoomProgressControlPlan.shouldDrawStem(includeStem: includeStem, length: g.stem.length) {
             ctx.move(to: g.stem.from.cgPoint)
             ctx.addLine(to: g.stem.to.cgPoint)
             ctx.strokePath()
@@ -154,7 +154,7 @@ enum RadialRaster {
     }
 
     static func flowPath(_ p: RadialPaint) -> RadialProgressFlowPath {
-        RadialProgressFlowCache.path(diameter: p.diameter, center: LoomPoint(x: p.diameter / 2, y: floor(p.diameter / 2 * p.scale) / p.scale), radius: RadialProgressGlyphGeometry.ringPathDiameter(diameter: p.diameter, lineWidth: p.lineWidth, twist: p.twist) / 2)
+        RadialProgressFlowCache.path(diameter: p.diameter, center: LoomPoint(x: p.diameter / 2, y: LoomProgressControlPlan.ringCenterY(diameter: p.diameter, scale: p.scale)), radius: RadialProgressGlyphGeometry.ringPathDiameter(diameter: p.diameter, lineWidth: p.lineWidth, twist: p.twist) / 2)
     }
 
     static func flowArrow(_ ctx: CGContext, _ p: RadialPaint, value: CGFloat) {

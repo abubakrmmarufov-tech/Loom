@@ -42,9 +42,9 @@ final class ChartPreviewLayer: LoomLayer {
         super.commonInit()
         delegate = LoomActionlessDelegate.shared
         clipLayer.masksToBounds = true
-        clipLayer.cornerRadius = 9
-        frameLayer.cornerRadius = 9
-        frameLayer.borderWidth = 1.5
+        clipLayer.cornerRadius = LoomChartPreviewLayerPlan.clipCornerRadius
+        frameLayer.cornerRadius = LoomChartPreviewLayerPlan.clipCornerRadius
+        frameLayer.borderWidth = LoomChartPreviewLayerPlan.frameBorderWidth
         addSublayer(clipLayer)
         clipLayer.addSublayer(miniPlotLayer)
         clipLayer.addSublayer(leftTintLayer)
@@ -114,7 +114,7 @@ final class ChartPreviewLayer: LoomLayer {
 
     override func layoutSublayers() {
         super.layoutSublayers()
-        if bounds.width > 0 && bounds.height > 0 {
+        if LoomChartPreviewLayerPlan.canLayout(size: bounds.size) {
             renderNow()
         }
     }
@@ -124,7 +124,7 @@ final class ChartPreviewLayer: LoomLayer {
     }
 
     private func renderNow() {
-        guard bounds.width > 1 && bounds.height > 1 else { return }
+        guard LoomChartPreviewLayerPlan.canRender(size: bounds.size) else { return }
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
 

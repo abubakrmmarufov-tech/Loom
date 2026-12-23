@@ -78,4 +78,10 @@ struct LibraryBrowserState {
               requested.qualifiedName == selected.entry.qualifiedName, requested.kind == selected.entry.kind else { return nil }
         return selected
     }
+
+    static func snippet(for entry: LoomDocEntry, in source: String, at location: Int) -> String {
+        let text = entry.insertTemplate ?? entry.qualifiedName
+        let followsDot = location > 0 && (source as NSString).character(at: location - 1) == 46
+        return entry.kind == .modifier && !followsDot ? "." + text : text
+    }
 }

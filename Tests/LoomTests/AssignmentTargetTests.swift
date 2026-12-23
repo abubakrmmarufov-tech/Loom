@@ -35,6 +35,33 @@ final class AssignmentTargetTests: XCTestCase {
         XCTAssertEqual(error?.message, "expected =, +=, -=, *=, .toggle(), .append(value) or .remove(at: index) after items[…].n")
     }
 
+    func testActionCallsTakeATrailingComma() throws {
+        let runtime = try run("""
+        state items = ["a", "b"]
+        state rec = ["list": [1, 2]]
+        on go() {
+            items.append(
+                "c",
+            )
+            items.remove(at: 0,)
+            rec.list.append(3,)
+            rec.list.remove(at: 0,)
+            emit(
+                "saved",
+                count(items),
+            )
+            emit("done",)
+        }
+        Text("")
+        """)
+        XCTAssertEqual(runtime.value(of: "items"), .list([.string("b"), .string("c")]))
+        XCTAssertEqual(runtime.value(of: "rec"), .record(["list": .list([.int(2), .int(3)])]))
+        guard case let .emit(name, args)? = runtime.document.actions.flatMap(\.ops).first(where: { if case .emit = $0 { return true }; return false }) else { return XCTFail("no emit") }
+        XCTAssertEqual(name, "saved")
+        XCTAssertEqual(args.count, 1)
+        XCTAssertEqual(compileError("on go() { emit(\"saved\", 1,,) }\nText(\"\")")?.message, "expected an expression")
+    }
+
     func testCompoundAndMutationCallsOnIndexedAndFieldTargets() throws {
         let runtime = try run("""
         state items = [["id": 1, "n": 1, "on": false, "tags": ["a"]], ["id": 2, "n": 5, "on": true, "tags": []]]

@@ -44,11 +44,31 @@ public struct LoomElementIndex {
 
     struct Invalid: Error, CustomStringConvertible { let description: String }
 
+    static func comparison(_ text: String) -> (operation: String, range: Range<String.Index>)? {
+        text.indices.lazy.compactMap { start in
+            ["!=", "<=", ">=", "=", "~", "<", ">"].first { text[start...].hasPrefix($0) }.map { ($0, start..<text.index(start, offsetBy: $0.count)) }
+        }.first
+    }
+
+    static func clauses(_ selector: String) -> [String] {
+        var found: [String] = []
+        for piece in selector.components(separatedBy: " and ") {
+            guard let last = found.last, let operation = comparison(last) else { found.append(piece); continue }
+            let value = last[operation.range.upperBound...].trimmingCharacters(in: .whitespaces)
+            let isOpen = value.hasPrefix("\"") && (value.count == 1 || !value.hasSuffix("\""))
+            if isOpen { found[found.count - 1] = last + " and " + piece } else { found.append(piece) }
+        }
+        return found
+    }
+
     func predicate(_ raw: String) throws -> (Int) -> Bool {
         let expression = raw.trimmingCharacters(in: .whitespaces)
-        let operation = ["!=", "<=", ">=", "=", "~", "<", ">"].first { expression.contains($0) }
-        let parts = operation.map { expression.components(separatedBy: $0) } ?? [expression]
-        guard parts.count <= 2 else { throw Invalid(description: "Invalid comparison " + raw) }
+        let comparison = Self.comparison(expression)
+        let operation = comparison?.operation
+        let parts = comparison.map { [String(expression[..<$0.range.lowerBound]), String(expression[$0.range.upperBound...])] } ?? [expression]
+        if let operation, let value = parts.last?.trimmingCharacters(in: .whitespaces), !value.hasPrefix("\""), value.contains(operation) {
+            throw Invalid(description: "Invalid comparison " + raw)
+        }
         let key = parts[0].trimmingCharacters(in: .whitespaces)
         let target = parts.count == 2 ? parts[1].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) : "true"
         let op = operation ?? "="
@@ -101,7 +121,7 @@ public struct LoomElementIndex {
     }
 
     public func query(_ selector: String, tokens: Int = 2000) throws -> Row {
-        let clauses = selector.components(separatedBy: " and ")
+        let clauses = Self.clauses(selector)
         guard clauses.count <= 16, selector.utf8.count <= 2048 else { throw Invalid(description: "Selector too long") }
         let filters = try clauses.map(predicate)
         var budget = min(64000, max(256, tokens)) * 3 - 80

@@ -584,6 +584,42 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["5368324170671202286", "different", "9000000000000001", "9000000000000001"])
     }
 
+    func testMinimumIntegerLiteralFormatsExactly() throws {
+        let doc = try LoomCompiler.compile(#"Text(formatUnits(-9223372036854775808, 0, 0, 0, ".", ",") ?? "nil")"#)
+        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["-9,223,372,036,854,775,808"])
+    }
+
+    func testMinimumIntegerLiteralPreservesNumericBoundariesAndOperators() throws {
+        let cases: [(String, Value)] = [
+            ("-9223372036854775808", .int(.min)),
+            ("- 0009223372036854775808", .int(.min)),
+            ("-9_223_372_036_854_775_808", .int(.min)),
+            ("-9223372036854775807", .int(Int.min + 1)),
+            ("-9223372036854775809", .double(Double(Int.min))),
+            ("9223372036854775807", .int(.max)),
+            ("9223372036854775808", .double(-Double(Int.min))),
+            ("9223372036854775809", .double(-Double(Int.min))),
+            ("-9223372036854775808.0", .double(Double(Int.min))),
+            ("-9223372036854775808.5", .double(Double(Int.min))),
+            ("--9223372036854775808", .double(-Double(Int.min))),
+            ("---9223372036854775808", .double(Double(Int.min))),
+            ("0 - 9223372036854775808", .double(Double(Int.min))),
+            ("-1 - -9223372036854775808", .int(.max)),
+            ("-(9223372036854775808)", .double(Double(Int.min)))
+        ]
+        for (expression, expected) in cases {
+            let doc = try LoomCompiler.compile("state value = \(expression)\nText(\"\")")
+            XCTAssertEqual(LoomRuntime(document: doc).value(of: "value"), expected, expression)
+        }
+        XCTAssertThrowsError(try LoomCompiler.compile(#"Text(str(-9223372036854775808e0))"#))
+
+        var lexer = Lexer("-9223372036854775808.fixed(0)")
+        var parser = Parser(try lexer.tokens())
+        guard case let .unary(.neg, .call("fixed", args, _)) = try parser.expr(), args.count == 2,
+              case .literal(.double) = args[0], case .literal(.int(0)) = args[1] else { return XCTFail() }
+        XCTAssertEqual(parser.tok.kind, .eof)
+    }
+
     func testMinByAndMaxByIgnoreItemsWithoutKeys() throws {
         let doc = try LoomCompiler.compile("""
         state empty = [["id": 1], ["id": 2]]

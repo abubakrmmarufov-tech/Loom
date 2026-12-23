@@ -1,5 +1,5 @@
+import AppKit
 import LoomCore
-import QuartzCore
 
 public enum LoomKeyframeGeometry {
     public static let matrixKey = "loom.kf.matrix"
@@ -128,6 +128,11 @@ public enum LoomKeyframeGeometry {
         keyframes.values = values.map { NSValue(caTransform3D: conjugated(CATransform3DConcat(inverse, $0), scale: scale, pivot: pivot)) }
         keyframes.isAdditive = true
         return [("", keyframes)]
+    }
+
+    package static func syncMask(from element: Element, to view: NSView, rootFlipped: Bool, detached: CAShapeLayer?) {
+        guard let mask = mask(of: element.appKitLayer), let layer = view.layer else { return }
+        syncMask(from: mask, to: layer, flips: view.isFlipped != rootFlipped, detached: detached)
     }
 
     public static func syncMask(from sourceMask: CAShapeLayer, to layer: CALayer, flips: Bool, detached: CAShapeLayer?) {

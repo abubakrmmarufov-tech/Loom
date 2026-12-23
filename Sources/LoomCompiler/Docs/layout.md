@@ -106,7 +106,7 @@ A bare percentage such as `frame(width: 50%, height: 20)` also works. A comment 
 
     HStack(spacing: 0) { Rect().fill(.accent).grow(0.25); Rect().fill(.card).grow(0.75) }.frame(height: 8)
 
-`fillWidth()` and `fillHeight()` set the maximum to infinity. `grow(n)` takes the free space in a stack, weighted by real numbers: `grow(0.25)` and `grow(0.75)` split 400 pt into 100 and 300.
+`fillWidth()` and `fillHeight()` set the maximum to infinity; `fillWidth(alignment: .leading)` also places the content of a stack in the wider frame. `grow(n)` takes the free space in a stack, weighted by real numbers: `grow(0.25)` and `grow(0.75)` split 400 pt into 100 and 300.
 - Inside a `ScrollView`, a direct child with `fillHeight()` is at least as tall as the viewport below its top; inside a horizontal one it takes the strip's height.
 - A `ZStack` child with `fillWidth()` / `fillHeight()` takes the stack's whole width or height, also when the stack is sized by its other children.
 

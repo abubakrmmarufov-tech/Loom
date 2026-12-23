@@ -37,6 +37,164 @@ struct CodeDiagnosticMark: Equatable {
     let hasQuickFix: Bool
 }
 
+final class CodeMinimapView: NSView {
+    static let defaultWidth = EditorMinimap.defaultWidth
+
+    weak var textView: LoomCodeTextView?
+    weak var scrollView: NSScrollView?
+    var diagnostics: [CodeDiagnosticMark] = [] { didSet { needsDisplay = true } }
+    private var renderedImage: CGImage?
+    private var renderedLines = 0
+    private var renderedDark: Bool?
+    private var pendingRender: DispatchWorkItem?
+    private var dragging = false
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        setAccessibilityRole(.scrollBar)
+        setAccessibilityLabel("Code minimap")
+        setAccessibilityIdentifier("editor.minimap")
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        pendingRender?.cancel()
+    }
+
+    private var isDark: Bool { effectiveAppearance.loomIsDark }
+
+    func scheduleRender(immediate: Bool = false) {
+        pendingRender?.cancel()
+        guard !isHidden else { return }
+        if immediate {
+            rebuildBitmap()
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in self?.rebuildBitmap() }
+        pendingRender = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
+    }
+
+    func syncViewport() {
+        guard !isHidden else { return }
+        needsDisplay = true
+    }
+
+    @available(macOS 10.14, *)
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if renderedDark != isDark { scheduleRender(immediate: true) }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = abs(newSize.width - frame.width) > 1
+        super.setFrameSize(newSize)
+        if changed && !isHidden { scheduleRender() }
+    }
+
+    private func rebuildBitmap() {
+        pendingRender = nil
+        guard !isHidden, let tv = textView else { return }
+        let dark = isDark
+        renderedDark = dark
+        let raster = EditorMinimap.Raster(text: tv.string, boundsWidth: bounds.width)
+        renderedLines = raster.lineCount
+        guard let ctx = CGContext(data: nil, width: raster.pixelWidth, height: raster.pixelHeight,
+                                  bitsPerComponent: 8, bytesPerRow: raster.pixelWidth * 4,
+                                  space: EditorDesign.sRGBColorSpace,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.scaleBy(x: raster.scaleX, y: raster.scaleY)
+        ctx.translateBy(x: 0, y: CGFloat(raster.logicalHeight))
+        ctx.scaleBy(x: 1, y: -1)
+        let palette = EditorPalette.current(dark: dark)
+        let normalColor = palette.text.withAlphaComponent(0.32).cgColor
+        let keywordColor = palette.keyword.withAlphaComponent(0.55).cgColor
+        let viewColor = palette.view.withAlphaComponent(0.58).cgColor
+        let stringColor = palette.string.withAlphaComponent(0.52).cgColor
+        let commentColor = palette.comment.withAlphaComponent(0.35).cgColor
+
+        raster.forEachRow { rect, role in
+            let color: CGColor
+            switch role {
+            case .normal: color = normalColor
+            case .keyword: color = keywordColor
+            case .view: color = viewColor
+            case .string: color = stringColor
+            case .comment: color = commentColor
+            }
+            ctx.setFillColor(color)
+            ctx.fill(rect)
+        }
+        renderedImage = ctx.makeImage()
+        needsDisplay = true
+    }
+
+    private var minimapLayout: EditorMinimap.Layout {
+        EditorMinimap.Layout(renderedLines: renderedLines, bounds: bounds.size)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = isDark
+        EditorDesign.editorBackground(dark: dark).setFill()
+        dirtyRect.fill()
+
+        EditorDesign.separator(dark: dark).setFill()
+        NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill()
+
+        let layout = minimapLayout
+        if let image = renderedImage, let ctx = NSGraphicsContext.current?.cgContext {
+            ctx.saveGState()
+            ctx.interpolationQuality = .low
+            let target = CGRect(x: 0, y: 0, width: bounds.width, height: layout.contentHeight)
+            ctx.translateBy(x: 0, y: target.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: target.width, height: target.height))
+            ctx.restoreGState()
+        }
+
+        for mark in diagnostics {
+            guard let rect = layout.diagnosticRect(line: mark.line) else { continue }
+            (mark.isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)).withAlphaComponent(0.85).setFill()
+            rect.fill()
+        }
+
+        guard let scroll = scrollView, let doc = scroll.documentView else { return }
+        let sliderRect = layout.sliderRect(documentHeight: doc.bounds.height, visible: scroll.documentVisibleRect)
+        EditorDesign.accent(dark: dark).withAlphaComponent(dark ? 0.18 : 0.12).setFill()
+        NSBezierPath(roundedRect: sliderRect, xRadius: 3, yRadius: 3).fill()
+        EditorDesign.accent(dark: dark).withAlphaComponent(dark ? 0.36 : 0.28).setStroke()
+        let border = NSBezierPath(roundedRect: sliderRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
+        border.lineWidth = 1
+        border.stroke()
+    }
+
+    private func scrollTo(point: NSPoint) {
+        guard let scroll = scrollView, let doc = scroll.documentView else { return }
+        let targetY = minimapLayout.scrollOffset(pointY: point.y, documentHeight: doc.bounds.height,
+                                                 visibleHeight: scroll.documentVisibleRect.height)
+        doc.scroll(NSPoint(x: 0, y: targetY))
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dragging = true
+        scrollTo(point: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard dragging else { return }
+        scrollTo(point: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragging = false
+    }
+}
+
 struct LineOffsetIndex {
     private(set) var starts: [Int] = [0]
     private(set) var totalLength = 0
