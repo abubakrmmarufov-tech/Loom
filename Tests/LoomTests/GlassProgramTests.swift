@@ -360,7 +360,12 @@ final class GlassProgramTests: XCTestCase {
 
     func testTheShaderTableMatchesTheSharedTextFile() throws {
         let text = try String(contentsOf: repository.appendingPathComponent("Devkit/gpui/src/glass/table.txt"), encoding: .utf8)
-        let rows = text.split(separator: "\n").filter { !$0.hasPrefix("#") }.map { $0.split(separator: " ").map(String.init) }
+        func tableRows(_ source: String) -> [[String]] {
+            source.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("#") }.map { $0.split(separator: " ").map(String.init) }
+        }
+        let rows = tableRows(text)
+        let lf = text.replacingOccurrences(of: "\r\n", with: "\n")
+        XCTAssertEqual(tableRows(lf), tableRows(lf.replacingOccurrences(of: "\n", with: "\r\n")))
         XCTAssertEqual(Set(rows.compactMap { UInt32($0[0]) }), Set(GlassProgramShader.allCases.map(\.rawValue)))
         XCTAssertEqual(Set(rows.compactMap { UInt32($0[1]) }), Set(GlassProgramEntry.allCases.map(\.rawValue)))
         for row in rows {
