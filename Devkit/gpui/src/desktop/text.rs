@@ -206,7 +206,7 @@ impl Shaper<'_> {
                 styles.push((end - start, self.spans[i].style.clone()));
                 i += 1;
             }
-            let (text, before, after) = (&self.text[start..end], self.letter_before(start), self.letter_after(end));
+            let (text, before, after) = (&self.text[start..end], self.context_before(start), self.context_after(end));
             let segment = if before.is_empty() && after.is_empty() {
                 self.segment(x, text, start, styles)
             } else {
@@ -219,22 +219,33 @@ impl Shaper<'_> {
     }
 
     fn cuts_word(&self, index: usize) -> bool {
-        if !self.text[..index].ends_with(joins) || !self.text[index..].starts_with(joins) {
+        if !self.text[..index].ends_with(|c| joins(c) || is_mark(c)) || !self.text[index..].starts_with(|c| joins(c) || is_mark(c)) {
             return false;
         }
         let [a, b] = [index - 1, index].map(|i| &self.spans[self.spans.partition_point(|s| s.range.end <= i)].style);
         a.font == b.font && a.size == b.size && a.kern == b.kern && a.attachment.is_none() && b.attachment.is_none()
     }
 
-    fn letter_before(&self, index: usize) -> &str {
-        let mut letters = self.text[..index].char_indices().rev().take(8);
-        let start = letters.find(|(_, c)| !is_mark(*c)).filter(|_| self.cuts_word(index)).map_or(index, |(i, _)| i);
+    fn context_before(&self, index: usize) -> &str {
+        let mut start = index;
+        for (i, _) in self.text[..index].char_indices().rev().take(8) {
+            if !self.cuts_word(start) {
+                break;
+            }
+            start = i;
+        }
         &self.text[start..index]
     }
 
-    fn letter_after(&self, index: usize) -> &str {
-        let letter = self.text[index..].chars().next().filter(|_| self.cuts_word(index));
-        &self.text[index..index + letter.map_or(0, char::len_utf8)]
+    fn context_after(&self, index: usize) -> &str {
+        let mut end = index;
+        for c in self.text[index..].chars().take(8) {
+            if !self.cuts_word(end) {
+                break;
+            }
+            end += c.len_utf8();
+        }
+        &self.text[index..end]
     }
 
     fn layout_in_word(&self, text: &str, before: &str, after: &str, styles: &[(usize, Style)]) -> Arc<LineLayout> {
@@ -395,7 +406,7 @@ fn runs(styles: &[(usize, Style)], splits: &[usize]) -> Vec<TextRun> {
 
 fn placed(x: f32, text: &str, start: usize, mut layout: Arc<LineLayout>, styles: Vec<(usize, Style)>) -> Segment {
     if styles[0].1.kern != 0. {
-        layout = Arc::new(spaced(&layout, px(styles[0].1.kern)));
+        layout = Arc::new(spaced(text, &layout, px(styles[0].1.kern)));
     }
     let bidi = right_to_left(text).then(OnceCell::new);
     Segment { x, width: layout.width.into(), start, len: text.len(), text: SharedString::from(text), layout: Some(layout), styles, bidi }
@@ -420,13 +431,15 @@ fn within(layout: &LineLayout, range: Range<usize>) -> LineLayout {
     LineLayout { runs: layout.runs.iter().map(&mut kept).collect(), width: layout.width - dropped, len: range.len(), ..*layout }
 }
 
-fn spaced(layout: &LineLayout, kern: Pixels) -> LineLayout {
+fn spaced(text: &str, layout: &LineLayout, kern: Pixels) -> LineLayout {
+    let bounds = (!text.is_ascii()).then(|| GraphemeClusterSegmenter::new().segment_str(text).collect::<Vec<_>>());
     let mut letter = None;
     let mut letters = 0;
     let mut space = |run: &ShapedRun| ShapedRun {
         font_id: run.font_id,
         glyphs: run.glyphs.iter().map(|glyph| {
-            letters += usize::from(letter.replace(glyph.index) != Some(glyph.index));
+            let cluster = bounds.as_ref().map_or(glyph.index, |b| b.partition_point(|&i| i <= glyph.index));
+            letters += usize::from(letter.replace(cluster) != Some(cluster));
             let position = point(glyph.position.x + kern * (letters - 1), glyph.position.y);
             ShapedGlyph { position, ..glyph.clone() }
         }).collect(),
@@ -1543,8 +1556,14 @@ mod tests {
         let run = |glyphs: &[(usize, f32)]| ShapedRun { font_id: FontId(0), glyphs: glyphs.iter().copied().map(glyph).collect() };
         let line = |runs: Vec<ShapedRun>| LineLayout { width: px(20.), runs, ..Default::default() };
         let text = "שָל";
-        for runs in [vec![run(&[(4, 0.), (0, 10.), (0, 13.)])], vec![run(&[(4, 0.), (0, 10.)]), run(&[(0, 13.)])]] {
-            let layout = spaced(&line(runs), px(2.));
+        for runs in [
+            vec![run(&[(4, 0.), (0, 10.), (0, 13.)])],
+            vec![run(&[(4, 0.), (0, 10.)]), run(&[(0, 13.)])],
+            vec![run(&[(4, 0.), (0, 10.), (2, 13.)])],
+        ] {
+            let layout = spaced(text, &line(runs), px(2.));
+            let positions: Vec<_> = layout.runs.iter().flat_map(|r| r.glyphs.iter().map(|g| f32::from(g.position.x))).collect();
+            assert_eq!(positions, [0., 12., 15.]);
             assert_eq!(f32::from(layout.width), 24.);
             let cells = direction::cells(text, &layout);
             assert_eq!([0, 4, 6].map(|index| direction::offset(&cells, index)), [24., 12., 0.]);
