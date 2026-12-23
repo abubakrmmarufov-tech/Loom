@@ -211,6 +211,26 @@ final class SearchFieldTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes().first?.value, "a")
     }
 
+    func testTheInputMethodStaysInPlaceWhileThePromptSlides() throws {
+        let screen = try open(Self.bound(""))
+        var focused: Field?
+        screen.onFieldSync = { field, _ in focused = field }
+        click(screen, text)
+        let field = try XCTUnwrap(focused)
+        screen.edit(0, session: field.session, range: nil, text: "東京", selected: nil)
+        screen.edit(1, session: field.session, range: nil, text: "にほん", selected: 1..<1)
+        XCTAssertEqual(field.edit.marked, 2..<5)
+        var places: [CGRect] = []
+        for time in [0, 0.05, 0.1, 0.2, 1] {
+            screen.frame(size, scale: 1, time: time)
+            places.append(try XCTUnwrap(screen.caret(field.session, field.edit.selection)))
+        }
+        XCTAssertEqual(places, Array(repeating: places[4], count: 5))
+        let slide = SearchSlide.of(try XCTUnwrap(field.element))
+        XCTAssertGreaterThan(slide.offset(to: 10, focused: true, still: false, at: 0.05), 1)
+        XCTAssertEqual(slide.offset(to: 10, focused: true, still: false, at: 0.2), 0)
+    }
+
     func testThePromptSlidesOnlyWhenTheFocusChanges() {
         let slide = SearchSlide()
         XCTAssertEqual(slide.offset(to: 110, focused: false, still: false, at: 0), 0)
